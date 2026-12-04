@@ -190,15 +190,26 @@ final class ClientsController
         $currencies = Database::fetchAll('SELECT id, code FROM currencies ORDER BY is_default DESC, id ASC');
 
         $summaryStats = [
-            'paid_invoices'   => (int) Database::fetchColumn("SELECT COUNT(*) FROM invoices WHERE client_id = :cid AND status = 'Paid'", ['cid' => $clientId]),
-            'unpaid_invoices' => (int) Database::fetchColumn("SELECT COUNT(*) FROM invoices WHERE client_id = :cid AND status IN ('Unpaid','Overdue')", ['cid' => $clientId]),
-            'active_services' => (int) Database::fetchColumn("SELECT COUNT(*) FROM hosting_services WHERE client_id = :cid AND status = 'Active'", ['cid' => $clientId]),
-            'open_tickets'    => (int) Database::fetchColumn("SELECT COUNT(*) FROM tickets WHERE client_id = :cid AND status != 'Closed'", ['cid' => $clientId]),
-            'total_paid'      => (float) Database::fetchColumn('SELECT COALESCE(SUM(amount_in - amount_out), 0) FROM transactions WHERE client_id = :cid', ['cid' => $clientId]),
+            'paid_invoices'      => (int) Database::fetchColumn("SELECT COUNT(*) FROM invoices WHERE client_id = :cid AND status = 'Paid'", ['cid' => $clientId]),
+            'draft_invoices'     => (int) Database::fetchColumn("SELECT COUNT(*) FROM invoices WHERE client_id = :cid AND status = 'Draft'", ['cid' => $clientId]),
+            'unpaid_invoices'    => (int) Database::fetchColumn("SELECT COUNT(*) FROM invoices WHERE client_id = :cid AND status IN ('Unpaid','Overdue')", ['cid' => $clientId]),
+            'cancelled_invoices' => (int) Database::fetchColumn("SELECT COUNT(*) FROM invoices WHERE client_id = :cid AND status = 'Cancelled'", ['cid' => $clientId]),
+            'refunded_invoices'  => (int) Database::fetchColumn("SELECT COUNT(*) FROM invoices WHERE client_id = :cid AND status = 'Refunded'", ['cid' => $clientId]),
+            'active_services'    => (int) Database::fetchColumn("SELECT COUNT(*) FROM hosting_services WHERE client_id = :cid AND status = 'Active'", ['cid' => $clientId]),
+            'total_services'     => (int) Database::fetchColumn('SELECT COUNT(*) FROM hosting_services WHERE client_id = :cid', ['cid' => $clientId]),
+            'domains_count'      => (int) Database::fetchColumn('SELECT COUNT(*) FROM domains WHERE client_id = :cid', ['cid' => $clientId]),
+            'quotes_count'       => (int) Database::fetchColumn('SELECT COUNT(*) FROM quotes WHERE client_id = :cid', ['cid' => $clientId]),
+            'open_tickets'       => (int) Database::fetchColumn("SELECT COUNT(*) FROM tickets WHERE client_id = :cid AND status != 'Closed'", ['cid' => $clientId]),
+            'total_paid'         => (float) Database::fetchColumn('SELECT COALESCE(SUM(amount_in), 0) FROM transactions WHERE client_id = :cid', ['cid' => $clientId]),
+            'total_out'          => (float) Database::fetchColumn('SELECT COALESCE(SUM(amount_out), 0) FROM transactions WHERE client_id = :cid', ['cid' => $clientId]),
+            'is_affiliate'       => (bool) Database::fetchColumn('SELECT id FROM affiliates WHERE client_id = :cid LIMIT 1', ['cid' => $clientId]),
         ];
 
         $tabData = [];
         switch ($tab) {
+            case 'users':
+                $tabData['users'] = [$client];
+                break;
             case 'contacts':
                 $tabData['contacts'] = Database::fetchAll('SELECT * FROM client_contacts WHERE client_id = :cid ORDER BY id DESC', ['cid' => $clientId]);
                 break;
@@ -215,8 +226,14 @@ final class ClientsController
             case 'domains':
                 $tabData['domains'] = Database::fetchAll('SELECT * FROM domains WHERE client_id = :cid ORDER BY id DESC', ['cid' => $clientId]);
                 break;
+            case 'billable':
+                $tabData['billable'] = Database::fetchAll('SELECT * FROM billable_items WHERE client_id = :cid ORDER BY id DESC', ['cid' => $clientId]);
+                break;
             case 'invoices':
                 $tabData['invoices'] = Database::fetchAll('SELECT * FROM invoices WHERE client_id = :cid ORDER BY id DESC', ['cid' => $clientId]);
+                break;
+            case 'quotes':
+                $tabData['quotes'] = Database::fetchAll('SELECT * FROM quotes WHERE client_id = :cid ORDER BY id DESC', ['cid' => $clientId]);
                 break;
             case 'transactions':
                 $tabData['transactions'] = Database::fetchAll('SELECT * FROM transactions WHERE client_id = :cid ORDER BY id DESC', ['cid' => $clientId]);
@@ -343,5 +360,61 @@ final class ClientsController
         );
         flash('success', 'Contact added.');
         redirect(admin_url("clients/{$clientId}?tab=contacts"));
+    }
+
+    public function quickAction(array $params): void
+    {
+        $admin = Auth::requireAdmin();
+        $clientId = (int) ($params['id'] ?? 0);
+        $action = (string) ($_POST['action'] ?? '');
+
+        $client = Database::fetchOne('SELECT * FROM clients WHERE id = :id LIMIT 1', ['id' => $clientId]);
+        if (!$client) {
+            redirect(admin_url('clients'));
+        }
+
+        if ($action === 'toggle_tax') {
+            $next = (int) !$client['tax_exempt'];
+            Database::execute('UPDATE clients SET tax_exempt = :t WHERE id = :id', ['t' => $next, 'id' => $clientId]);
+            flash('success', 'Tax exempt setting updated.');
+        } elseif ($action === 'activate_affiliate') {
+            Database::execute('INSERT IGNORE INTO affiliates (client_id) VALUES (:cid)', ['cid' => $clientId]);
+            flash('success', 'Client activated as affiliate.');
+        } elseif ($action === 'close_account') {
+            Database::execute('UPDATE clients SET status = "Closed" WHERE id = :id', ['id' => $clientId]);
+            Cache::forget('admin:dashboard:stats');
+            flash('success', 'Client account closed.');
+        } elseif ($action === 'send_email') {
+            $subject = trim((string) ($_POST['email_subject'] ?? 'Message from ' . Settings::get('company_name', 'Booston Billing')));
+            $body    = trim((string) ($_POST['email_body'] ?? ''));
+            if ($body !== '') {
+                \App\Services\MailerService::send($clientId, (string) $client['email'], $subject, nl2br(e($body)));
+                flash('success', 'Email sent to ' . $client['email'] . '.');
+            }
+        } elseif ($action === 'add_domain') {
+            $dom = strtolower(trim((string) ($_POST['domain'] ?? '')));
+            if ($dom !== '') {
+                Database::execute(
+                    'INSERT INTO domains (client_id, domain, registrar, registration_period, recurring_amount, registration_date, expiry_date, next_due_date, status)
+                     VALUES (:cid, :dom, "manual", 1, :amt, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 1 YEAR), DATE_ADD(CURDATE(), INTERVAL 1 YEAR), "Active")',
+                    ['cid' => $clientId, 'dom' => $dom, 'amt' => (float) ($_POST['amount'] ?? 12.99)]
+                );
+                flash('success', 'Domain added.');
+            }
+            redirect(admin_url("clients/{$clientId}?tab=domains"));
+        } elseif ($action === 'add_billable') {
+            $desc = trim((string) ($_POST['description'] ?? ''));
+            $amt  = (float) ($_POST['amount'] ?? 0);
+            if ($desc !== '' && $amt > 0) {
+                Database::execute(
+                    'INSERT INTO billable_items (client_id, description, amount) VALUES (:cid, :d, :a)',
+                    ['cid' => $clientId, 'd' => $desc, 'a' => $amt]
+                );
+                flash('success', 'Billable item added.');
+            }
+            redirect(admin_url("clients/{$clientId}?tab=billable"));
+        }
+
+        redirect(admin_url("clients/{$clientId}"));
     }
 }

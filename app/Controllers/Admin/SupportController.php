@@ -73,8 +73,10 @@ final class SupportController
     public function showOpen(): void
     {
         $admin = Auth::requireAdmin();
-        $clients = Database::fetchAll('SELECT id, first_name, last_name, email FROM clients ORDER BY id DESC LIMIT 200');
-        $depts   = Database::fetchAll('SELECT id, name FROM ticket_departments ORDER BY sort_order ASC, id ASC');
+        $clients    = Database::fetchAll('SELECT id, first_name, last_name, email FROM clients ORDER BY id DESC LIMIT 200');
+        $depts      = Database::fetchAll('SELECT id, name FROM ticket_departments ORDER BY sort_order ASC, id ASC');
+        $predefined = Database::fetchAll('SELECT id, title, reply FROM predefined_replies ORDER BY id DESC');
+        $kbArticles = Database::fetchAll('SELECT id, title FROM knowledgebase_articles ORDER BY id DESC LIMIT 50');
 
         view('admin/support/open', [
             'pageTitle'   => 'Open New Ticket',
@@ -84,6 +86,8 @@ final class SupportController
             'cacheDriver' => Cache::driver(),
             'clients'     => $clients,
             'depts'       => $depts,
+            'predefined'  => $predefined,
+            'kbArticles'  => $kbArticles,
             'error'       => flash('error'),
         ]);
     }
@@ -160,6 +164,12 @@ final class SupportController
             ['id' => $id]
         );
         $predefined = Database::fetchAll('SELECT id, title, reply FROM predefined_replies ORDER BY id DESC');
+        $kbArticles = Database::fetchAll('SELECT id, title FROM knowledgebase_articles ORDER BY id DESC LIMIT 50');
+        $notes      = Database::fetchAll(
+            'SELECT tn.*, a.username AS admin_user FROM ticket_notes tn LEFT JOIN admins a ON a.id = tn.admin_id WHERE tn.ticket_id = :id ORDER BY tn.id DESC',
+            ['id' => $id]
+        );
+        $depts      = Database::fetchAll('SELECT id, name FROM ticket_departments ORDER BY sort_order ASC, id ASC');
 
         view('admin/support/ticket_view', [
             'pageTitle'   => "Ticket #{$ticket['tid']}",
@@ -169,10 +179,127 @@ final class SupportController
             'cacheDriver' => Cache::driver(),
             'ticket'      => $ticket,
             'replies'     => $replies,
+            'notes'       => $notes,
+            'depts'       => $depts,
             'predefined'  => $predefined,
+            'kbArticles'  => $kbArticles,
             'success'     => flash('success'),
             'error'       => flash('error'),
         ]);
+    }
+
+    public function addNote(array $params): void
+    {
+        $admin = Auth::requireAdmin();
+        $id = (int) ($params['id'] ?? 0);
+        $msg = trim((string) ($_POST['note_message'] ?? ''));
+        if ($msg !== '') {
+            Database::execute(
+                'INSERT INTO ticket_notes (ticket_id, admin_id, message) VALUES (:tid, :aid, :msg)',
+                ['tid' => $id, 'aid' => (int) $admin['id'], 'msg' => $msg]
+            );
+            flash('success', 'Internal ticket note added.');
+        }
+        redirect(admin_url("support/tickets/{$id}"));
+    }
+
+    public function updateOptions(array $params): void
+    {
+        Auth::requireAdmin();
+        $id = (int) ($params['id'] ?? 0);
+        $deptId   = max(1, (int) ($_POST['department_id'] ?? 1));
+        $priority = in_array($_POST['priority'] ?? 'Medium', ['Low', 'Medium', 'High'], true) ? (string) $_POST['priority'] : 'Medium';
+        $status   = in_array($_POST['status'] ?? 'Open', ['Open', 'Answered', 'Customer-Reply', 'On Hold', 'In Progress', 'Closed'], true) ? (string) $_POST['status'] : 'Open';
+        $subject  = trim((string) ($_POST['subject'] ?? ''));
+
+        if ($subject !== '') {
+            Database::execute(
+                'UPDATE tickets SET department_id = :d, priority = :p, status = :s, subject = :sub WHERE id = :id',
+                ['d' => $deptId, 'p' => $priority, 's' => $status, 'sub' => $subject, 'id' => $id]
+            );
+            Cache::forget('admin:dashboard:stats');
+            flash('success', 'Ticket options updated.');
+        }
+        redirect(admin_url("support/tickets/{$id}"));
+    }
+
+    public function kb(): void
+    {
+        $admin = Auth::requireAdmin();
+        $categories = Database::fetchAll('SELECT * FROM knowledgebase_categories ORDER BY id ASC');
+        $articles   = Database::fetchAll(
+            'SELECT ka.*, kc.name AS category_name FROM knowledgebase_articles ka LEFT JOIN knowledgebase_categories kc ON kc.id = ka.category_id ORDER BY ka.id DESC'
+        );
+        view('admin/support/kb', [
+            'pageTitle'   => 'Knowledgebase',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'categories'  => $categories,
+            'articles'    => $articles,
+            'success'     => flash('success'),
+        ]);
+    }
+
+    public function storeKbCategory(): void
+    {
+        Auth::requireAdmin();
+        $name = trim((string) ($_POST['name'] ?? ''));
+        if ($name !== '') {
+            Database::execute(
+                'INSERT INTO knowledgebase_categories (name, description) VALUES (:n, :d)',
+                ['n' => $name, 'd' => trim((string) ($_POST['description'] ?? ''))]
+            );
+            flash('success', 'Knowledgebase category added.');
+        }
+        redirect(admin_url('support/kb'));
+    }
+
+    public function storeKbArticle(): void
+    {
+        Auth::requireAdmin();
+        $catId   = (int) ($_POST['category_id'] ?? 0);
+        $title   = trim((string) ($_POST['title'] ?? ''));
+        $article = trim((string) ($_POST['article'] ?? ''));
+        if ($catId > 0 && $title !== '' && $article !== '') {
+            Database::execute(
+                'INSERT INTO knowledgebase_articles (category_id, title, article) VALUES (:c, :t, :a)',
+                ['c' => $catId, 't' => $title, 'a' => $article]
+            );
+            flash('success', 'Knowledgebase article published.');
+        }
+        redirect(admin_url('support/kb'));
+    }
+
+    public function downloads(): void
+    {
+        $admin = Auth::requireAdmin();
+        $items = Database::fetchAll('SELECT * FROM downloads ORDER BY id DESC');
+        view('admin/support/downloads', [
+            'pageTitle'   => 'Downloads',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'items'       => $items,
+            'success'     => flash('success'),
+        ]);
+    }
+
+    public function storeDownload(): void
+    {
+        Auth::requireAdmin();
+        $title = trim((string) ($_POST['title'] ?? ''));
+        $url   = trim((string) ($_POST['file_url'] ?? ''));
+        if ($title !== '' && $url !== '') {
+            Database::execute(
+                'INSERT INTO downloads (title, category, file_url, description) VALUES (:t, :c, :u, :d)',
+                ['t' => $title, 'c' => trim((string) ($_POST['category'] ?? 'General')), 'u' => $url, 'd' => trim((string) ($_POST['description'] ?? ''))]
+            );
+            flash('success', 'Download item added.');
+        }
+        redirect(admin_url('support/downloads'));
     }
 
     public function replyTicket(array $params): void

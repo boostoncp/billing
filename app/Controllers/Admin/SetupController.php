@@ -16,14 +16,20 @@ final class SetupController
         $admin = Auth::requireAdmin();
 
         $settingsItems = [
-            ['title' => 'General Settings', 'cat' => 'System', 'url' => admin_url('setup/general'), 'desc' => 'Company name, system URL, email, and localization.'],
+            ['title' => 'General Settings', 'cat' => 'System', 'url' => admin_url('setup/general'), 'desc' => 'Company name, system URL, email, and default theme.'],
             ['title' => 'Products/Services', 'cat' => 'Products & Services', 'url' => admin_url('setup/products'), 'desc' => 'Create and manage product groups, plans, and pricing.'],
+            ['title' => 'Promotions & Coupons', 'cat' => 'Products & Services', 'url' => admin_url('setup/promotions'), 'desc' => 'Create discount coupon codes and setup waivers.'],
             ['title' => 'Servers', 'cat' => 'Products & Services', 'url' => admin_url('setup/servers'), 'desc' => 'Configure BoostonCP, cPanel, DirectAdmin, and VPS nodes.'],
             ['title' => 'Payment Gateways', 'cat' => 'System', 'url' => admin_url('setup/gateways'), 'desc' => 'Activate Bank Transfer, bKash, Nagad, SSLCommerz, Stripe.'],
             ['title' => 'Automation Settings', 'cat' => 'System', 'url' => admin_url('utilities/automation'), 'desc' => 'Configure daily cron billing, suspensions, and reminders.'],
-            ['title' => 'Currencies', 'cat' => 'System', 'url' => admin_url('setup/general#currencies'), 'desc' => 'Manage supported currencies and exchange rates.'],
+            ['title' => 'Currencies', 'cat' => 'System', 'url' => admin_url('setup/currencies'), 'desc' => 'Manage supported currencies and exchange rates.'],
+            ['title' => 'Tax Configuration', 'cat' => 'System', 'url' => admin_url('setup/tax'), 'desc' => 'Configure VAT/GST and regional tax rules.'],
+            ['title' => 'Email Templates', 'cat' => 'System', 'url' => admin_url('setup/email-templates'), 'desc' => 'Customize automated client emails.'],
+            ['title' => 'Support Departments', 'cat' => 'Support', 'url' => admin_url('setup/departments'), 'desc' => 'Manage ticket routing departments.'],
             ['title' => 'Administrator Users', 'cat' => 'User Management', 'url' => admin_url('setup/admins'), 'desc' => 'Manage staff accounts and access levels.'],
             ['title' => 'Addon Modules', 'cat' => 'Apps & Integrations', 'url' => admin_url('addons'), 'desc' => 'Activate and configure addon modules.'],
+            ['title' => 'Apps & Integrations', 'cat' => 'Apps & Integrations', 'url' => admin_url('setup/apps'), 'desc' => 'View native BoostonCP, Redis, and gateway integrations.'],
+            ['title' => 'System Health', 'cat' => 'API & Security', 'url' => admin_url('setup/health'), 'desc' => 'Check PHP, database, Redis cache, and cron status.'],
         ];
 
         view('admin/setup/index', [

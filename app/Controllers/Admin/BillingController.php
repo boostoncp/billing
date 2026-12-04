@@ -105,7 +105,7 @@ final class BillingController
         $admin = Auth::requireAdmin();
         $id = (int) ($params['id'] ?? 0);
         $invoice = Database::fetchOne(
-            'SELECT i.*, c.first_name, c.last_name, c.company_name, c.email, c.address1, c.city, c.country
+            'SELECT i.*, c.first_name, c.last_name, c.company_name, c.email, c.address1, c.city, c.country, c.credit AS client_credit
              FROM invoices i
              LEFT JOIN clients c ON c.id = i.client_id
              WHERE i.id = :id LIMIT 1',
@@ -176,6 +176,80 @@ final class BillingController
         Cache::forget('admin:dashboard:stats');
         HookEngine::run('InvoicePaid', ['invoice_id' => $id]);
         flash('success', 'Payment recorded.');
+        redirect(admin_url("billing/invoices/{$id}"));
+    }
+
+    public function updateInvoice(array $params): void
+    {
+        $admin = Auth::requireAdmin();
+        $id = (int) ($params['id'] ?? 0);
+        $action = (string) ($_POST['action'] ?? '');
+        $invoice = Database::fetchOne('SELECT i.*, c.email, c.credit AS client_credit FROM invoices i LEFT JOIN clients c ON c.id = i.client_id WHERE i.id = :id LIMIT 1', ['id' => $id]);
+        if (!$invoice) {
+            redirect(admin_url('billing/invoices'));
+        }
+
+        if ($action === 'mark_unpaid') {
+            Database::execute('UPDATE invoices SET status = "Unpaid", date_paid = NULL WHERE id = :id', ['id' => $id]);
+            flash('success', 'Invoice marked Unpaid.');
+        } elseif ($action === 'mark_cancelled') {
+            Database::execute('UPDATE invoices SET status = "Cancelled" WHERE id = :id', ['id' => $id]);
+            flash('success', 'Invoice marked Cancelled.');
+        } elseif ($action === 'mark_paid') {
+            Database::execute('UPDATE invoices SET status = "Paid", date_paid = NOW() WHERE id = :id', ['id' => $id]);
+            HookEngine::run('InvoicePaid', ['invoice_id' => $id]);
+            flash('success', 'Invoice marked Paid.');
+        } elseif ($action === 'update_options') {
+            Database::execute(
+                'UPDATE invoices SET date_created = :dc, due_date = :dd, payment_method = :pm WHERE id = :id',
+                ['dc' => $_POST['date_created'] ?? $invoice['date_created'], 'dd' => $_POST['due_date'] ?? $invoice['due_date'], 'pm' => $_POST['payment_method'] ?? $invoice['payment_method'], 'id' => $id]
+            );
+            flash('success', 'Invoice options updated.');
+        } elseif ($action === 'save_notes') {
+            Database::execute('UPDATE invoices SET notes = :n WHERE id = :id', ['n' => (string) ($_POST['notes'] ?? ''), 'id' => $id]);
+            flash('success', 'Invoice notes saved.');
+        } elseif ($action === 'add_item') {
+            $desc = trim((string) ($_POST['description'] ?? ''));
+            $amt  = (float) ($_POST['amount'] ?? 0);
+            if ($desc !== '' && $amt != 0.0) {
+                Database::transaction(static function () use ($id, $invoice, $desc, $amt): void {
+                    Database::execute('INSERT INTO invoice_items (invoice_id, client_id, description, amount) VALUES (:iid, :cid, :d, :a)', ['iid' => $id, 'cid' => (int) $invoice['client_id'], 'd' => $desc, 'a' => $amt]);
+                    $sum = (float) Database::fetchColumn('SELECT COALESCE(SUM(amount), 0) FROM invoice_items WHERE invoice_id = :iid', ['iid' => $id]);
+                    Database::execute('UPDATE invoices SET subtotal = :s, total = GREATEST(0, :t - credit) WHERE id = :id', ['s' => $sum, 't' => $sum, 'id' => $id]);
+                });
+                flash('success', 'Line item added.');
+            }
+        } elseif ($action === 'apply_credit') {
+            $amt = (float) ($_POST['credit_amount'] ?? 0);
+            if ($amt > 0 && $amt <= (float) $invoice['client_credit']) {
+                Database::transaction(static function () use ($id, $invoice, $amt): void {
+                    Database::execute('UPDATE clients SET credit = credit - :a WHERE id = :cid', ['a' => $amt, 'cid' => (int) $invoice['client_id']]);
+                    $newTotal = max(0.0, (float) $invoice['total'] - $amt);
+                    $status = $newTotal <= 0 ? 'Paid' : $invoice['status'];
+                    Database::execute('UPDATE invoices SET credit = credit + :a, total = :tot, status = :st WHERE id = :id', ['a' => $amt, 'tot' => $newTotal, 'st' => $status, 'id' => $id]);
+                });
+                flash('success', 'Credit applied to invoice.');
+            } else {
+                flash('error', 'Insufficient client credit balance.');
+            }
+        } elseif ($action === 'refund') {
+            $amt = (float) ($_POST['refund_amount'] ?? $invoice['total']);
+            if ($amt > 0) {
+                Database::transaction(static function () use ($id, $invoice, $amt): void {
+                    Database::execute(
+                        'INSERT INTO transactions (client_id, invoice_id, gateway, trans_id, description, amount_out, date) VALUES (:cid, :iid, :gw, :tid, :desc, :amt, NOW())',
+                        ['cid' => (int) $invoice['client_id'], 'iid' => $id, 'gw' => $invoice['payment_method'], 'tid' => 'REF-' . strtoupper(bin2hex(random_bytes(4))), 'desc' => 'Refund Invoice #' . ($invoice['invoice_num'] ?: $id), 'amt' => $amt]
+                    );
+                    Database::execute('UPDATE invoices SET status = "Refunded" WHERE id = :id', ['id' => $id]);
+                });
+                flash('success', 'Refund recorded.');
+            }
+        } elseif ($action === 'send_email' && !empty($invoice['email'])) {
+            \App\Services\MailerService::send((int) $invoice['client_id'], (string) $invoice['email'], 'Invoice #' . ($invoice['invoice_num'] ?: $id), 'Your invoice total is ' . format_currency($invoice['total']) . ' due on ' . $invoice['due_date'] . '.');
+            flash('success', 'Invoice email sent.');
+        }
+
+        Cache::forget('admin:dashboard:stats');
         redirect(admin_url("billing/invoices/{$id}"));
     }
 

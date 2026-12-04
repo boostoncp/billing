@@ -220,7 +220,11 @@
   <!-- Shell: Left Sidebar + Main Content -->
   <div class="bb-shell">
     <?php $currentPath = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: ''; ?>
-    <?php $isClientsSection = str_contains($currentPath, '/admin/clients') || str_contains($currentPath, '/admin/services'); ?>
+    <?php
+      $isClientsSection = str_contains($currentPath, '/admin/clients') || str_contains($currentPath, '/admin/services') || str_contains($currentPath, '/admin/domains') || str_contains($currentPath, '/admin/users') || str_contains($currentPath, '/admin/affiliates') || str_contains($currentPath, '/admin/cancellations');
+      $isSupportSection = str_contains($currentPath, '/admin/support');
+      $isBillingSection = str_contains($currentPath, '/admin/billing') || str_contains($currentPath, '/admin/orders');
+    ?>
     <!-- WHMCS 1:1 Compact Contextual Sidebar -->
     <aside id="bb-sidebar" class="bb-sidebar">
       <?php if ($isClientsSection): ?>
@@ -228,12 +232,47 @@
           <div class="bb-sidebar-title">Clients</div>
           <a href="<?= e(admin_url('clients')) ?>" class="bb-sidebar-link"><i class="bi bi-people"></i> View/Search Clients</a>
           <a href="<?= e(admin_url('clients/add')) ?>" class="bb-sidebar-link"><i class="bi bi-person-plus"></i> Add New Client</a>
+          <a href="<?= e(admin_url('users')) ?>" class="bb-sidebar-link"><i class="bi bi-person-badge"></i> Manage Users</a>
         </div>
         <div class="bb-sidebar-section">
           <div class="bb-sidebar-title">Products/Services</div>
           <a href="<?= e(admin_url('services')) ?>" class="bb-sidebar-link"><i class="bi bi-box-seam"></i> List All Products/Services</a>
           <a href="<?= e(admin_url('domains')) ?>" class="bb-sidebar-link"><i class="bi bi-globe"></i> Domain Registrations</a>
           <a href="<?= e(admin_url('cancellations')) ?>" class="bb-sidebar-link"><i class="bi bi-x-circle"></i> Cancellation Requests</a>
+          <a href="<?= e(admin_url('affiliates')) ?>" class="bb-sidebar-link"><i class="bi bi-share"></i> Manage Affiliates</a>
+        </div>
+      <?php elseif ($isSupportSection): ?>
+        <div class="bb-sidebar-section">
+          <div class="bb-sidebar-title">Support</div>
+          <a href="<?= e(admin_url('support')) ?>" class="bb-sidebar-link"><i class="bi bi-speedometer2"></i> Support Overview</a>
+          <a href="<?= e(admin_url('support/tickets')) ?>" class="bb-sidebar-link"><i class="bi bi-chat-left-text"></i> All Support Tickets</a>
+          <a href="<?= e(admin_url('support/tickets?status=Open')) ?>" class="bb-sidebar-link ps-3">- Open Tickets</a>
+          <a href="<?= e(admin_url('support/tickets?status=Customer-Reply')) ?>" class="bb-sidebar-link ps-3">- Customer-Reply</a>
+          <a href="<?= e(admin_url('support/tickets/open')) ?>" class="bb-sidebar-link"><i class="bi bi-plus-circle"></i> Open New Ticket</a>
+        </div>
+        <div class="bb-sidebar-section">
+          <div class="bb-sidebar-title">Knowledge &amp; Status</div>
+          <a href="<?= e(admin_url('support/predefined-replies')) ?>" class="bb-sidebar-link"><i class="bi bi-chat-quote"></i> Predefined Replies</a>
+          <a href="<?= e(admin_url('support/kb')) ?>" class="bb-sidebar-link"><i class="bi bi-book"></i> Knowledgebase</a>
+          <a href="<?= e(admin_url('support/downloads')) ?>" class="bb-sidebar-link"><i class="bi bi-download"></i> Downloads</a>
+          <a href="<?= e(admin_url('support/announcements')) ?>" class="bb-sidebar-link"><i class="bi bi-megaphone"></i> Announcements</a>
+          <a href="<?= e(admin_url('support/network-issues')) ?>" class="bb-sidebar-link"><i class="bi bi-wifi"></i> Network Issues</a>
+        </div>
+      <?php elseif ($isBillingSection): ?>
+        <div class="bb-sidebar-section">
+          <div class="bb-sidebar-title">Orders</div>
+          <a href="<?= e(admin_url('orders')) ?>" class="bb-sidebar-link"><i class="bi bi-cart"></i> List All Orders</a>
+          <a href="<?= e(admin_url('orders?status=Pending')) ?>" class="bb-sidebar-link ps-3">- Pending Orders</a>
+          <a href="<?= e(admin_url('orders?status=Active')) ?>" class="bb-sidebar-link ps-3">- Active Orders</a>
+          <a href="<?= e(admin_url('orders/add')) ?>" class="bb-sidebar-link"><i class="bi bi-cart-plus"></i> Add New Order</a>
+        </div>
+        <div class="bb-sidebar-section">
+          <div class="bb-sidebar-title">Billing</div>
+          <a href="<?= e(admin_url('billing/invoices')) ?>" class="bb-sidebar-link"><i class="bi bi-receipt"></i> Invoices</a>
+          <a href="<?= e(admin_url('billing/transactions')) ?>" class="bb-sidebar-link"><i class="bi bi-credit-card"></i> Transactions List</a>
+          <a href="<?= e(admin_url('billing/billable-items')) ?>" class="bb-sidebar-link"><i class="bi bi-list-check"></i> Billable Items</a>
+          <a href="<?= e(admin_url('billing/quotes')) ?>" class="bb-sidebar-link"><i class="bi bi-file-earmark-text"></i> Quotes</a>
+          <a href="<?= e(admin_url('billing/gateway-log')) ?>" class="bb-sidebar-link"><i class="bi bi-journal-code"></i> Gateway Log</a>
         </div>
       <?php else: ?>
         <div class="bb-sidebar-section">

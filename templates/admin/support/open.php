@@ -34,7 +34,10 @@ ob_start();
           <select name="priority" class="form-select"><option value="Low">Low</option><option value="Medium" selected>Medium</option><option value="High">High</option></select>
         </div>
         <div class="col-12"><label class="form-label">Subject *</label><input type="text" name="subject" class="form-control" required></div>
-        <div class="col-12"><label class="form-label">Message *</label><textarea name="message" rows="6" class="form-control" required></textarea></div>
+        <div class="col-12">
+          <label class="form-label">Message *</label>
+          <?php $editorId = 'bb-open-ticket-msg'; $editorName = 'message'; $editorValue = ''; require base_path('templates/admin/partials/markdown_editor.php'); ?>
+        </div>
       </div>
       <div class="mt-3 d-flex justify-content-end"><button type="submit" class="btn btn-primary">Open Ticket</button></div>
     </form>

@@ -7,6 +7,7 @@ use App\Controllers\Admin\AuthController;
 use App\Controllers\Admin\BillingController;
 use App\Controllers\Admin\ClientsController;
 use App\Controllers\Admin\DashboardController;
+use App\Controllers\Admin\ExtrasController;
 use App\Controllers\Admin\OrdersController;
 use App\Controllers\Admin\ReportsController;
 use App\Controllers\Admin\SearchController;
@@ -44,6 +45,7 @@ $router->get('/admin/clients/{id}', [ClientsController::class, 'show']);
 $router->post('/admin/clients/{id}/profile', [ClientsController::class, 'updateProfile']);
 $router->post('/admin/clients/{id}/notes', [ClientsController::class, 'updateNotes']);
 $router->post('/admin/clients/{id}/contacts', [ClientsController::class, 'addContact']);
+$router->post('/admin/clients/{id}/action', [ClientsController::class, 'quickAction']);
 
 $router->get('/admin/services', [ServicesController::class, 'index']);
 $router->get('/admin/services/{id}', [ServicesController::class, 'show']);
@@ -60,6 +62,7 @@ $router->get('/admin/billing/invoices/new', [BillingController::class, 'showNewI
 $router->post('/admin/billing/invoices/new', [BillingController::class, 'storeInvoice']);
 $router->get('/admin/billing/invoices/{id}', [BillingController::class, 'showInvoice']);
 $router->post('/admin/billing/invoices/{id}/payment', [BillingController::class, 'addPayment']);
+$router->post('/admin/billing/invoices/{id}/update', [BillingController::class, 'updateInvoice']);
 $router->get('/admin/billing/transactions', [BillingController::class, 'transactions']);
 
 $router->get('/admin/setup', [SetupController::class, 'index']);
@@ -82,12 +85,19 @@ $router->get('/admin/support/tickets/open', [SupportController::class, 'showOpen
 $router->post('/admin/support/tickets/open', [SupportController::class, 'storeTicket']);
 $router->get('/admin/support/tickets/{id}', [SupportController::class, 'showTicket']);
 $router->post('/admin/support/tickets/{id}/reply', [SupportController::class, 'replyTicket']);
+$router->post('/admin/support/tickets/{id}/note', [SupportController::class, 'addNote']);
+$router->post('/admin/support/tickets/{id}/options', [SupportController::class, 'updateOptions']);
 $router->get('/admin/support/predefined-replies', [SupportController::class, 'predefinedReplies']);
 $router->post('/admin/support/predefined-replies', [SupportController::class, 'storePredefinedReply']);
 $router->get('/admin/support/announcements', [SupportController::class, 'announcements']);
 $router->post('/admin/support/announcements', [SupportController::class, 'storeAnnouncement']);
 $router->get('/admin/support/network-issues', [SupportController::class, 'networkIssues']);
 $router->post('/admin/support/network-issues', [SupportController::class, 'storeNetworkIssue']);
+$router->get('/admin/support/kb', [SupportController::class, 'kb']);
+$router->post('/admin/support/kb/category', [SupportController::class, 'storeKbCategory']);
+$router->post('/admin/support/kb/article', [SupportController::class, 'storeKbArticle']);
+$router->get('/admin/support/downloads', [SupportController::class, 'downloads']);
+$router->post('/admin/support/downloads', [SupportController::class, 'storeDownload']);
 
 $router->get('/admin/reports', [ReportsController::class, 'index']);
 
@@ -106,6 +116,43 @@ $router->get('/admin/setup/admins', [UtilitiesController::class, 'admins']);
 $router->post('/admin/setup/admins', [UtilitiesController::class, 'storeAdmin']);
 $router->get('/admin/my-account', [UtilitiesController::class, 'myAccount']);
 $router->post('/admin/my-account', [UtilitiesController::class, 'updateMyAccount']);
+
+// Complete Zero-404 WHMCS-Parity Routes (Clients, Billing, Utilities, Setup)
+$router->get('/admin/users', [ExtrasController::class, 'users']);
+$router->get('/admin/addons/services', [ExtrasController::class, 'serviceAddons']);
+$router->get('/admin/domains', [ExtrasController::class, 'domains']);
+$router->get('/admin/cancellations', [ExtrasController::class, 'cancellations']);
+$router->get('/admin/affiliates', [ExtrasController::class, 'affiliates']);
+$router->get('/admin/billing/billable-items', [ExtrasController::class, 'billableItems']);
+$router->get('/admin/billing/quotes', [ExtrasController::class, 'quotes']);
+$router->get('/admin/billing/quotes/new', [ExtrasController::class, 'showNewQuote']);
+$router->post('/admin/billing/quotes/new', [ExtrasController::class, 'storeQuote']);
+$router->get('/admin/billing/disputes', [ExtrasController::class, 'disputes']);
+$router->get('/admin/billing/gateway-log', [ExtrasController::class, 'gatewayLog']);
+
+$router->get('/admin/utilities/module-queue', [ExtrasController::class, 'moduleQueue']);
+$router->get('/admin/utilities/tld-sync', [ExtrasController::class, 'tldSync']);
+$router->get('/admin/utilities/email-campaigns', [ExtrasController::class, 'emailCampaigns']);
+$router->post('/admin/utilities/email-campaigns', [ExtrasController::class, 'emailCampaigns']);
+$router->get('/admin/utilities/calendar', [ExtrasController::class, 'calendar']);
+$router->get('/admin/utilities/cleanup', [ExtrasController::class, 'cleanup']);
+$router->post('/admin/utilities/cleanup', [ExtrasController::class, 'cleanup']);
+$router->get('/admin/utilities/phpinfo', [ExtrasController::class, 'phpInfo']);
+
+$router->get('/admin/addons', [ExtrasController::class, 'addons']);
+$router->get('/admin/setup/addons', [ExtrasController::class, 'addons']);
+$router->get('/admin/setup/apps', [ExtrasController::class, 'apps']);
+$router->get('/admin/setup/health', [ExtrasController::class, 'health']);
+$router->get('/admin/setup/promotions', [ExtrasController::class, 'promotions']);
+$router->post('/admin/setup/promotions', [ExtrasController::class, 'promotions']);
+$router->get('/admin/setup/currencies', [ExtrasController::class, 'currencies']);
+$router->post('/admin/setup/currencies', [ExtrasController::class, 'currencies']);
+$router->get('/admin/setup/tax', [ExtrasController::class, 'tax']);
+$router->post('/admin/setup/tax', [ExtrasController::class, 'tax']);
+$router->get('/admin/setup/email-templates', [ExtrasController::class, 'emailTemplates']);
+$router->post('/admin/setup/email-templates', [ExtrasController::class, 'emailTemplates']);
+$router->get('/admin/setup/departments', [ExtrasController::class, 'departments']);
+$router->post('/admin/setup/departments', [ExtrasController::class, 'departments']);
 
 $uriPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 $scriptDir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '')), '/');

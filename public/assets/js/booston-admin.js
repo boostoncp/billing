@@ -114,5 +114,82 @@
     window.addEventListener('resize', layoutPriorityTabs);
     if (openerBtn) openerBtn.addEventListener('click', function () { setTimeout(layoutPriorityTabs, 220); });
     if (collapseBtn) collapseBtn.addEventListener('click', function () { setTimeout(layoutPriorityTabs, 220); });
+
+    // WHMCS-style Rich Markdown Ticket Editor
+    document.querySelectorAll('.bb-editor').forEach(function (editor) {
+      const textarea = editor.querySelector('textarea');
+      const preview = editor.querySelector('.bb-editor-preview');
+      const statsEl = editor.querySelector('.bb-editor-stats');
+      if (!textarea) return;
+
+      function updateStats() {
+        if (!statsEl) return;
+        const val = textarea.value;
+        const lines = val === '' ? 0 : val.split('\n').length;
+        const words = val.trim() === '' ? 0 : val.trim().split(/\s+/).length;
+        statsEl.textContent = 'lines: ' + lines + '  words: ' + words + '  ready';
+      }
+
+      function wrapSelection(before, after, placeholder) {
+        const start = textarea.selectionStart;
+        const end = textarea.selectionEnd;
+        const selected = textarea.value.substring(start, end) || placeholder || '';
+        const replacement = before + selected + after;
+        textarea.setRangeText(replacement, start, end, 'select');
+        textarea.focus();
+        updateStats();
+      }
+
+      function renderMarkdown(md) {
+        let html = md
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+          .replace(/^### (.+)$/gm, '<h5>$1</h5>')
+          .replace(/^## (.+)$/gm, '<h4>$1</h4>')
+          .replace(/^# (.+)$/gm, '<h3>$1</h3>')
+          .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*(.+?)\*/g, '<em>$1</em>')
+          .replace(/`([^`]+)`/g, '<code>$1</code>')
+          .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+          .replace(/^&gt; (.+)$/gm, '<blockquote class="border-start border-3 ps-2 text-secondary">$1</blockquote>')
+          .replace(/^- (.+)$/gm, '<li>$1</li>')
+          .replace(/\n/g, '<br>');
+        return html || '<span class="text-secondary">Nothing to preview.</span>';
+      }
+
+      editor.querySelectorAll('[data-md-action]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const act = btn.getAttribute('data-md-action');
+          if (act === 'bold') wrapSelection('**', '**', 'bold text');
+          else if (act === 'italic') wrapSelection('*', '*', 'italic text');
+          else if (act === 'heading') wrapSelection('## ', '', 'Heading');
+          else if (act === 'link') wrapSelection('[', '](https://)', 'link text');
+          else if (act === 'ul') wrapSelection('\n- ', '', 'List item');
+          else if (act === 'ol') wrapSelection('\n1. ', '', 'List item');
+          else if (act === 'code') wrapSelection('`', '`', 'code');
+          else if (act === 'quote') wrapSelection('\n> ', '', 'Quote');
+          else if (act === 'preview' && preview) {
+            const isPreview = !preview.classList.contains('d-none');
+            if (isPreview) {
+              preview.classList.add('d-none');
+              textarea.classList.remove('d-none');
+              btn.classList.remove('active');
+            } else {
+              preview.innerHTML = renderMarkdown(textarea.value);
+              textarea.classList.add('d-none');
+              preview.classList.remove('d-none');
+              btn.classList.add('active');
+            }
+          } else if (act === 'fullscreen') {
+            editor.classList.toggle('fullscreen');
+            btn.classList.toggle('active');
+          } else if (act === 'help') {
+            alert('Markdown Shortcuts:\n**Bold**  *Italic*  ## Heading\n[Link](https://...)  `Code`  > Quote  - List');
+          }
+        });
+      });
+
+      textarea.addEventListener('input', updateStats);
+      updateStats();
+    });
   });
 })();
