@@ -126,6 +126,11 @@ final class MailerService
                 'subject' => 'Invoice #{$invoice_num} Generated',
                 'message' => '<p>Dear {$client_name},</p><p>A new invoice <strong>#{$invoice_num}</strong> has been generated for your account.</p><p><strong>Amount Due:</strong> {$total}<br><strong>Due Date:</strong> {$due_date}</p><p><a href="{$invoice_url}">View &amp; Pay Invoice</a></p>',
             ],
+            'Invoice Overdue Notice' => [
+                'type'    => 'invoice',
+                'subject' => 'Overdue Notice — Invoice #{$invoice_num}',
+                'message' => '<p>Dear {$client_name},</p><p>This is a reminder that invoice <strong>#{$invoice_num}</strong> (Amount Due: <strong>{$total}</strong>, Due Date: {$due_date}) is now overdue.</p><p>Please settle this invoice promptly to avoid service suspension:</p><p><a href="{$invoice_url}">Pay Invoice Now</a></p>',
+            ],
             'Invoice Payment Confirmation' => [
                 'type'    => 'invoice',
                 'subject' => 'Payment Received — Invoice #{$invoice_num}',

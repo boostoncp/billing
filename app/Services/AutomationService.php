@@ -9,27 +9,82 @@ use App\Core\HookEngine;
 use App\Core\Settings;
 
 /**
- * Daily billing & provisioning automation engine.
+ * Daily billing, domain, ticket & provisioning automation engine.
  */
 final class AutomationService
 {
     public static function runAll(): array
     {
+        // Prevent overlapping concurrent cron runs via non-blocking file lock
+        $lockDir = base_path('storage/cache');
+        if (!is_dir($lockDir)) {
+            @mkdir($lockDir, 0755, true);
+        }
+        $lockFp = @fopen($lockDir . '/cron.lock', 'c');
+        if ($lockFp && !@flock($lockFp, LOCK_EX | LOCK_NB)) {
+            @fclose($lockFp);
+            return [
+                'locked'              => true,
+                'invoices_generated'  => 0,
+                'domains_invoiced'    => 0,
+                'invoices_overdue'    => 0,
+                'late_fees_applied'   => 0,
+                'services_suspended'  => 0,
+                'services_terminated' => 0,
+                'domains_synced'      => 0,
+                'tickets_closed'      => 0,
+                'emails_sent'         => 0,
+                'credits_applied'     => 0,
+            ];
+        }
+
+        try {
+            return self::executePipeline();
+        } finally {
+            if ($lockFp) {
+                @flock($lockFp, LOCK_UN);
+                @fclose($lockFp);
+            }
+        }
+    }
+
+    private static function executePipeline(): array
+    {
         $invoiceDaysBefore = max(1, (int) Settings::get('cron_invoice_days', '7'));
         $suspendDaysAfter  = max(1, (int) Settings::get('cron_suspend_days', '5'));
         $autoSuspend       = Settings::get('cron_auto_suspend', '1') === '1';
+        $autoTerminate     = Settings::get('cron_auto_terminate', '0') === '1';
+        $terminateDays     = max(7, (int) Settings::get('cron_terminate_days', '30'));
+        $closeTicketDays   = max(0, (int) Settings::get('cron_close_tickets_days', '7'));
         $continuousGen     = Settings::get('continuous_invoice_gen', '0') === '1';
+        $sendEmails        = Settings::get('cron_send_emails', '1') === '1';
+        $autoApplyCredit   = Settings::get('cron_auto_apply_credit', '1') === '1';
 
         $stats = [
-            'invoices_generated' => 0,
-            'invoices_overdue'   => 0,
-            'late_fees_applied'  => 0,
-            'services_suspended' => 0,
+            'invoices_generated'  => 0,
+            'domains_invoiced'    => 0,
+            'invoices_overdue'    => 0,
+            'late_fees_applied'   => 0,
+            'services_suspended'  => 0,
+            'services_terminated' => 0,
+            'domains_synced'      => 0,
+            'tickets_closed'      => 0,
+            'emails_sent'         => 0,
+            'credits_applied'     => 0,
         ];
 
-        // 1. Generate renewal invoices for active services due within $invoiceDaysBefore days
+        $taxEnabled = Settings::get('enable_invoice_tax', '1') === '1';
+
+        // 1a. Generate renewal invoices for active hosting services due within $invoiceDaysBefore days
         $dupGuardSql = $continuousGen
-            ? ''
+            ? "AND NOT EXISTS (
+                   SELECT 1 FROM invoice_items ii
+                   JOIN invoices i ON i.id = ii.invoice_id
+                   WHERE ii.rel_type = 'Hosting'
+                     AND ii.rel_id = hs.id
+                     AND i.due_date = hs.next_due_date
+                     AND i.status != 'Cancelled'
+               )"
             : "AND NOT EXISTS (
                    SELECT 1 FROM invoice_items ii
                    JOIN invoices i ON i.id = ii.invoice_id
@@ -37,8 +92,9 @@ final class AutomationService
                      AND ii.rel_id = hs.id
                      AND i.status IN ('Unpaid', 'Overdue')
                )";
+
         $dueServices = Database::fetchAll(
-            "SELECT hs.*, p.name AS product_name, c.email AS client_email
+            "SELECT hs.*, p.name AS product_name, c.email AS client_email, c.country AS client_country, c.tax_exempt
              FROM hosting_services hs
              JOIN clients c ON c.id = hs.client_id
              LEFT JOIN products p ON p.id = hs.product_id
@@ -52,32 +108,72 @@ final class AutomationService
         );
 
         foreach ($dueServices as $svc) {
-            Database::transaction(static function () use ($svc, &$stats): void {
-                $amount = (float) $svc['amount'];
-                $dueDate = (string) $svc['next_due_date'];
-                $clientId = (int) $svc['client_id'];
+            $desc = ($svc['product_name'] ?? 'Hosting Service')
+                . ($svc['domain'] !== '' ? ' - ' . $svc['domain'] : '')
+                . " ({$svc['billing_cycle']}) Renewal";
 
-                Database::execute(
-                    'INSERT INTO invoices (client_id, date_created, due_date, subtotal, total, payment_method, status)
-                     VALUES (:cid, CURDATE(), :due, :sub, :tot, "banktransfer", "Unpaid")',
-                    ['cid' => $clientId, 'due' => $dueDate, 'sub' => $amount, 'tot' => $amount]
-                );
-                $invoiceId = (int) Database::lastInsertId();
-                $invNum = 'INV-' . str_pad((string) $invoiceId, 5, '0', STR_PAD_LEFT);
-                Database::execute('UPDATE invoices SET invoice_num = :n WHERE id = :id', ['n' => $invNum, 'id' => $invoiceId]);
-
-                $desc = ($svc['product_name'] ?? 'Hosting Service')
-                    . ($svc['domain'] !== '' ? ' - ' . $svc['domain'] : '')
-                    . " ({$svc['billing_cycle']}) Renewal";
-
-                Database::execute(
-                    'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount)
-                     VALUES (:iid, :cid, "Hosting", :sid, :desc, :amt)',
-                    ['iid' => $invoiceId, 'cid' => $clientId, 'sid' => (int) $svc['id'], 'desc' => $desc, 'amt' => $amount]
-                );
-
+            $created = self::createRenewalInvoice(
+                (int) $svc['client_id'],
+                (string) ($svc['client_country'] ?? ''),
+                !empty($svc['tax_exempt']),
+                $taxEnabled,
+                $autoApplyCredit,
+                'Hosting',
+                (int) $svc['id'],
+                $desc,
+                (float) $svc['amount'],
+                (string) $svc['next_due_date'],
+                $sendEmails,
+                $stats
+            );
+            if ($created) {
                 $stats['invoices_generated']++;
-            });
+            }
+        }
+
+        // 1b. Generate renewal invoices for active domains (respecting do_not_renew)
+        $domGuardSql = "AND NOT EXISTS (
+            SELECT 1 FROM invoice_items ii
+            JOIN invoices i ON i.id = ii.invoice_id
+            WHERE ii.rel_type = 'Domain'
+              AND ii.rel_id = d.id
+              AND (i.status IN ('Unpaid', 'Overdue') OR i.due_date = d.next_due_date)
+              AND i.status != 'Cancelled'
+        )";
+        $dueDomains = Database::fetchAll(
+            "SELECT d.*, c.country AS client_country, c.tax_exempt
+             FROM domains d
+             JOIN clients c ON c.id = d.client_id
+             WHERE d.status = 'Active'
+               AND (d.do_not_renew IS NULL OR d.do_not_renew = 0)
+               AND d.recurring_amount > 0
+               AND d.next_due_date IS NOT NULL
+               AND d.next_due_date <= DATE_ADD(CURDATE(), INTERVAL :days DAY)
+               {$domGuardSql}",
+            ['days' => $invoiceDaysBefore]
+        );
+
+        foreach ($dueDomains as $dom) {
+            $yrs = max(1, (int) ($dom['registration_period'] ?? 1));
+            $desc = 'Domain Renewal - ' . $dom['domain'] . " ({$yrs} Year" . ($yrs > 1 ? 's' : '') . ')';
+            $created = self::createRenewalInvoice(
+                (int) $dom['client_id'],
+                (string) ($dom['client_country'] ?? ''),
+                !empty($dom['tax_exempt']),
+                $taxEnabled,
+                $autoApplyCredit,
+                'Domain',
+                (int) $dom['id'],
+                $desc,
+                (float) $dom['recurring_amount'],
+                (string) $dom['next_due_date'],
+                $sendEmails,
+                $stats
+            );
+            if ($created) {
+                $stats['domains_invoiced']++;
+                $stats['invoices_generated']++;
+            }
         }
 
         // 2. Mark past-due Unpaid invoices as Overdue
@@ -120,6 +216,42 @@ final class AutomationService
             }
         }
 
+        // 2c. Send Overdue Invoice Reminder emails (max once per invoice every 3 days)
+        if ($sendEmails) {
+            $overdueNotices = Database::fetchAll(
+                "SELECT i.id, i.invoice_num, i.total, i.due_date, i.client_id, c.overdue_notices
+                 FROM invoices i
+                 JOIN clients c ON c.id = i.client_id
+                 WHERE i.status = 'Overdue'
+                   AND (c.overdue_notices IS NULL OR c.overdue_notices = 1)
+                 ORDER BY i.id ASC
+                 LIMIT 25"
+            );
+            foreach ($overdueNotices as $ov) {
+                $invNum = (string) ($ov['invoice_num'] ?: $ov['id']);
+                $recentlySent = Database::fetchColumn(
+                    "SELECT id FROM email_logs
+                     WHERE client_id = :cid
+                       AND subject LIKE :sub
+                       AND created_at >= DATE_SUB(NOW(), INTERVAL 3 DAY)
+                     LIMIT 1",
+                    ['cid' => (int) $ov['client_id'], 'sub' => '%' . $invNum . '%']
+                );
+                if ($recentlySent) {
+                    continue;
+                }
+                $ok = MailerService::sendTemplate('Invoice Overdue Notice', (int) $ov['client_id'], [
+                    'invoice_num' => $invNum,
+                    'total'       => format_currency($ov['total']),
+                    'due_date'    => (string) $ov['due_date'],
+                    'invoice_url' => app_url('client/invoices/' . (int) $ov['id']),
+                ]);
+                if ($ok) {
+                    $stats['emails_sent']++;
+                }
+            }
+        }
+
         // 3. Auto-suspend overdue services
         if ($autoSuspend) {
             $overdueServices = Database::fetchAll(
@@ -138,8 +270,25 @@ final class AutomationService
             }
         }
 
+        // 3b. Auto-terminate long-suspended services (disabled by default for safety)
+        if ($autoTerminate) {
+            $termServices = Database::fetchAll(
+                "SELECT id FROM hosting_services
+                 WHERE status = 'Suspended'
+                   AND next_due_date IS NOT NULL
+                   AND next_due_date <= DATE_SUB(CURDATE(), INTERVAL :days DAY)",
+                ['days' => $terminateDays]
+            );
+            foreach ($termServices as $ts) {
+                $res = ProvisioningService::runAction((int) $ts['id'], 'TerminateAccount', null);
+                if ($res['ok']) {
+                    $stats['services_terminated']++;
+                }
+            }
+        }
+
         // 4. Registrar Domain Expiry & Status Sync
-        $domainsSynced = 0;
+        $syncNextDue = Settings::get('domain_sync_next_due', '1') === '1';
         if (Settings::get('domain_sync_enabled', '1') === '1') {
             $syncDomains = Database::fetchAll(
                 "SELECT * FROM domains
@@ -156,30 +305,47 @@ final class AutomationService
                     if ($slug === '') {
                         continue;
                     }
-                    $caps = \App\Services\ModuleLoader::registrarCapabilities($slug);
+                    $caps = ModuleLoader::registrarCapabilities($slug);
                     if (empty($caps['Sync'])) {
                         continue;
                     }
-                    $res = \App\Services\ModuleLoader::runRegistrarAction($dom, 'Sync');
+                    $res = ModuleLoader::runRegistrarAction($dom, 'Sync');
                     if (!empty($res['ok']) && is_array($res['data'] ?? null)) {
                         $d = $res['data'];
                         $exp = trim((string) ($d['expirydate'] ?? ''));
                         $newStatus = !empty($d['expired']) ? 'Expired' : (string) $dom['status'];
                         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $exp)) {
-                            Database::execute(
-                                'UPDATE domains SET expiry_date = :exp, status = :st WHERE id = :id',
-                                ['exp' => $exp, 'st' => $newStatus, 'id' => (int) $dom['id']]
-                            );
+                            if ($syncNextDue) {
+                                Database::execute(
+                                    'UPDATE domains SET expiry_date = :exp, next_due_date = :due, status = :st WHERE id = :id',
+                                    ['exp' => $exp, 'due' => $exp, 'st' => $newStatus, 'id' => (int) $dom['id']]
+                                );
+                            } else {
+                                Database::execute(
+                                    'UPDATE domains SET expiry_date = :exp, status = :st WHERE id = :id',
+                                    ['exp' => $exp, 'st' => $newStatus, 'id' => (int) $dom['id']]
+                                );
+                            }
                         } else {
                             Database::execute('UPDATE domains SET status = :st WHERE id = :id', ['st' => $newStatus, 'id' => (int) $dom['id']]);
                         }
-                        $domainsSynced++;
+                        $stats['domains_synced']++;
                     }
                 } catch (\Throwable) {
                 }
             }
         }
-        $stats['domains_synced'] = $domainsSynced;
+
+        // 5. Auto-close inactive answered support tickets
+        if ($closeTicketDays > 0) {
+            $stats['tickets_closed'] = Database::execute(
+                "UPDATE tickets
+                 SET status = 'Closed', updated_at = NOW()
+                 WHERE status = 'Answered'
+                   AND updated_at <= DATE_SUB(NOW(), INTERVAL :days DAY)",
+                ['days' => $closeTicketDays]
+            );
+        }
 
         Settings::set('cron_last_run', date('Y-m-d H:i:s'));
         Settings::set('cron_last_summary', json_encode($stats));
@@ -189,11 +355,15 @@ final class AutomationService
             'INSERT INTO activity_logs (description, ip_address, created_at) VALUES (:desc, :ip, NOW())',
             [
                 'desc' => sprintf(
-                    'Cron Run: %d invoices created, %d overdue, %d suspended, %d domains synced',
+                    'Cron Run: %d invoices (%d domains), %d overdue, %d late fees, %d suspended, %d terminated, %d domains synced, %d tickets closed',
                     $stats['invoices_generated'],
+                    $stats['domains_invoiced'],
                     $stats['invoices_overdue'],
+                    $stats['late_fees_applied'],
                     $stats['services_suspended'],
-                    $domainsSynced
+                    $stats['services_terminated'],
+                    $stats['domains_synced'],
+                    $stats['tickets_closed']
                 ),
                 'ip' => client_ip(),
             ]
@@ -201,5 +371,101 @@ final class AutomationService
 
         HookEngine::run('DailyCronJob', $stats);
         return $stats;
+    }
+
+    private static function createRenewalInvoice(
+        int $clientId,
+        string $country,
+        bool $taxExempt,
+        bool $taxEnabled,
+        bool $autoApplyCredit,
+        string $relType,
+        int $relId,
+        string $desc,
+        float $subtotal,
+        string $dueDate,
+        bool $sendEmails,
+        array &$stats
+    ): bool {
+        $taxRate = 0.0;
+        if ($taxEnabled && !$taxExempt) {
+            $rule = null;
+            if ($country !== '') {
+                $rule = Database::fetchOne('SELECT rate FROM tax_rules WHERE country = :c LIMIT 1', ['c' => strtoupper($country)]);
+            }
+            if (!$rule) {
+                $rule = Database::fetchOne("SELECT rate FROM tax_rules WHERE country = '' OR country = '*' LIMIT 1");
+            }
+            $taxRate = $rule ? (float) $rule['rate'] : 0.0;
+        }
+        $taxAmt = $taxRate > 0 ? round($subtotal * ($taxRate / 100), 2) : 0.0;
+        $total  = round($subtotal + $taxAmt, 2);
+
+        $invId = 0;
+        $invNum = '';
+        $paidByCredit = false;
+
+        Database::transaction(static function () use (
+            $clientId, $relType, $relId, $desc, $subtotal, $taxAmt, $taxRate, $total, $dueDate,
+            $autoApplyCredit, &$invId, &$invNum, &$paidByCredit, &$stats
+        ): void {
+            $creditApplied = 0.0;
+            $status = 'Unpaid';
+            if ($autoApplyCredit && $total > 0) {
+                $bal = (float) Database::fetchColumn('SELECT credit FROM clients WHERE id = :id FOR UPDATE', ['id' => $clientId]);
+                if ($bal > 0) {
+                    $creditApplied = round(min($bal, $total), 2);
+                    Database::execute('UPDATE clients SET credit = credit - :a WHERE id = :id', ['a' => $creditApplied, 'id' => $clientId]);
+                    $stats['credits_applied']++;
+                }
+            }
+            $netTotal = round(max(0.0, $total - $creditApplied), 2);
+            if ($netTotal <= 0) {
+                $status = 'Paid';
+                $paidByCredit = true;
+            }
+
+            Database::execute(
+                'INSERT INTO invoices (client_id, date_created, due_date, subtotal, tax, tax_rate, credit, total, payment_method, status, date_paid)
+                 VALUES (:cid, CURDATE(), :due, :sub, :tax, :tr, :cr, :tot, "banktransfer", :st, IF(:st2 = "Paid", NOW(), NULL))',
+                [
+                    'cid' => $clientId,
+                    'due' => $dueDate,
+                    'sub' => $subtotal,
+                    'tax' => $taxAmt,
+                    'tr'  => $taxRate,
+                    'cr'  => $creditApplied,
+                    'tot' => $netTotal,
+                    'st'  => $status,
+                    'st2' => $status,
+                ]
+            );
+            $invId = (int) Database::lastInsertId();
+            $invNum = 'INV-' . str_pad((string) $invId, 5, '0', STR_PAD_LEFT);
+            Database::execute('UPDATE invoices SET invoice_num = :n WHERE id = :id', ['n' => $invNum, 'id' => $invId]);
+
+            Database::execute(
+                'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed)
+                 VALUES (:iid, :cid, :rt, :rid, :desc, :amt, 1)',
+                ['iid' => $invId, 'cid' => $clientId, 'rt' => $relType, 'rid' => $relId, 'desc' => $desc, 'amt' => $subtotal]
+            );
+        });
+
+        if ($paidByCredit && $invId > 0) {
+            HookEngine::run('InvoicePaid', ['invoice_id' => $invId]);
+            ProvisioningService::provisionPaidInvoice($invId);
+        } elseif ($sendEmails && $invId > 0) {
+            $ok = MailerService::sendTemplate('Invoice Created', $clientId, [
+                'invoice_num' => $invNum,
+                'total'       => format_currency($total),
+                'due_date'    => $dueDate,
+                'invoice_url' => app_url('client/invoices/' . $invId),
+            ]);
+            if ($ok) {
+                $stats['emails_sent']++;
+            }
+        }
+
+        return $invId > 0;
     }
 }

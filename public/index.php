@@ -186,6 +186,7 @@ $router->get('/admin/reports', [ReportsController::class, 'index']);
 $router->get('/admin/utilities/automation', [UtilitiesController::class, 'automation']);
 $router->post('/admin/utilities/automation/run', [UtilitiesController::class, 'runCronNow']);
 $router->post('/admin/utilities/automation/settings', [UtilitiesController::class, 'saveAutomationSettings']);
+$router->get('/cron', [UtilitiesController::class, 'webCron']);
 $router->get('/admin/utilities/activity-log', [UtilitiesController::class, 'activityLog']);
 $router->get('/admin/utilities/email-log', [UtilitiesController::class, 'emailLog']);
 $router->get('/admin/utilities/todolist', [UtilitiesController::class, 'todolist']);

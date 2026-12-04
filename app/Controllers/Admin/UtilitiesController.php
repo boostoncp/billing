@@ -15,6 +15,11 @@ final class UtilitiesController
     {
         $admin = Auth::requireAdmin();
         $summary = json_decode(Settings::get('cron_last_summary', '{}'), true) ?: [];
+        $cronKey = Settings::get('cron_secret_key', '');
+        if ($cronKey === '') {
+            $cronKey = bin2hex(random_bytes(16));
+            Settings::set('cron_secret_key', $cronKey);
+        }
 
         view('admin/utilities/automation', [
             'pageTitle'   => 'Automation Status',
@@ -26,31 +31,71 @@ final class UtilitiesController
             'summary'     => $summary,
             'settings'    => Settings::all(),
             'cronPath'    => base_path('cron.php'),
+            'cronWebUrl'  => app_url('cron?key=' . urlencode($cronKey)),
             'success'     => flash('success'),
+            'error'       => flash('error'),
         ]);
     }
 
     public function runCronNow(): void
     {
         Auth::requireAdmin();
+        if (!\App\Core\Csrf::verify()) {
+            flash('error', 'Invalid CSRF token.');
+            redirect(admin_url('utilities/automation'));
+        }
         $stats = AutomationService::runAll();
-        flash('success', sprintf(
-            'Automation executed: %d invoices generated, %d marked overdue, %d suspended.',
-            $stats['invoices_generated'],
-            $stats['invoices_overdue'],
-            $stats['services_suspended']
-        ));
+        if (!empty($stats['locked'])) {
+            flash('error', 'Another cron run is currently in progress. Please wait a few seconds.');
+        } else {
+            flash('success', sprintf(
+                'Automation executed: %d invoices (%d domains), %d overdue, %d late fees, %d suspended, %d terminated, %d domains synced, %d tickets closed.',
+                $stats['invoices_generated'] ?? 0,
+                $stats['domains_invoiced'] ?? 0,
+                $stats['invoices_overdue'] ?? 0,
+                $stats['late_fees_applied'] ?? 0,
+                $stats['services_suspended'] ?? 0,
+                $stats['services_terminated'] ?? 0,
+                $stats['domains_synced'] ?? 0,
+                $stats['tickets_closed'] ?? 0
+            ));
+        }
         redirect(admin_url('utilities/automation'));
     }
 
     public function saveAutomationSettings(): void
     {
         Auth::requireAdmin();
+        if (!\App\Core\Csrf::verify()) {
+            flash('error', 'Invalid CSRF token.');
+            redirect(admin_url('utilities/automation'));
+        }
+        if (($_POST['action'] ?? '') === 'regen_key') {
+            Settings::set('cron_secret_key', bin2hex(random_bytes(16)));
+            flash('success', 'Web cron secret key regenerated.');
+            redirect(admin_url('utilities/automation'));
+        }
         Settings::set('cron_invoice_days', (string) max(1, (int) ($_POST['cron_invoice_days'] ?? 7)));
         Settings::set('cron_suspend_days', (string) max(1, (int) ($_POST['cron_suspend_days'] ?? 5)));
+        Settings::set('cron_terminate_days', (string) max(7, (int) ($_POST['cron_terminate_days'] ?? 30)));
+        Settings::set('cron_close_tickets_days', (string) max(0, (int) ($_POST['cron_close_tickets_days'] ?? 7)));
         Settings::set('cron_auto_suspend', isset($_POST['cron_auto_suspend']) ? '1' : '0');
+        Settings::set('cron_auto_terminate', isset($_POST['cron_auto_terminate']) ? '1' : '0');
+        Settings::set('cron_send_emails', isset($_POST['cron_send_emails']) ? '1' : '0');
+        Settings::set('cron_auto_apply_credit', isset($_POST['cron_auto_apply_credit']) ? '1' : '0');
         flash('success', 'Automation settings saved.');
         redirect(admin_url('utilities/automation'));
+    }
+
+    public function webCron(): void
+    {
+        $expected = Settings::get('cron_secret_key', '');
+        $provided = (string) ($_GET['key'] ?? '');
+        if ($expected === '' || $provided === '' || !hash_equals($expected, $provided)) {
+            json_response(['ok' => false, 'error' => 'Unauthorized cron key'], 403);
+        }
+        $stats = AutomationService::runAll();
+        json_response(['ok' => true, 'timestamp' => date('Y-m-d H:i:s'), 'stats' => $stats]);
     }
 
     public function activityLog(): void
