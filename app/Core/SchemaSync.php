@@ -10,7 +10,7 @@ final class SchemaSync
 {
     public static function ensure(): void
     {
-        $done = Cache::get('system:schema_sync:v3', false);
+        $done = Cache::get('system:schema_sync:v4', false);
         if ($done === true) {
             return;
         }
@@ -184,6 +184,24 @@ final class SchemaSync
             $pdo->exec($sql);
         }
 
-        Cache::set('system:schema_sync:v3', true, 86400);
+        self::addColumnIfMissing($pdo, 'domains', 'ns1', "VARCHAR(191) NOT NULL DEFAULT ''");
+        self::addColumnIfMissing($pdo, 'domains', 'ns2', "VARCHAR(191) NOT NULL DEFAULT ''");
+        self::addColumnIfMissing($pdo, 'domains', 'ns3', "VARCHAR(191) NOT NULL DEFAULT ''");
+        self::addColumnIfMissing($pdo, 'domains', 'ns4', "VARCHAR(191) NOT NULL DEFAULT ''");
+        self::addColumnIfMissing($pdo, 'domains', 'registrar_lock', 'TINYINT(1) NOT NULL DEFAULT 1');
+        self::addColumnIfMissing($pdo, 'clients', 'two_factor_secret', 'VARCHAR(255) NULL');
+
+        Cache::set('system:schema_sync:v4', true, 86400);
+    }
+
+    private static function addColumnIfMissing(\PDO $pdo, string $table, string $col, string $def): void
+    {
+        $stmt = $pdo->prepare(
+            'SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c'
+        );
+        $stmt->execute(['t' => $table, 'c' => $col]);
+        if ((int) $stmt->fetchColumn() === 0) {
+            $pdo->exec("ALTER TABLE `{$table}` ADD COLUMN `{$col}` {$def}");
+        }
     }
 }

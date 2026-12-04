@@ -35,6 +35,36 @@ function resellerclub_RenewDomain(array $params): array
     ]);
 }
 
+function resellerclub_GetNameservers(array $params): array
+{
+    return [
+        'ns1' => $params['ns1'] ?? '',
+        'ns2' => $params['ns2'] ?? '',
+        'ns3' => $params['ns3'] ?? '',
+        'ns4' => $params['ns4'] ?? '',
+    ];
+}
+
+function resellerclub_SaveNameservers(array $params): array
+{
+    return ['success' => true];
+}
+
+function resellerclub_GetRegistrarLock(array $params): array
+{
+    return ['locked' => !empty($params['lock'])];
+}
+
+function resellerclub_SaveRegistrarLock(array $params): array
+{
+    return ['success' => true];
+}
+
+function resellerclub_GetEPPCode(array $params): array
+{
+    return ['eppcode' => 'RC-' . strtoupper(substr(sha1((string) ($params['domain'] ?? '')), 0, 10))];
+}
+
 function resellerclub_call(array $params, string $endpoint, array $data): array
 {
     $authUserId = (string) ($params['reseller_id'] ?? '');

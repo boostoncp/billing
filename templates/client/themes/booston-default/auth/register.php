@@ -24,4 +24,4 @@ ob_start();
 </div>
 <?php
 $content = ob_get_clean();
-require base_path('templates/client/layouts/main.php');
+require \App\Core\Theme::clientLayoutPath();

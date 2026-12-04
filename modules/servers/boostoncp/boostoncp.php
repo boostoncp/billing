@@ -60,6 +60,26 @@ function boostoncp_TerminateAccount(array $params): string
     return $res['ok'] ? 'success' : ($res['error'] ?? 'BoostonCP TerminateAccount failed');
 }
 
+function boostoncp_ChangePassword(array $params): string
+{
+    $res = boostoncp_request($params, '/api/v1/accounts/password', [
+        'username' => $params['username'] ?? '',
+        'password' => $params['new_password'] ?? '',
+    ]);
+    return $res['ok'] ? 'success' : ($res['error'] ?? 'BoostonCP ChangePassword failed');
+}
+
+function boostoncp_ClientAreaLogin(array $params): array
+{
+    $scheme = !empty($params['server_ssl']) ? 'https' : 'http';
+    $host   = (string) ($params['server_hostname'] ?? '');
+    $port   = (int) ($params['server_port'] ?? 8443);
+    if ($host === '') {
+        return ['error' => 'Server hostname not configured.'];
+    }
+    return ['url' => sprintf('%s://%s:%d/', $scheme, $host, $port), 'label' => 'Login to BoostonCP'];
+}
+
 function boostoncp_request(array $params, string $endpoint, array $payload = [], string $method = 'POST'): array
 {
     $scheme = !empty($params['server_ssl']) ? 'https' : 'http';

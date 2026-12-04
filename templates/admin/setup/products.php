@@ -51,10 +51,9 @@ ob_start();
             <div class="col-md-4">
               <label class="form-label">Server Module</label>
               <select name="server_module" class="form-select">
-                <option value="boostoncp">BoostonCP (Native)</option>
-                <option value="cpanel">cPanel</option>
-                <option value="directadmin">DirectAdmin</option>
-                <option value="virtualizor">Virtualizor</option>
+                <?php foreach (($serverModules ?? ['boostoncp', 'cpanel']) as $mod): ?>
+                  <option value="<?= e($mod) ?>"><?= e(ucfirst($mod)) ?></option>
+                <?php endforeach; ?>
               </select>
             </div>
             <div class="col-md-4"><label class="form-label">Package Name</label><input type="text" name="package_name" class="form-control" value="default"></div>

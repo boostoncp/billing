@@ -129,18 +129,30 @@ final class Auth
 
     public static function attemptClient(string $email, string $password): bool
     {
+        return self::attemptClientStatus($email, $password) === 'ok';
+    }
+
+    public static function attemptClientStatus(string $email, string $password): string
+    {
         $client = Database::fetchOne(
-            'SELECT id, first_name, last_name, email, password_hash, status FROM clients WHERE email = :e LIMIT 1',
+            'SELECT id, first_name, last_name, email, password_hash, status, two_factor_secret FROM clients WHERE email = :e LIMIT 1',
             ['e' => $email]
         );
         if (!$client || $client['status'] === 'Closed') {
-            return false;
+            return 'fail';
         }
         if (!self::verifyPassword($password, (string) $client['password_hash'])) {
-            return false;
+            return 'fail';
+        }
+        if (!empty($client['two_factor_secret'])) {
+            $_SESSION['_booston_client_pending_2fa'] = [
+                'client_id' => (int) $client['id'],
+                'expires'   => time() + 300,
+            ];
+            return '2fa';
         }
         self::setClientSession($client);
-        return true;
+        return 'ok';
     }
 
     public static function loginClientById(int $clientId): void

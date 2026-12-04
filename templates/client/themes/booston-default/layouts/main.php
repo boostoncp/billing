@@ -1,0 +1,184 @@
+<?php
+/**
+ * Booston-Default Client Area Theme Layout (Sajano-Guchano Sidebar + Responsive + Light/Dark).
+ * @var string $pageTitle
+ * @var string $companyName
+ * @var string $content
+ */
+$clientUser = \App\Core\Auth::client();
+$currentPath = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '/';
+$showSidebar = $clientUser && (str_contains($currentPath, '/client'));
+
+$sidebarClient = null;
+if ($showSidebar) {
+    $sidebarClient = \App\Core\Database::fetchOne(
+        'SELECT id, first_name, last_name, company_name, email, credit, status FROM clients WHERE id = :id LIMIT 1',
+        ['id' => (int) $clientUser['id']]
+    );
+}
+?>
+<!doctype html>
+<html lang="en" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><?= e($pageTitle ?? 'Client Portal') ?> — <?= e($companyName ?? 'Booston Billing') ?></title>
+  <link rel="icon" type="image/svg+xml" href="<?= e(app_url('public/assets/img/brand/icon.svg')) ?>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="<?= e(app_url('public/assets/css/booston-admin.css')) ?>?v=<?= (int) @filemtime(base_path('public/assets/css/booston-admin.css')) ?>">
+  <script src="<?= e(app_url('public/assets/js/booston-admin.js')) ?>?v=<?= (int) @filemtime(base_path('public/assets/js/booston-admin.js')) ?>"></script>
+</head>
+<body class="d-flex flex-column min-vh-100">
+  <!-- Top Bar -->
+  <nav class="navbar navbar-expand-lg bb-topbar px-3">
+    <div class="container-fluid px-0">
+      <div class="d-flex align-items-center gap-2">
+        <?php if ($showSidebar): ?>
+          <button type="button" id="bb-mobile-sidebar-toggle" class="btn btn-sm text-white d-lg-none border-0 p-1" aria-label="Toggle Sidebar">
+            <i class="bi bi-list fs-4"></i>
+          </button>
+        <?php endif; ?>
+        <a class="navbar-brand d-flex align-items-center me-3" href="<?= e(app_url($clientUser ? 'client' : '')) ?>">
+          <img src="<?= e(app_url('public/assets/img/brand/logo-white.svg')) ?>" alt="BoostonBilling" height="30" style="width:auto;display:block;">
+        </a>
+      </div>
+
+      <button class="navbar-toggler border-0 text-white" type="button" data-bs-toggle="collapse" data-bs-target="#bbClientNav" aria-label="Toggle Navigation">
+        <i class="bi bi-three-dots-vertical"></i>
+      </button>
+
+      <div class="collapse navbar-collapse" id="bbClientNav">
+        <ul class="navbar-nav me-auto gap-1">
+          <li class="nav-item"><a class="nav-link" href="<?= e(app_url($clientUser ? 'client' : '')) ?>">Home</a></li>
+          <li class="nav-item"><a class="nav-link" href="<?= e(app_url('cart')) ?>">Order Store</a></li>
+          <li class="nav-item"><a class="nav-link" href="<?= e(app_url('announcements')) ?>">Announcements</a></li>
+          <li class="nav-item"><a class="nav-link" href="<?= e(app_url('kb')) ?>">Knowledgebase</a></li>
+          <li class="nav-item"><a class="nav-link" href="<?= e(app_url('network-issues')) ?>">Network Status</a></li>
+        </ul>
+
+        <ul class="navbar-nav flex-row flex-wrap align-items-center justify-content-end gap-2 mt-2 mt-lg-0 pt-2 pt-lg-0 border-top border-lg-0 border-light border-opacity-25">
+          <li class="nav-item">
+            <button type="button" id="bb-theme-toggle" class="nav-link border-0 bg-transparent" title="Toggle Theme">
+              <span id="bb-theme-icon">🌙</span>
+            </button>
+          </li>
+          <?php if ($clientUser): ?>
+            <li class="nav-item dropdown">
+              <a class="nav-link dropdown-toggle" href="#" data-bs-toggle="dropdown">
+                <i class="bi bi-person-circle me-1"></i><?= e($clientUser['first_name']) ?>
+              </a>
+              <ul class="dropdown-menu dropdown-menu-end">
+                <li><a class="dropdown-item" href="<?= e(app_url('client/profile')) ?>">Edit Account Details</a></li>
+                <li><a class="dropdown-item" href="<?= e(app_url('client/security')) ?>">Security &amp; 2FA</a></li>
+                <li><a class="dropdown-item" href="<?= e(app_url('client/contacts')) ?>">Contacts / Sub-Users</a></li>
+                <li><a class="dropdown-item" href="<?= e(app_url('client/emails')) ?>">Email History</a></li>
+                <li><hr class="dropdown-divider"></li>
+                <li>
+                  <form method="post" action="<?= e(app_url('logout')) ?>" class="m-0">
+                    <?= \App\Core\Csrf::field() ?>
+                    <button type="submit" class="dropdown-item text-danger">Logout</button>
+                  </form>
+                </li>
+              </ul>
+            </li>
+          <?php else: ?>
+            <li class="nav-item"><a class="nav-link" href="<?= e(app_url('login')) ?>">Login</a></li>
+            <li class="nav-item"><a class="btn btn-sm btn-light text-primary fw-medium" href="<?= e(app_url('register')) ?>">Register</a></li>
+          <?php endif; ?>
+        </ul>
+      </div>
+    </div>
+  </nav>
+
+  <?php if ($showSidebar): ?>
+    <div class="bb-shell flex-fill">
+      <!-- Sajano-Guchano Client Sidebar -->
+      <aside id="bb-sidebar" class="bb-sidebar" style="--bb-sidebar-width: 225px;">
+        <?php if ($sidebarClient): ?>
+          <div class="bb-sidebar-section">
+            <div class="fw-semibold text-truncate"><?= e($sidebarClient['first_name'] . ' ' . $sidebarClient['last_name']) ?></div>
+            <?php if ($sidebarClient['company_name'] !== ''): ?>
+              <div class="small text-secondary text-truncate"><?= e($sidebarClient['company_name']) ?></div>
+            <?php endif; ?>
+            <div class="d-flex justify-content-between align-items-center mt-2 pt-2 border-top small">
+              <span class="text-secondary">Credit: <strong class="text-success"><?= e(format_currency($sidebarClient['credit'])) ?></strong></span>
+              <a href="<?= e(app_url('client/add-funds')) ?>" class="badge bg-success-lt text-decoration-none">+ Add</a>
+            </div>
+          </div>
+        <?php endif; ?>
+
+        <div class="bb-sidebar-section">
+          <div class="bb-sidebar-title">Dashboard</div>
+          <a href="<?= e(app_url('client')) ?>" class="bb-sidebar-link <?= $currentPath === '/client' ? 'active' : '' ?>"><i class="bi bi-speedometer2"></i> Overview</a>
+        </div>
+
+        <div class="bb-sidebar-section">
+          <div class="bb-sidebar-title">Services &amp; Domains</div>
+          <a href="<?= e(app_url('client/services')) ?>" class="bb-sidebar-link <?= str_contains($currentPath, '/client/services') ? 'active' : '' ?>"><i class="bi bi-hdd-stack"></i> My Services</a>
+          <a href="<?= e(app_url('cart')) ?>" class="bb-sidebar-link"><i class="bi bi-cart-plus"></i> Order New Service</a>
+          <a href="<?= e(app_url('client/domains')) ?>" class="bb-sidebar-link <?= str_contains($currentPath, '/client/domains') ? 'active' : '' ?>"><i class="bi bi-globe"></i> My Domains</a>
+        </div>
+
+        <div class="bb-sidebar-section">
+          <div class="bb-sidebar-title">Billing</div>
+          <a href="<?= e(app_url('client/invoices')) ?>" class="bb-sidebar-link <?= str_contains($currentPath, '/client/invoices') ? 'active' : '' ?>"><i class="bi bi-receipt"></i> My Invoices</a>
+          <a href="<?= e(app_url('client/add-funds')) ?>" class="bb-sidebar-link <?= str_contains($currentPath, '/client/add-funds') ? 'active' : '' ?>"><i class="bi bi-wallet2"></i> Add Funds</a>
+          <a href="<?= e(app_url('client/quotes')) ?>" class="bb-sidebar-link <?= str_contains($currentPath, '/client/quotes') ? 'active' : '' ?>"><i class="bi bi-file-earmark-text"></i> My Quotes</a>
+          <a href="<?= e(app_url('client/transactions')) ?>" class="bb-sidebar-link <?= str_contains($currentPath, '/client/transactions') ? 'active' : '' ?>"><i class="bi bi-credit-card"></i> Transactions</a>
+        </div>
+
+        <div class="bb-sidebar-section">
+          <div class="bb-sidebar-title">Support</div>
+          <a href="<?= e(app_url('client/tickets')) ?>" class="bb-sidebar-link <?= str_contains($currentPath, '/client/tickets') ? 'active' : '' ?>"><i class="bi bi-chat-left-text"></i> Support Tickets</a>
+          <a href="<?= e(app_url('client/tickets/open')) ?>" class="bb-sidebar-link"><i class="bi bi-plus-circle"></i> Open Ticket</a>
+          <a href="<?= e(app_url('kb')) ?>" class="bb-sidebar-link"><i class="bi bi-book"></i> Knowledgebase</a>
+        </div>
+
+        <div class="bb-sidebar-section">
+          <div class="bb-sidebar-title">Account</div>
+          <a href="<?= e(app_url('client/affiliates')) ?>" class="bb-sidebar-link <?= str_contains($currentPath, '/client/affiliates') ? 'active' : '' ?>"><i class="bi bi-share"></i> Affiliates</a>
+          <a href="<?= e(app_url('client/profile')) ?>" class="bb-sidebar-link <?= str_contains($currentPath, '/client/profile') ? 'active' : '' ?>"><i class="bi bi-person-gear"></i> Profile Details</a>
+          <a href="<?= e(app_url('client/contacts')) ?>" class="bb-sidebar-link <?= str_contains($currentPath, '/client/contacts') ? 'active' : '' ?>"><i class="bi bi-people"></i> Contacts</a>
+          <a href="<?= e(app_url('client/security')) ?>" class="bb-sidebar-link <?= str_contains($currentPath, '/client/security') ? 'active' : '' ?>"><i class="bi bi-shield-lock"></i> Security &amp; 2FA</a>
+          <a href="<?= e(app_url('client/emails')) ?>" class="bb-sidebar-link <?= str_contains($currentPath, '/client/emails') ? 'active' : '' ?>"><i class="bi bi-envelope"></i> Email History</a>
+        </div>
+
+        <div class="d-none d-lg-block">
+          <a href="#" id="bb-sidebar-collapse" class="bb-sidebar-link text-secondary">
+            <i class="bi bi-chevron-double-left"></i> Minimise Sidebar
+          </a>
+        </div>
+      </aside>
+
+      <button type="button" id="bb-sidebar-opener" class="bb-sidebar-opener" title="Open Sidebar">
+        Open Sidebar
+      </button>
+
+      <main class="bb-main">
+        <?= $content ?>
+      </main>
+    </div>
+  <?php else: ?>
+    <main class="container py-4 flex-fill">
+      <?= $content ?>
+    </main>
+  <?php endif; ?>
+
+  <footer class="border-top py-3 mt-auto small text-secondary" style="background:var(--bb-surface);">
+    <div class="container-fluid px-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span>&copy; <?= date('Y') ?> <?= e($companyName ?? 'Booston Billing') ?>. Powered by Booston Billing.</span>
+      <div class="d-flex gap-3">
+        <a href="<?= e(app_url('announcements')) ?>" class="text-decoration-none">Announcements</a>
+        <a href="<?= e(app_url('kb')) ?>" class="text-decoration-none">Knowledgebase</a>
+        <a href="<?= e(app_url('network-issues')) ?>" class="text-decoration-none">Network Status</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

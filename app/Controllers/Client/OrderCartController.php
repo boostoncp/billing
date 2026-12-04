@@ -9,6 +9,7 @@ use App\Core\Crypto;
 use App\Core\Database;
 use App\Core\HookEngine;
 use App\Core\Settings;
+use App\Core\Theme;
 
 final class OrderCartController
 {
@@ -27,7 +28,7 @@ final class OrderCartController
             )
             : [];
 
-        view('client/cart/index', [
+        Theme::orderform('index', [
             'pageTitle'   => 'Order Products & Services',
             'companyName' => Settings::get('company_name', 'Booston Billing'),
             'groups'      => $groups,
@@ -62,7 +63,7 @@ final class OrderCartController
             redirect(app_url('cart'));
         }
 
-        view('client/cart/checkout', [
+        Theme::orderform('checkout', [
             'pageTitle'   => 'Configure & Checkout — ' . $product['name'],
             'companyName' => Settings::get('company_name', 'Booston Billing'),
             'product'     => $product,

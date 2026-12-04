@@ -55,6 +55,31 @@ function cpanel_TerminateAccount(array $params): string
     return $res['ok'] ? 'success' : ($res['error'] ?? 'cPanel TerminateAccount failed');
 }
 
+function cpanel_ChangePassword(array $params): string
+{
+    $res = cpanel_request($params, '/json-api/passwd?' . http_build_query([
+        'api.version' => 1,
+        'user'        => $params['username'] ?? '',
+        'password'    => $params['new_password'] ?? '',
+    ]));
+    return $res['ok'] ? 'success' : ($res['error'] ?? 'cPanel ChangePassword failed');
+}
+
+function cpanel_ClientAreaLogin(array $params): array
+{
+    $host = (string) ($params['server_hostname'] ?? '');
+    if ($host === '') {
+        return ['error' => 'Server hostname not configured.'];
+    }
+    $res = cpanel_request($params, '/json-api/create_user_session?' . http_build_query([
+        'api.version' => 1,
+        'user'        => $params['username'] ?? '',
+        'service'     => 'cpaneld',
+    ]));
+    $url = $res['data']['data']['url'] ?? sprintf('https://%s:2083/', $host);
+    return ['url' => $url, 'label' => 'Login to cPanel'];
+}
+
 function cpanel_request(array $params, string $path): array
 {
     $scheme = !empty($params['server_ssl']) ? 'https' : 'http';

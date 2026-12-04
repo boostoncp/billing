@@ -1,5 +1,6 @@
 <?php
 ob_start();
+$preDomain = trim((string) ($_GET['domain'] ?? ''));
 ?>
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h1 class="h5 fw-semibold mb-0">Configure &amp; Checkout — <?= e($product['name']) ?></h1>
@@ -15,7 +16,7 @@ ob_start();
       <div class="card mb-3">
         <div class="card-header"><h3 class="card-title">1. Product Configuration</h3></div>
         <div class="card-body row g-3">
-          <div class="col-md-6"><label class="form-label">Domain Name</label><input type="text" name="domain" class="form-control" placeholder="example.com"></div>
+          <div class="col-md-6"><label class="form-label">Domain Name</label><input type="text" name="domain" class="form-control" value="<?= e($preDomain) ?>" placeholder="example.com"></div>
           <div class="col-md-6">
             <label class="form-label">Billing Cycle</label>
             <select name="billing_cycle" class="form-select">
@@ -66,4 +67,4 @@ ob_start();
 </form>
 <?php
 $content = ob_get_clean();
-require base_path('templates/client/layouts/main.php');
+require \App\Core\Theme::clientLayoutPath();

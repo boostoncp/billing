@@ -1,14 +1,14 @@
 <?php
 ob_start();
+$preDomain = trim((string) ($_GET['domain'] ?? ''));
 ?>
 <h1 class="h4 fw-semibold mb-3">Order Hosting &amp; Services</h1>
 
-<!-- Live Domain Availability Checker -->
 <div class="card mb-4">
   <div class="card-body">
     <form id="bb-domain-check-form" class="row g-2 align-items-center">
       <div class="col-md-9">
-        <input type="text" id="bb-domain-input" class="form-control" placeholder="Search for your domain name (e.g. mybrand.com)...">
+        <input type="text" id="bb-domain-input" class="form-control" value="<?= e($preDomain) ?>" placeholder="Search for your domain name (e.g. mybrand.com)...">
       </div>
       <div class="col-md-3">
         <button type="submit" class="btn btn-primary w-100"><i class="bi bi-search me-1"></i> Check Domain</button>
@@ -39,7 +39,7 @@ ob_start();
             <div class="small text-secondary mb-3">or <?= e(format_currency($p['annually'])) ?> /yr</div>
           <?php endif; ?>
           <p class="small text-secondary flex-fill"><?= nl2br(e($p['description'] ?? 'High-performance NVMe hosting')) ?></p>
-          <a href="<?= e(app_url('cart/configure/' . $p['id'])) ?>" class="btn btn-primary w-100 mt-2">Order Now</a>
+          <a href="<?= e(app_url('cart/configure/' . $p['id'] . ($preDomain !== '' ? '?domain=' . urlencode($preDomain) : ''))) ?>" class="btn btn-primary w-100 mt-2">Order Now</a>
         </div>
       </div>
     </div>
@@ -67,7 +67,10 @@ document.getElementById('bb-domain-check-form')?.addEventListener('submit', asyn
     resEl.textContent = 'Lookup failed.';
   }
 });
+if (document.getElementById('bb-domain-input')?.value) {
+  document.getElementById('bb-domain-check-form').dispatchEvent(new Event('submit'));
+}
 </script>
 <?php
 $content = ob_get_clean();
-require base_path('templates/client/layouts/main.php');
+require \App\Core\Theme::clientLayoutPath();

@@ -8,7 +8,9 @@ use App\Core\Cache;
 use App\Core\Crypto;
 use App\Core\Database;
 use App\Core\Settings;
+use App\Core\Theme;
 use App\Services\GatewayConfig;
+use App\Services\ModuleLoader;
 
 final class SetupController
 {
@@ -54,26 +56,29 @@ final class SetupController
     {
         $admin = Auth::requireAdmin();
         view('admin/setup/general', [
-            'pageTitle'   => 'General Settings',
-            'admin'       => $admin,
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'version'     => Settings::get('version', '1.0.0'),
-            'cacheDriver' => Cache::driver(),
-            'settings'    => Settings::all(),
-            'success'     => flash('success'),
+            'pageTitle'      => 'General Settings',
+            'admin'          => $admin,
+            'companyName'    => Settings::get('company_name', 'Booston Billing'),
+            'version'        => Settings::get('version', '1.0.0'),
+            'cacheDriver'    => Cache::driver(),
+            'settings'       => Settings::all(),
+            'frontendThemes' => Theme::listAvailable('frontend') ?: ['default'],
+            'clientThemes'   => Theme::listAvailable('client') ?: ['booston-default'],
+            'orderForms'     => Theme::listAvailable('orderform') ?: ['standard_cart'],
+            'success'        => flash('success'),
         ]);
     }
 
     public function saveGeneral(): void
     {
         Auth::requireAdmin();
-        $keys = ['company_name', 'system_url', 'system_email', 'default_theme'];
+        $keys = ['company_name', 'system_url', 'system_email', 'default_theme', 'frontend_theme', 'client_theme', 'orderform_template'];
         foreach ($keys as $k) {
             if (isset($_POST[$k])) {
                 Settings::set($k, trim((string) $_POST[$k]));
             }
         }
-        flash('success', 'General settings saved.');
+        flash('success', 'General settings & modular themes saved.');
         redirect(admin_url('setup/general'));
     }
 
@@ -90,15 +95,16 @@ final class SetupController
         );
 
         view('admin/setup/products', [
-            'pageTitle'   => 'Products / Services',
-            'admin'       => $admin,
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'version'     => Settings::get('version', '1.0.0'),
-            'cacheDriver' => Cache::driver(),
-            'groups'      => $groups,
-            'products'    => $products,
-            'success'     => flash('success'),
-            'error'       => flash('error'),
+            'pageTitle'     => 'Products / Services',
+            'admin'         => $admin,
+            'companyName'   => Settings::get('company_name', 'Booston Billing'),
+            'version'       => Settings::get('version', '1.0.0'),
+            'cacheDriver'   => Cache::driver(),
+            'groups'        => $groups,
+            'products'      => $products,
+            'serverModules' => ModuleLoader::listServerModules(),
+            'success'       => flash('success'),
+            'error'         => flash('error'),
         ]);
     }
 

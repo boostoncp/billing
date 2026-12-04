@@ -5,9 +5,12 @@ namespace App\Controllers\Client;
 
 use App\Core\Auth;
 use App\Core\Cache;
+use App\Core\Crypto;
 use App\Core\Database;
 use App\Core\HookEngine;
 use App\Core\Settings;
+use App\Core\Theme;
+use App\Core\Totp;
 
 final class ClientAuthController
 {
@@ -16,7 +19,7 @@ final class ClientAuthController
         if (Auth::checkClient()) {
             redirect(app_url('client'));
         }
-        view('client/auth/login', [
+        Theme::client('auth/login', [
             'pageTitle'   => 'Client Login',
             'companyName' => Settings::get('company_name', 'Booston Billing'),
             'error'       => flash('error'),
@@ -29,10 +32,62 @@ final class ClientAuthController
         $email    = trim((string) ($_POST['email'] ?? ''));
         $password = (string) ($_POST['password'] ?? '');
 
-        if ($email === '' || $password === '' || !Auth::attemptClient($email, $password)) {
+        if ($email === '' || $password === '') {
             flash('error', 'Invalid email or password.');
             redirect(app_url('login'));
         }
+
+        $status = Auth::attemptClientStatus($email, $password);
+        if ($status === '2fa') {
+            redirect(app_url('2fa'));
+        }
+        if ($status !== 'ok') {
+            flash('error', 'Invalid email or password.');
+            redirect(app_url('login'));
+        }
+        redirect(app_url('client'));
+    }
+
+    public function show2fa(): void
+    {
+        $pending = $_SESSION['_booston_client_pending_2fa'] ?? null;
+        if (!$pending || ($pending['expires'] ?? 0) < time()) {
+            unset($_SESSION['_booston_client_pending_2fa']);
+            redirect(app_url('login'));
+        }
+        Theme::client('auth/2fa', [
+            'pageTitle'   => 'Two-Factor Verification',
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'error'       => flash('error'),
+        ]);
+    }
+
+    public function verify2fa(): void
+    {
+        $pending = $_SESSION['_booston_client_pending_2fa'] ?? null;
+        if (!$pending || ($pending['expires'] ?? 0) < time()) {
+            unset($_SESSION['_booston_client_pending_2fa']);
+            flash('error', 'Verification session expired. Please login again.');
+            redirect(app_url('login'));
+        }
+        $code = trim((string) ($_POST['code'] ?? ''));
+        $clientId = (int) ($pending['client_id'] ?? 0);
+        $row = Database::fetchOne('SELECT two_factor_secret FROM clients WHERE id = :id LIMIT 1', ['id' => $clientId]);
+        $rawSecret = (string) ($row['two_factor_secret'] ?? '');
+        $secret = $rawSecret;
+        if ($rawSecret !== '' && defined('APP_KEY') && APP_KEY !== '') {
+            try {
+                $secret = Crypto::decrypt($rawSecret, APP_KEY);
+            } catch (\Throwable $e) {
+                $secret = $rawSecret;
+            }
+        }
+        if ($secret === '' || !Totp::verify($secret, $code)) {
+            flash('error', 'Invalid 6-digit verification code.');
+            redirect(app_url('2fa'));
+        }
+        unset($_SESSION['_booston_client_pending_2fa']);
+        Auth::loginClientById($clientId);
         redirect(app_url('client'));
     }
 
@@ -41,7 +96,7 @@ final class ClientAuthController
         if (Auth::checkClient()) {
             redirect(app_url('client'));
         }
-        view('client/auth/register', [
+        Theme::client('auth/register', [
             'pageTitle'   => 'Register',
             'companyName' => Settings::get('company_name', 'Booston Billing'),
             'error'       => flash('error'),

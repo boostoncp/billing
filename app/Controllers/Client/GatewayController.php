@@ -8,6 +8,7 @@ use App\Core\Cache;
 use App\Core\Database;
 use App\Core\HookEngine;
 use App\Core\Settings;
+use App\Core\Theme;
 use App\Services\GatewayConfig;
 
 final class GatewayController
@@ -44,7 +45,7 @@ final class GatewayController
             }
         }
 
-        view('client/cart/gateway_pay', [
+        Theme::orderform('gateway_pay', [
             'pageTitle'    => 'Pay Invoice #' . ($invoice['invoice_num'] ?: $id),
             'companyName'  => Settings::get('company_name', 'Booston Billing'),
             'invoice'      => $invoice,

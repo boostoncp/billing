@@ -25,10 +25,36 @@ ob_start();
           <input type="email" name="system_email" class="form-control" value="<?= e($settings['system_email'] ?? '') ?>">
         </div>
         <div class="col-md-6">
-          <label class="form-label">Default Theme</label>
+          <label class="form-label">Default UI Mode</label>
           <select name="default_theme" class="form-select">
             <option value="light" <?= ($settings['default_theme'] ?? 'light') === 'light' ? 'selected' : '' ?>>Light</option>
             <option value="dark" <?= ($settings['default_theme'] ?? 'light') === 'dark' ? 'selected' : '' ?>>Dark</option>
+          </select>
+        </div>
+
+        <div class="col-12"><hr class="my-1"><h4 class="h6 fw-semibold mt-2 mb-0">Modular Templates &amp; Themes</h4></div>
+        <div class="col-md-4">
+          <label class="form-label">Frontend Theme (<code>templates/frontend/</code>)</label>
+          <select name="frontend_theme" class="form-select">
+            <?php foreach (($frontendThemes ?? ['default']) as $ft): ?>
+              <option value="<?= e($ft) ?>" <?= ($settings['frontend_theme'] ?? 'default') === $ft ? 'selected' : '' ?>><?= e($ft) ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Client Area Theme (<code>templates/client/themes/</code>)</label>
+          <select name="client_theme" class="form-select">
+            <?php foreach (($clientThemes ?? ['booston-default']) as $ct): ?>
+              <option value="<?= e($ct) ?>" <?= ($settings['client_theme'] ?? 'booston-default') === $ct ? 'selected' : '' ?>><?= e($ct) ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Order Form Template (<code>templates/orderforms/</code>)</label>
+          <select name="orderform_template" class="form-select">
+            <?php foreach (($orderForms ?? ['standard_cart']) as $of): ?>
+              <option value="<?= e($of) ?>" <?= ($settings['orderform_template'] ?? 'standard_cart') === $of ? 'selected' : '' ?>><?= e($of) ?></option>
+            <?php endforeach; ?>
           </select>
         </div>
       </div>

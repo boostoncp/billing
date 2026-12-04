@@ -18,4 +18,4 @@ ob_start();
 <?php endif; ?>
 <?php
 $content = ob_get_clean();
-require base_path('templates/client/layouts/main.php');
+require \App\Core\Theme::clientLayoutPath();

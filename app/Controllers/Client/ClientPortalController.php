@@ -5,8 +5,12 @@ namespace App\Controllers\Client;
 
 use App\Core\Auth;
 use App\Core\Cache;
+use App\Core\Crypto;
 use App\Core\Database;
 use App\Core\Settings;
+use App\Core\Theme;
+use App\Core\Totp;
+use App\Services\ModuleLoader;
 
 final class ClientPortalController
 {
@@ -17,7 +21,7 @@ final class ClientPortalController
         }
         $groups = Database::fetchAll('SELECT * FROM product_groups WHERE hidden = 0 ORDER BY sort_order ASC, id ASC LIMIT 6');
         $announcements = Database::fetchAll('SELECT * FROM announcements WHERE published = 1 ORDER BY id DESC LIMIT 3');
-        view('client/home', [
+        Theme::frontend('home', [
             'pageTitle'     => 'Welcome',
             'companyName'   => Settings::get('company_name', 'Booston Billing'),
             'groups'        => $groups,
@@ -33,22 +37,25 @@ final class ClientPortalController
             'services' => (int) Database::fetchColumn("SELECT COUNT(*) FROM hosting_services WHERE client_id = :id AND status = 'Active'", ['id' => $cid]),
             'domains'  => (int) Database::fetchColumn("SELECT COUNT(*) FROM domains WHERE client_id = :id AND status = 'Active'", ['id' => $cid]),
             'invoices' => (int) Database::fetchColumn("SELECT COUNT(*) FROM invoices WHERE client_id = :id AND status IN ('Unpaid','Overdue')", ['id' => $cid]),
+            'unpaid_sum' => (float) Database::fetchColumn("SELECT COALESCE(SUM(total), 0) FROM invoices WHERE client_id = :id AND status IN ('Unpaid','Overdue')", ['id' => $cid]),
             'tickets'  => (int) Database::fetchColumn("SELECT COUNT(*) FROM tickets WHERE client_id = :id AND status != 'Closed'", ['id' => $cid]),
         ];
         $recentServices = Database::fetchAll(
-            'SELECT hs.*, p.name AS product_name FROM hosting_services hs LEFT JOIN products p ON p.id = hs.product_id WHERE hs.client_id = :id ORDER BY hs.id DESC LIMIT 5',
+            'SELECT hs.*, p.name AS product_name, p.server_module FROM hosting_services hs LEFT JOIN products p ON p.id = hs.product_id WHERE hs.client_id = :id ORDER BY hs.id DESC LIMIT 5',
             ['id' => $cid]
         );
         $recentInvoices = Database::fetchAll('SELECT * FROM invoices WHERE client_id = :id ORDER BY id DESC LIMIT 5', ['id' => $cid]);
+        $recentTickets  = Database::fetchAll('SELECT * FROM tickets WHERE client_id = :id ORDER BY last_reply_at DESC LIMIT 4', ['id' => $cid]);
         $announcements  = Database::fetchAll('SELECT * FROM announcements WHERE published = 1 ORDER BY id DESC LIMIT 3');
 
-        view('client/dashboard', [
+        Theme::client('dashboard', [
             'pageTitle'      => 'Client Area',
             'companyName'    => Settings::get('company_name', 'Booston Billing'),
             'client'         => $c,
             'stats'          => $stats,
             'recentServices' => $recentServices,
             'recentInvoices' => $recentInvoices,
+            'recentTickets'  => $recentTickets,
             'announcements'  => $announcements,
         ]);
     }
@@ -57,10 +64,10 @@ final class ClientPortalController
     {
         $c = Auth::requireClient();
         $services = Database::fetchAll(
-            'SELECT hs.*, p.name AS product_name FROM hosting_services hs LEFT JOIN products p ON p.id = hs.product_id WHERE hs.client_id = :id ORDER BY hs.id DESC',
+            'SELECT hs.*, p.name AS product_name, p.server_module FROM hosting_services hs LEFT JOIN products p ON p.id = hs.product_id WHERE hs.client_id = :id ORDER BY hs.id DESC',
             ['id' => (int) $c['id']]
         );
-        view('client/services', [
+        Theme::client('services', [
             'pageTitle'   => 'My Services',
             'companyName' => Settings::get('company_name', 'Booston Billing'),
             'services'    => $services,
@@ -73,7 +80,7 @@ final class ClientPortalController
         $c = Auth::requireClient();
         $id = (int) ($params['id'] ?? 0);
         $service = Database::fetchOne(
-            'SELECT hs.*, p.name AS product_name, s.hostname, s.nameserver1, s.nameserver2
+            'SELECT hs.*, p.name AS product_name, p.server_module, s.hostname, s.nameserver1, s.nameserver2
              FROM hosting_services hs
              LEFT JOIN products p ON p.id = hs.product_id
              LEFT JOIN servers s ON s.id = hs.server_id
@@ -83,12 +90,39 @@ final class ClientPortalController
         if (!$service) {
             redirect(app_url('client/services'));
         }
-        view('client/service_view', [
+
+        // Module-driven Panel SSO / Login Link
+        $sso = ModuleLoader::runServerClientAction($id, 'ClientAreaLogin');
+
+        Theme::client('service_view', [
             'pageTitle'   => $service['product_name'] ?? 'Service Details',
             'companyName' => Settings::get('company_name', 'Booston Billing'),
             'service'     => $service,
+            'sso'         => $sso,
             'success'     => flash('success'),
+            'error'       => flash('error'),
         ]);
+    }
+
+    public function serviceModuleAction(array $params): void
+    {
+        $c = Auth::requireClient();
+        $id = (int) ($params['id'] ?? 0);
+        $service = Database::fetchOne('SELECT id FROM hosting_services WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $id, 'cid' => (int) $c['id']]);
+        if (!$service) {
+            redirect(app_url('client/services'));
+        }
+        $action = (string) ($_POST['module_action'] ?? '');
+        if ($action === 'ChangePassword') {
+            $newPw = (string) ($_POST['new_password'] ?? '');
+            if (strlen($newPw) < 8) {
+                flash('error', 'New hosting password must be at least 8 characters.');
+                redirect(app_url("client/services/{$id}"));
+            }
+            $res = ModuleLoader::runServerClientAction($id, 'ChangePassword', ['new_password' => $newPw]);
+            flash($res['ok'] ? 'success' : 'error', $res['ok'] ? 'Hosting panel password updated.' : ($res['error'] ?: 'Password change failed.'));
+        }
+        redirect(app_url("client/services/{$id}"));
     }
 
     public function requestCancellation(array $params): void
@@ -111,18 +145,80 @@ final class ClientPortalController
     {
         $c = Auth::requireClient();
         $domains = Database::fetchAll('SELECT * FROM domains WHERE client_id = :id ORDER BY id DESC', ['id' => (int) $c['id']]);
-        view('client/domains', [
+        Theme::client('domains', [
             'pageTitle'   => 'My Domains',
             'companyName' => Settings::get('company_name', 'Booston Billing'),
             'domains'     => $domains,
         ]);
     }
 
+    public function showDomain(array $params): void
+    {
+        $c = Auth::requireClient();
+        $id = (int) ($params['id'] ?? 0);
+        $domain = Database::fetchOne('SELECT * FROM domains WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $id, 'cid' => (int) $c['id']]);
+        if (!$domain) {
+            redirect(app_url('client/domains'));
+        }
+        $nsRes   = ModuleLoader::runRegistrarAction($domain, 'GetNameservers');
+        $lockRes = ModuleLoader::runRegistrarAction($domain, 'GetRegistrarLock');
+        $eppRes  = isset($_GET['epp']) ? ModuleLoader::runRegistrarAction($domain, 'GetEPPCode') : null;
+
+        Theme::client('domain_view', [
+            'pageTitle'   => $domain['domain'],
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'domain'      => $domain,
+            'nameservers' => $nsRes['data'] ?? [],
+            'locked'      => (bool) ($lockRes['data']['locked'] ?? $domain['registrar_lock']),
+            'eppCode'     => $eppRes['data']['eppcode'] ?? null,
+            'success'     => flash('success'),
+            'error'       => flash('error'),
+        ]);
+    }
+
+    public function updateDomain(array $params): void
+    {
+        $c = Auth::requireClient();
+        $id = (int) ($params['id'] ?? 0);
+        $domain = Database::fetchOne('SELECT * FROM domains WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $id, 'cid' => (int) $c['id']]);
+        if (!$domain) {
+            redirect(app_url('client/domains'));
+        }
+        $act = (string) ($_POST['action'] ?? '');
+        if ($act === 'save_ns') {
+            $ns = [
+                'ns1' => trim((string) ($_POST['ns1'] ?? '')),
+                'ns2' => trim((string) ($_POST['ns2'] ?? '')),
+                'ns3' => trim((string) ($_POST['ns3'] ?? '')),
+                'ns4' => trim((string) ($_POST['ns4'] ?? '')),
+            ];
+            $res = ModuleLoader::runRegistrarAction($domain, 'SaveNameservers', $ns);
+            if ($res['ok']) {
+                Database::execute('UPDATE domains SET ns1=:n1, ns2=:n2, ns3=:n3, ns4=:n4 WHERE id=:id', ['n1' => $ns['ns1'], 'n2' => $ns['ns2'], 'n3' => $ns['ns3'], 'n4' => $ns['ns4'], 'id' => $id]);
+                flash('success', 'Nameservers updated via registrar module.');
+            } else {
+                flash('error', $res['error'] ?: 'Failed to update nameservers.');
+            }
+        } elseif ($act === 'toggle_lock') {
+            $newLock = !empty($domain['registrar_lock']) ? 0 : 1;
+            $res = ModuleLoader::runRegistrarAction($domain, 'SaveRegistrarLock', ['lock' => (bool) $newLock]);
+            if ($res['ok']) {
+                Database::execute('UPDATE domains SET registrar_lock = :l WHERE id = :id', ['l' => $newLock, 'id' => $id]);
+                flash('success', $newLock ? 'Registrar Lock enabled.' : 'Registrar Lock disabled.');
+            }
+        } elseif ($act === 'toggle_renew') {
+            $dnr = !empty($domain['do_not_renew']) ? 0 : 1;
+            Database::execute('UPDATE domains SET do_not_renew = :d WHERE id = :id', ['d' => $dnr, 'id' => $id]);
+            flash('success', $dnr ? 'Auto-renew disabled.' : 'Auto-renew enabled.');
+        }
+        redirect(app_url("client/domains/{$id}"));
+    }
+
     public function invoices(): void
     {
         $c = Auth::requireClient();
         $invoices = Database::fetchAll('SELECT * FROM invoices WHERE client_id = :id ORDER BY id DESC', ['id' => (int) $c['id']]);
-        view('client/invoices', [
+        Theme::client('invoices', [
             'pageTitle'   => 'My Invoices',
             'companyName' => Settings::get('company_name', 'Booston Billing'),
             'invoices'    => $invoices,
@@ -140,10 +236,9 @@ final class ClientPortalController
         $items = Database::fetchAll('SELECT * FROM invoice_items WHERE invoice_id = :id ORDER BY id ASC', ['id' => $id]);
         $activeGateways = Database::fetchAll("SELECT module_name FROM module_configs WHERE module_type = 'gateway' AND setting_key = 'active' AND setting_value = '1'");
         if (empty($activeGateways)) {
-            $activeGateways = [['module_name' => 'banktransfer'], ['module_name' => 'bkash'], ['module_name' => 'nagad'], ['module_name' => 'sslcommerz'], ['module_name' => 'stripe']];
+            $activeGateways = array_map(static fn($m) => ['module_name' => $m], ModuleLoader::listGatewayModules());
         }
-
-        view('client/invoice_view', [
+        Theme::client('invoice_view', [
             'pageTitle'   => 'Invoice #' . ($invoice['invoice_num'] ?: $id),
             'companyName' => Settings::get('company_name', 'Booston Billing'),
             'invoice'     => $invoice,
@@ -153,6 +248,148 @@ final class ClientPortalController
         ]);
     }
 
+    public function addFunds(): void
+    {
+        $c = Auth::requireClient();
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $amt = (float) ($_POST['amount'] ?? 0);
+            $gw  = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['gateway'] ?? 'banktransfer'));
+            if ($amt < 1) {
+                flash('error', 'Minimum deposit amount is $1.00.');
+                redirect(app_url('client/add-funds'));
+            }
+            $invId = Database::transaction(static function () use ($c, $amt, $gw): int {
+                Database::execute(
+                    'INSERT INTO invoices (client_id, date_created, due_date, subtotal, total, payment_method, status) VALUES (:cid, CURDATE(), CURDATE(), :s, :t, :pm, "Unpaid")',
+                    ['cid' => (int) $c['id'], 's' => $amt, 't' => $amt, 'pm' => $gw]
+                );
+                $id = (int) Database::lastInsertId();
+                $num = 'INV-' . str_pad((string) $id, 5, '0', STR_PAD_LEFT);
+                Database::execute('UPDATE invoices SET invoice_num = :n WHERE id = :id', ['n' => $num, 'id' => $id]);
+                Database::execute(
+                    'INSERT INTO invoice_items (invoice_id, client_id, rel_type, description, amount) VALUES (:iid, :cid, "AddFunds", "Account Credit Deposit", :amt)',
+                    ['iid' => $id, 'cid' => (int) $c['id'], 'amt' => $amt]
+                );
+                return $id;
+            });
+            redirect(app_url("client/invoices/{$invId}"));
+        }
+        $clientRow = Database::fetchOne('SELECT credit FROM clients WHERE id = :id LIMIT 1', ['id' => (int) $c['id']]);
+        Theme::client('add_funds', [
+            'pageTitle'   => 'Add Funds',
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'credit'      => (float) ($clientRow['credit'] ?? 0),
+            'gateways'    => ModuleLoader::listGatewayModules(),
+            'error'       => flash('error'),
+        ]);
+    }
+
+    public function quotes(): void
+    {
+        $c = Auth::requireClient();
+        $quotes = Database::fetchAll('SELECT * FROM quotes WHERE client_id = :id ORDER BY id DESC', ['id' => (int) $c['id']]);
+        Theme::client('quotes', ['pageTitle' => 'My Quotes', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'quotes' => $quotes]);
+    }
+
+    public function transactions(): void
+    {
+        $c = Auth::requireClient();
+        $txs = Database::fetchAll('SELECT * FROM transactions WHERE client_id = :id ORDER BY id DESC', ['id' => (int) $c['id']]);
+        Theme::client('transactions', ['pageTitle' => 'Transaction History', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'transactions' => $txs]);
+    }
+
+    public function affiliates(): void
+    {
+        $c = Auth::requireClient();
+        $cid = (int) $c['id'];
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            Database::execute('INSERT IGNORE INTO affiliates (client_id) VALUES (:cid)', ['cid' => $cid]);
+            flash('success', 'Affiliate account activated!');
+            redirect(app_url('client/affiliates'));
+        }
+        $aff = Database::fetchOne('SELECT * FROM affiliates WHERE client_id = :cid LIMIT 1', ['cid' => $cid]);
+        Theme::client('affiliates', [
+            'pageTitle'   => 'Affiliates',
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'affiliate'   => $aff,
+            'refUrl'      => app_url('cart?aff=' . $cid),
+            'success'     => flash('success'),
+        ]);
+    }
+
+    public function contacts(): void
+    {
+        $c = Auth::requireClient();
+        $cid = (int) $c['id'];
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $fn = trim((string) ($_POST['first_name'] ?? ''));
+            $em = trim((string) ($_POST['email'] ?? ''));
+            if ($fn !== '' && filter_var($em, FILTER_VALIDATE_EMAIL)) {
+                Database::execute(
+                    'INSERT INTO client_contacts (client_id, first_name, last_name, email, phone) VALUES (:cid, :fn, :ln, :em, :ph)',
+                    ['cid' => $cid, 'fn' => $fn, 'ln' => trim((string) ($_POST['last_name'] ?? '')), 'em' => $em, 'ph' => trim((string) ($_POST['phone'] ?? ''))]
+                );
+                flash('success', 'Contact added.');
+            }
+            redirect(app_url('client/contacts'));
+        }
+        $contacts = Database::fetchAll('SELECT * FROM client_contacts WHERE client_id = :cid ORDER BY id DESC', ['cid' => $cid]);
+        Theme::client('contacts', ['pageTitle' => 'Contacts / Sub-Users', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'contacts' => $contacts, 'success' => flash('success')]);
+    }
+
+    public function security(): void
+    {
+        $c = Auth::requireClient();
+        $cid = (int) $c['id'];
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $act = (string) ($_POST['action'] ?? '');
+            if ($act === 'change_password') {
+                $cur = (string) ($_POST['current_password'] ?? '');
+                $new = (string) ($_POST['new_password'] ?? '');
+                $row = Database::fetchOne('SELECT password_hash FROM clients WHERE id = :id LIMIT 1', ['id' => $cid]);
+                if (!$row || !Auth::verifyPassword($cur, (string) $row['password_hash'])) {
+                    flash('error', 'Current password is incorrect.');
+                } elseif (strlen($new) < 8) {
+                    flash('error', 'New password must be at least 8 characters.');
+                } else {
+                    Database::execute('UPDATE clients SET password_hash = :p WHERE id = :id', ['p' => Auth::hashPassword($new), 'id' => $cid]);
+                    flash('success', 'Password changed successfully.');
+                }
+            } elseif ($act === 'enable_2fa') {
+                $sec  = trim((string) ($_POST['secret'] ?? ''));
+                $code = trim((string) ($_POST['code'] ?? ''));
+                if ($sec !== '' && Totp::verify($sec, $code)) {
+                    $enc = (defined('APP_KEY') && APP_KEY !== '') ? Crypto::encrypt($sec, APP_KEY) : $sec;
+                    Database::execute('UPDATE clients SET two_factor_secret = :s WHERE id = :id', ['s' => $enc, 'id' => $cid]);
+                    flash('success', 'Two-Factor Authentication enabled!');
+                } else {
+                    flash('error', 'Invalid 6-digit code.');
+                }
+            } elseif ($act === 'disable_2fa') {
+                Database::execute('UPDATE clients SET two_factor_secret = NULL WHERE id = :id', ['id' => $cid]);
+                flash('success', 'Two-Factor Authentication disabled.');
+            }
+            redirect(app_url('client/security'));
+        }
+        $row = Database::fetchOne('SELECT two_factor_secret FROM clients WHERE id = :id LIMIT 1', ['id' => $cid]);
+        $has2fa = !empty($row['two_factor_secret']);
+        Theme::client('security', [
+            'pageTitle'   => 'Security & 2FA',
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'has2fa'      => $has2fa,
+            'newSecret'   => $has2fa ? '' : Totp::generateSecret(),
+            'success'     => flash('success'),
+            'error'       => flash('error'),
+        ]);
+    }
+
+    public function emails(): void
+    {
+        $c = Auth::requireClient();
+        $emails = Database::fetchAll('SELECT * FROM email_logs WHERE client_id = :id ORDER BY id DESC LIMIT 50', ['id' => (int) $c['id']]);
+        Theme::client('emails', ['pageTitle' => 'Email History', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'emails' => $emails]);
+    }
+
     public function tickets(): void
     {
         $c = Auth::requireClient();
@@ -160,24 +397,14 @@ final class ClientPortalController
             'SELECT t.*, td.name AS dept_name FROM tickets t LEFT JOIN ticket_departments td ON td.id = t.department_id WHERE t.client_id = :id ORDER BY t.last_reply_at DESC',
             ['id' => (int) $c['id']]
         );
-        view('client/tickets', [
-            'pageTitle'   => 'Support Tickets',
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'tickets'     => $tickets,
-            'success'     => flash('success'),
-        ]);
+        Theme::client('tickets', ['pageTitle' => 'Support Tickets', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'tickets' => $tickets, 'success' => flash('success')]);
     }
 
     public function showOpenTicket(): void
     {
         Auth::requireClient();
         $depts = Database::fetchAll('SELECT id, name FROM ticket_departments WHERE hidden = 0 ORDER BY sort_order ASC, id ASC');
-        view('client/ticket_open', [
-            'pageTitle'   => 'Open Support Ticket',
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'depts'       => $depts,
-            'error'       => flash('error'),
-        ]);
+        Theme::client('ticket_open', ['pageTitle' => 'Open Support Ticket', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'depts' => $depts, 'error' => flash('error')]);
     }
 
     public function storeTicket(): void
@@ -225,13 +452,7 @@ final class ClientPortalController
             'SELECT tr.*, a.username AS admin_user FROM ticket_replies tr LEFT JOIN admins a ON a.id = tr.admin_id WHERE tr.ticket_id = :id ORDER BY tr.id ASC',
             ['id' => $id]
         );
-        view('client/ticket_view', [
-            'pageTitle'   => "Ticket #{$ticket['tid']}",
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'ticket'      => $ticket,
-            'replies'     => $replies,
-            'success'     => flash('success'),
-        ]);
+        Theme::client('ticket_view', ['pageTitle' => "Ticket #{$ticket['tid']}", 'companyName' => Settings::get('company_name', 'Booston Billing'), 'ticket' => $ticket, 'replies' => $replies, 'success' => flash('success')]);
     }
 
     public function replyTicket(array $params): void
@@ -256,12 +477,7 @@ final class ClientPortalController
     {
         $c = Auth::requireClient();
         $client = Database::fetchOne('SELECT * FROM clients WHERE id = :id LIMIT 1', ['id' => (int) $c['id']]);
-        view('client/profile', [
-            'pageTitle'   => 'Edit Account Details',
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'client'      => $client,
-            'success'     => flash('success'),
-        ]);
+        Theme::client('profile', ['pageTitle' => 'Edit Account Details', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'client' => $client, 'success' => flash('success')]);
     }
 
     public function updateProfile(): void
@@ -270,16 +486,7 @@ final class ClientPortalController
         $cid = (int) $c['id'];
         Database::execute(
             'UPDATE clients SET first_name = :fn, last_name = :ln, company_name = :co, phone = :ph, address1 = :a1, city = :ci, postcode = :pc WHERE id = :id',
-            [
-                'fn' => trim((string) ($_POST['first_name'] ?? '')),
-                'ln' => trim((string) ($_POST['last_name'] ?? '')),
-                'co' => trim((string) ($_POST['company_name'] ?? '')),
-                'ph' => trim((string) ($_POST['phone'] ?? '')),
-                'a1' => trim((string) ($_POST['address1'] ?? '')),
-                'ci' => trim((string) ($_POST['city'] ?? '')),
-                'pc' => trim((string) ($_POST['postcode'] ?? '')),
-                'id' => $cid,
-            ]
+            ['fn' => trim((string) ($_POST['first_name'] ?? '')), 'ln' => trim((string) ($_POST['last_name'] ?? '')), 'co' => trim((string) ($_POST['company_name'] ?? '')), 'ph' => trim((string) ($_POST['phone'] ?? '')), 'a1' => trim((string) ($_POST['address1'] ?? '')), 'ci' => trim((string) ($_POST['city'] ?? '')), 'pc' => trim((string) ($_POST['postcode'] ?? '')), 'id' => $cid]
         );
         flash('success', 'Profile updated.');
         redirect(app_url('client/profile'));
@@ -288,18 +495,18 @@ final class ClientPortalController
     public function announcements(): void
     {
         $items = Database::fetchAll('SELECT * FROM announcements WHERE published = 1 ORDER BY id DESC LIMIT 20');
-        view('client/public_info', ['pageTitle' => 'Announcements', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'mode' => 'announcements', 'items' => $items]);
+        Theme::frontend('public_info', ['pageTitle' => 'Announcements', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'mode' => 'announcements', 'items' => $items]);
     }
 
     public function knowledgebase(): void
     {
         $items = Database::fetchAll('SELECT ka.*, kc.name AS cat_name FROM knowledgebase_articles ka LEFT JOIN knowledgebase_categories kc ON kc.id = ka.category_id ORDER BY ka.id DESC LIMIT 50');
-        view('client/public_info', ['pageTitle' => 'Knowledgebase', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'mode' => 'kb', 'items' => $items]);
+        Theme::frontend('public_info', ['pageTitle' => 'Knowledgebase', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'mode' => 'kb', 'items' => $items]);
     }
 
     public function networkIssues(): void
     {
         $items = Database::fetchAll('SELECT * FROM network_issues ORDER BY id DESC LIMIT 20');
-        view('client/public_info', ['pageTitle' => 'Network Status', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'mode' => 'network', 'items' => $items]);
+        Theme::frontend('public_info', ['pageTitle' => 'Network Status', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'mode' => 'network', 'items' => $items]);
     }
 }
