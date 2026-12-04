@@ -4,7 +4,7 @@ declare(strict_types=1);
 function bkash_config_fields(): array
 {
     return [
-        ['key' => 'sandbox',         'label' => 'Sandbox Mode (1=Sandbox, 0=Live)', 'type' => 'text',     'default' => '1'],
+        ['key' => 'sandbox',         'label' => 'Sandbox Mode (Enable for testing)', 'type' => 'yesno',    'default' => '0'],
         ['key' => 'app_key',         'label' => 'bKash App Key',                    'type' => 'text',     'default' => ''],
         ['key' => 'app_secret',      'label' => 'bKash App Secret',                 'type' => 'password', 'default' => ''],
         ['key' => 'username',        'label' => 'bKash Username',                   'type' => 'text',     'default' => ''],
@@ -17,7 +17,8 @@ function bkash_link(array $params): string
 {
     $cfg = $params['config'] ?? [];
     if (!empty($cfg['app_key']) && !empty($cfg['app_secret']) && !empty($cfg['username']) && !empty($cfg['password'])) {
-        $base = (($cfg['sandbox'] ?? '1') === '1')
+        $isSandbox = !empty($cfg['sandbox']) && $cfg['sandbox'] !== '0';
+        $base = $isSandbox
             ? 'https://tokenized.sandbox.bka.sh/v1.2.0-beta'
             : 'https://tokenized.pay.bka.sh/v1.2.0-beta';
 
@@ -86,7 +87,8 @@ function bkash_verify(array $payload, array $cfg = []): bool
         return false;
     }
 
-    $base = (($cfg['sandbox'] ?? '1') === '1')
+    $isSandbox = !empty($cfg['sandbox']) && $cfg['sandbox'] !== '0';
+    $base = $isSandbox
         ? 'https://tokenized.sandbox.bka.sh/v1.2.0-beta'
         : 'https://tokenized.pay.bka.sh/v1.2.0-beta';
     $token = (string) ($_SESSION['_bkash_token_' . $invId] ?? '');

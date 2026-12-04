@@ -1055,19 +1055,20 @@ final class SetupController
         }
 
         $knownDesc = [
-            'banktransfer'     => 'Accept bank deposits or manual payments.',
-            'bkash'            => 'Bangladesh bKash merchant tokenized checkout.',
-            'bkashcheckoutUrl' => 'bKash Checkout URL gateway.',
-            'nagad'            => 'Nagad merchant payment gateway.',
-            'rocket'           => 'DBBL Rocket mobile banking instructions.',
-            'uddoktapay'       => 'UddoktaPay API v2 gateway (bKash/Nagad/Rocket/Cards).',
-            'sslcommerz'       => 'SSLCommerz multi-channel gateway.',
-            'stripe'           => 'International credit/debit cards via Stripe.',
-            'paypal'           => 'PayPal Standard checkout.',
-            'paypalcheckout'   => 'PayPal Express Checkout.',
-            'coinbasecommerce' => 'Coinbase Commerce Crypto Checkout.',
-            'blockonomics'     => 'Decentralized Bitcoin (BTC) payments.',
-            'payeer'           => 'Payeer multi-currency gateway.',
+            'banktransfer'     => ['desc' => 'Accept bank deposits or manual payments.', 'cat' => 'Manual'],
+            'mailin'           => ['desc' => 'Accept cheque or offline mail-in payments.', 'cat' => 'Manual'],
+            'bkash'            => ['desc' => 'Bangladesh bKash merchant tokenized checkout.', 'cat' => 'Bangladesh'],
+            'nagad'            => ['desc' => 'Nagad merchant payment gateway.', 'cat' => 'Bangladesh'],
+            'rocket'           => ['desc' => 'DBBL Rocket mobile banking instructions.', 'cat' => 'Bangladesh'],
+            'uddoktapay'       => ['desc' => 'UddoktaPay API v2 gateway (bKash/Nagad/Rocket/Cards).', 'cat' => 'Bangladesh'],
+            'sslcommerz'       => ['desc' => 'SSLCommerz multi-channel Bangladesh gateway.', 'cat' => 'Bangladesh'],
+            'stripe'           => ['desc' => 'International credit/debit cards via Stripe.', 'cat' => 'International'],
+            'paypal'           => ['desc' => 'PayPal Standard checkout.', 'cat' => 'International'],
+            'paypalcheckout'   => ['desc' => 'PayPal Express Checkout.', 'cat' => 'International'],
+            'payeer'           => ['desc' => 'Payeer multi-currency gateway.', 'cat' => 'International'],
+            'mpay'             => ['desc' => 'MPay online card & wallet checkout.', 'cat' => 'International'],
+            'coinbasecommerce' => ['desc' => 'Coinbase Commerce Crypto Checkout.', 'cat' => 'Crypto'],
+            'blockonomics'     => ['desc' => 'Decentralized Bitcoin (BTC) payments.', 'cat' => 'Crypto'],
         ];
 
         $gateways     = [];
@@ -1076,11 +1077,13 @@ final class SetupController
         foreach (ModuleLoader::listGatewayModules() as $slug) {
             $schema = ModuleLoader::getGatewaySchema($slug);
             $isActive = (($activeMap[$slug]['active'] ?? '0') === '1');
+            $metaInfo = $knownDesc[$slug] ?? ['desc' => ucfirst($slug) . ' payment module', 'cat' => 'International'];
             $gateways[] = [
-                'id'     => $slug,
-                'name'   => $schema['name'],
-                'desc'   => $knownDesc[$slug] ?? ($slug . '.php module'),
-                'active' => $isActive,
+                'id'       => $slug,
+                'name'     => $schema['name'],
+                'desc'     => $metaInfo['desc'],
+                'category' => $metaInfo['cat'],
+                'active'   => $isActive,
             ];
             $schemaFields[$slug] = $schema['fields'];
             $decValues[$slug]    = GatewayConfig::getAll($slug);

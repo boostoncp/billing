@@ -52,19 +52,48 @@ $iid = (int) $invoice['id'];
 
     <?php if (in_array($invoice['status'], ['Unpaid', 'Overdue'], true) && !empty($gateways)): ?>
       <div class="mt-3 pt-3 border-top">
-        <form method="post" action="<?= e(app_url("gateway/pay/{$iid}")) ?>" class="row g-2 align-items-end">
+        <form method="post" action="<?= e(app_url("gateway/pay/{$iid}")) ?>">
           <?= \App\Core\Csrf::field() ?>
-          <div class="col-sm-6 col-md-4">
-            <label class="form-label small">Payment Method</label>
-            <select name="gateway" class="form-select">
-              <?php foreach ($gateways as $gw): $g = is_array($gw) ? ($gw['module_name'] ?? '') : $gw; ?>
-                <option value="<?= e($g) ?>" <?= ($invoice['payment_method'] ?? '') === $g ? 'selected' : '' ?>><?= e(ucfirst($g)) ?></option>
-              <?php endforeach; ?>
-            </select>
+          <label class="form-label small fw-semibold mb-2">Choose Payment Method</label>
+          <div class="row g-2 mb-3">
+            <?php
+              $gwNames = [
+                  'bkash'            => 'bKash',
+                  'nagad'            => 'Nagad',
+                  'rocket'           => 'DBBL Rocket',
+                  'sslcommerz'       => 'SSLCommerz',
+                  'uddoktapay'       => 'UddoktaPay',
+                  'stripe'           => 'Credit / Debit Card (Stripe)',
+                  'paypal'           => 'PayPal',
+                  'paypalcheckout'   => 'PayPal Express',
+                  'banktransfer'     => 'Bank Transfer',
+                  'blockonomics'     => 'Bitcoin (BTC)',
+                  'coinbasecommerce' => 'Crypto (Coinbase)',
+                  'payeer'           => 'Payeer',
+              ];
+              $selectedGw = (string) ($invoice['payment_method'] ?? '');
+              $firstGw = true;
+              foreach ($gateways as $gw):
+                $g = is_array($gw) ? (string) ($gw['module_name'] ?? '') : (string) $gw;
+                if ($g === '') continue;
+                $isSel = ($selectedGw === $g) || ($selectedGw === '' && $firstGw);
+                $firstGw = false;
+                $feeInfo = function_exists('gateway_fee_for') ? gateway_fee_for($g, (float) $invoice['total']) : ['enabled' => false, 'fee' => 0.0];
+            ?>
+              <div class="col-sm-6 col-md-4">
+                <label class="d-flex align-items-center justify-content-between gap-2 border rounded p-2 px-3 bg-body-tertiary" style="cursor:pointer;">
+                  <span class="d-flex align-items-center gap-2">
+                    <input type="radio" name="gateway" value="<?= e($g) ?>" class="form-check-input mt-0" <?= $isSel ? 'checked' : '' ?> required>
+                    <span class="fw-medium small"><?= e($gwNames[$g] ?? ucfirst($g)) ?></span>
+                  </span>
+                  <?php if (!empty($feeInfo['enabled']) && (float) ($feeInfo['fee'] ?? 0) > 0): ?>
+                    <span class="badge text-bg-warning-subtle text-warning border border-warning-subtle" style="font-size:10px;">+<?= e(format_currency($feeInfo['fee'])) ?></span>
+                  <?php endif; ?>
+                </label>
+              </div>
+            <?php endforeach; ?>
           </div>
-          <div class="col-auto">
-            <button type="submit" class="btn btn-primary">Pay Now (<?= e(format_currency($invoice['total'])) ?>)</button>
-          </div>
+          <button type="submit" class="btn btn-primary">Pay Now (<?= e(format_currency($invoice['total'])) ?>) &rarr;</button>
         </form>
       </div>
     <?php endif; ?>
