@@ -88,16 +88,16 @@ ob_start();
       </div>
       <div class="card-body">
         <div class="row text-center g-3">
-          <div class="col-4">
-            <div class="fs-5 fw-semibold text-success"><?= e(format_currency($stats['income_today'] ?? 0)) ?></div>
+          <div class="col-12 col-sm-4">
+            <div class="fs-5 fw-semibold text-success text-nowrap"><?= e(format_currency($stats['income_today'] ?? 0)) ?></div>
             <div class="small text-secondary">Today</div>
           </div>
-          <div class="col-4">
-            <div class="fs-5 fw-semibold text-primary"><?= e(format_currency($stats['income_month'] ?? 0)) ?></div>
+          <div class="col-12 col-sm-4">
+            <div class="fs-5 fw-semibold text-primary text-nowrap"><?= e(format_currency($stats['income_month'] ?? 0)) ?></div>
             <div class="small text-secondary">This Month</div>
           </div>
-          <div class="col-4">
-            <div class="fs-5 fw-semibold"><?= e(format_currency($stats['income_year'] ?? 0)) ?></div>
+          <div class="col-12 col-sm-4">
+            <div class="fs-5 fw-semibold text-nowrap"><?= e(format_currency($stats['income_year'] ?? 0)) ?></div>
             <div class="small text-secondary">This Year</div>
           </div>
         </div>

@@ -153,7 +153,7 @@
         </ul>
 
         <!-- Right WHMCS Utility Icons -->
-        <ul class="navbar-nav align-items-lg-center gap-1">
+        <ul class="navbar-nav flex-row flex-wrap align-items-center justify-content-end gap-2 mt-2 mt-lg-0 pt-2 pt-lg-0 border-top border-lg-0 border-light border-opacity-25">
           <li class="nav-item">
             <button type="button" id="bb-theme-toggle" class="nav-link border-0 bg-transparent" title="Toggle Light/Dark Mode">
               <span id="bb-theme-icon">🌙</span>
@@ -291,13 +291,14 @@
       <div class="bb-sidebar-section">
         <div class="bb-sidebar-title">Staff Online</div>
         <div class="d-flex flex-wrap gap-1">
-          <?php foreach (($onlineStaff ?? []) as $staff): ?>
-            <span class="badge text-bg-light border"><?= e($staff['username']) ?></span>
+          <?php $staffList = !empty($onlineStaff) ? $onlineStaff : [$admin]; ?>
+          <?php foreach ($staffList as $staff): ?>
+            <span class="badge text-bg-light border"><?= e($staff['username'] ?? 'admin') ?></span>
           <?php endforeach; ?>
         </div>
       </div>
 
-      <div>
+      <div class="d-none d-lg-block">
         <a href="#" id="bb-sidebar-collapse" class="bb-sidebar-link text-secondary">
           <i class="bi bi-chevron-double-left"></i> Minimise Sidebar
         </a>

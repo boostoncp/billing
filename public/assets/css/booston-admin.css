@@ -339,6 +339,42 @@ body {
   font-size: 13px;
 }
 
+.form-select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  white-space: nowrap;
+  padding-right: 2rem;
+}
+
+/* Dark Mode Contrast & Badge Cohesion */
+[data-bs-theme="dark"] .text-bg-light {
+  background-color: #1e293b !important;
+  color: #e2e8f0 !important;
+  border-color: #334155 !important;
+}
+
+[data-bs-theme="dark"] .btn-outline-secondary {
+  color: #cbd5e1;
+  border-color: #475569;
+}
+
+[data-bs-theme="dark"] .btn-outline-secondary:hover {
+  background-color: #1e293b;
+  color: #ffffff;
+  border-color: #64748b;
+}
+
+[data-bs-theme="dark"] .text-secondary {
+  color: #94a3b8 !important;
+}
+
+@media (min-width: 992px) {
+  .bb-sidebar.collapsed ~ .bb-main {
+    padding-left: 2.25rem;
+  }
+}
+
 .form-control:focus,
 .form-select:focus {
   border-color: var(--bb-primary);
