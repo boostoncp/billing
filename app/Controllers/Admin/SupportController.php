@@ -321,7 +321,18 @@ final class SupportController
                 ['tid' => $id, 'aid' => (int) $admin['id'], 'msg' => $message]
             );
             if (!empty($ticket['email'])) {
-                MailerService::send($ticket['client_id'] ? (int) $ticket['client_id'] : null, (string) $ticket['email'], "[Ticket #{$ticket['tid']}] {$ticket['subject']}", nl2br(e($message)));
+                $sent = false;
+                if (!empty($ticket['client_id'])) {
+                    $sent = MailerService::sendTemplate('Support Ticket Reply', (int) $ticket['client_id'], [
+                        'tid'        => $ticket['tid'],
+                        'subject'    => $ticket['subject'],
+                        'message'    => $message,
+                        'ticket_url' => app_url("client/tickets/{$id}"),
+                    ], (string) $ticket['email']);
+                }
+                if (!$sent) {
+                    MailerService::send($ticket['client_id'] ? (int) $ticket['client_id'] : null, (string) $ticket['email'], "[Ticket #{$ticket['tid']}] {$ticket['subject']}", nl2br(e($message)));
+                }
             }
         }
 

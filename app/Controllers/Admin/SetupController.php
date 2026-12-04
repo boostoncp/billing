@@ -10,6 +10,7 @@ use App\Core\Database;
 use App\Core\Settings;
 use App\Core\Theme;
 use App\Services\GatewayConfig;
+use App\Services\MailerService;
 use App\Services\ModuleLoader;
 
 final class SetupController
@@ -20,6 +21,7 @@ final class SetupController
 
         $settingsItems = [
             ['title' => 'General Settings', 'cat' => 'System', 'url' => admin_url('setup/general'), 'desc' => 'Company name, system URL, email, and default theme.'],
+            ['title' => 'Mail & SMTP Settings', 'cat' => 'System', 'url' => admin_url('setup/mail'), 'desc' => 'Configure PHP mail or SMTP TLS/SSL credentials and test delivery.'],
             ['title' => 'Products/Services', 'cat' => 'Products & Services', 'url' => admin_url('setup/products'), 'desc' => 'Create and manage product groups, plans, and pricing.'],
             ['title' => 'Configurable Options', 'cat' => 'Products & Services', 'url' => admin_url('setup/configurable-options'), 'desc' => 'Extra RAM, disk, IP, and custom product add-on choices.'],
             ['title' => 'Product Addons', 'cat' => 'Products & Services', 'url' => admin_url('setup/product-addons'), 'desc' => 'Standalone recurring or one-time service addons.'],
@@ -80,6 +82,62 @@ final class SetupController
         }
         flash('success', 'General settings & modular themes saved.');
         redirect(admin_url('setup/general'));
+    }
+
+    public function mail(): void
+    {
+        $admin = Auth::requireAdmin();
+        view('admin/setup/mail', [
+            'pageTitle'   => 'Mail & SMTP Settings',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'settings'    => Settings::all(),
+            'success'     => flash('success'),
+            'error'       => flash('error'),
+        ]);
+    }
+
+    public function saveMail(): void
+    {
+        Auth::requireAdmin();
+        $keys = ['mail_driver', 'smtp_host', 'smtp_port', 'smtp_encryption', 'smtp_username', 'smtp_from_name', 'smtp_from_email'];
+        foreach ($keys as $k) {
+            if (isset($_POST[$k])) {
+                Settings::set($k, trim((string) $_POST[$k]));
+            }
+        }
+        $smtpPass = (string) ($_POST['smtp_password'] ?? '');
+        if ($smtpPass !== '') {
+            $enc = (defined('APP_KEY') && APP_KEY !== '') ? Crypto::encrypt($smtpPass, APP_KEY) : $smtpPass;
+            Settings::set('smtp_password_enc', $enc);
+        }
+        flash('success', 'Mail & SMTP settings saved.');
+        redirect(admin_url('setup/mail'));
+    }
+
+    public function sendTestMail(): void
+    {
+        Auth::requireAdmin();
+        $to = trim((string) ($_POST['test_email'] ?? ''));
+        if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
+            flash('error', 'Please enter a valid recipient email address.');
+            redirect(admin_url('setup/mail'));
+        }
+        $driver = Settings::get('mail_driver', 'mail');
+        $ok = MailerService::send(
+            null,
+            $to,
+            'Booston Billing Test Email (' . strtoupper($driver) . ')',
+            '<p>This is a test email from <strong>' . e(Settings::get('company_name', 'Booston Billing')) . '</strong>.</p><p>Mail driver: <code>' . e($driver) . '</code><br>Sent at: ' . date('Y-m-d H:i:s') . '</p>'
+        );
+        if ($ok) {
+            flash('success', "Test email sent successfully to {$to}.");
+        } else {
+            flash('error', 'Test email failed: ' . (MailerService::lastError() ?: 'Unknown delivery error.'));
+        }
+        redirect(admin_url('setup/mail'));
     }
 
     public function products(): void

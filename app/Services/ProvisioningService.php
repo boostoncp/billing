@@ -15,7 +15,7 @@ final class ProvisioningService
     public static function runAction(int $serviceId, string $action, ?int $adminId = null): array
     {
         $service = Database::fetchOne(
-            'SELECT hs.*, p.server_module, p.module_config, s.hostname, s.port, s.use_ssl, s.username AS server_user, s.password_enc AS server_pass_enc, s.api_token_enc, c.email AS client_email
+            'SELECT hs.*, p.name AS product_name, p.server_module, p.module_config, s.hostname, s.port, s.use_ssl, s.username AS server_user, s.password_enc AS server_pass_enc, s.api_token_enc, c.email AS client_email
              FROM hosting_services hs
              LEFT JOIN products p ON p.id = hs.product_id
              LEFT JOIN servers s ON s.id = hs.server_id
@@ -87,6 +87,14 @@ final class ProvisioningService
             };
             Database::execute('UPDATE hosting_services SET status = :st WHERE id = :id', ['st' => $newStatus, 'id' => $serviceId]);
             HookEngine::run('AfterModule' . $action, ['service_id' => $serviceId]);
+            if ($action === 'CreateAccount') {
+                MailerService::sendTemplate('Hosting Account Welcome Email', (int) $service['client_id'], [
+                    'product_name'    => (string) ($service['product_name'] ?: 'Hosting Service'),
+                    'domain'          => (string) ($service['domain'] ?: '—'),
+                    'username'        => (string) ($service['username'] ?: '—'),
+                    'server_hostname' => (string) ($service['hostname'] ?: '—'),
+                ]);
+            }
         }
 
         Database::execute(

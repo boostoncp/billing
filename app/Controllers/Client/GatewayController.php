@@ -10,6 +10,7 @@ use App\Core\HookEngine;
 use App\Core\Settings;
 use App\Core\Theme;
 use App\Services\GatewayConfig;
+use App\Services\MailerService;
 
 final class GatewayController
 {
@@ -85,6 +86,12 @@ final class GatewayController
                     });
                     Cache::forget('admin:dashboard:stats');
                     HookEngine::run('InvoicePaid', ['invoice_id' => $invoiceId]);
+                    MailerService::sendTemplate('Invoice Payment Confirmation', (int) $invoice['client_id'], [
+                        'invoice_num' => $invoice['invoice_num'] ?: (string) $invoiceId,
+                        'amount'      => format_currency($invoice['total']),
+                        'gateway'     => ucfirst($gateway),
+                        'trans_id'    => $transId,
+                    ]);
                 }
             }
         }

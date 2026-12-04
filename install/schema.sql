@@ -625,4 +625,12 @@ CREATE TABLE IF NOT EXISTS `banned_emails` (
   UNIQUE KEY `uniq_banned_email` (`domain_or_email`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+INSERT IGNORE INTO `email_templates` (`type`, `name`, `subject`, `message`) VALUES
+('general', 'Client Signup Welcome Email', 'Welcome to {$company_name}!', '<p>Dear {$client_name},</p><p>Thank you for creating an account with <strong>{$company_name}</strong>.</p><p>You can manage your hosting services, domains, invoices, and support tickets anytime from your Client Area:</p><p><a href="{$system_url}/client">{$system_url}/client</a></p>'),
+('invoice', 'Invoice Created', 'Invoice #{$invoice_num} Generated', '<p>Dear {$client_name},</p><p>A new invoice <strong>#{$invoice_num}</strong> has been generated for your account.</p><p><strong>Amount Due:</strong> {$total}<br><strong>Due Date:</strong> {$due_date}</p><p><a href="{$invoice_url}">View &amp; Pay Invoice</a></p>'),
+('invoice', 'Invoice Payment Confirmation', 'Payment Received — Invoice #{$invoice_num}', '<p>Dear {$client_name},</p><p>We have received your payment of <strong>{$amount}</strong> for Invoice <strong>#{$invoice_num}</strong>.</p><p><strong>Gateway:</strong> {$gateway}<br><strong>Transaction ID:</strong> {$trans_id}</p><p>Thank you for your business!</p>'),
+('product', 'Hosting Account Welcome Email', 'New Account Information — {$product_name}', '<p>Dear {$client_name},</p><p>Your hosting service <strong>{$product_name}</strong> has been provisioned and is now <strong>Active</strong>.</p><p><strong>Domain:</strong> {$domain}<br><strong>Username:</strong> {$username}<br><strong>Server:</strong> {$server_hostname}</p><p>Login to your Client Area for one-click panel SSO access.</p>'),
+('support', 'Support Ticket Opened', '[Ticket #{$tid}] {$subject}', '<p>Dear {$client_name},</p><p>Your support ticket <strong>#{$tid}</strong> ({$subject}) has been opened. Our team will respond shortly.</p>'),
+('support', 'Support Ticket Reply', '[Ticket #{$tid}] {$subject}', '<p>Dear {$client_name},</p><p>There is a new staff reply on ticket <strong>#{$tid}</strong>:</p><blockquote style="border-left:3px solid #1858a8;padding-left:12px;margin:12px 0;">{$message}</blockquote><p><a href="{$ticket_url}">View Ticket</a></p>');
+
 SET FOREIGN_KEY_CHECKS = 1;

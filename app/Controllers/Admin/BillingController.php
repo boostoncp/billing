@@ -8,6 +8,7 @@ use App\Core\Cache;
 use App\Core\Database;
 use App\Core\HookEngine;
 use App\Core\Settings;
+use App\Services\MailerService;
 
 final class BillingController
 {
@@ -96,6 +97,13 @@ final class BillingController
         });
 
         Cache::forget('admin:dashboard:stats');
+        $invNum = 'INV-' . str_pad((string) $invoiceId, 5, '0', STR_PAD_LEFT);
+        MailerService::sendTemplate('Invoice Created', $clientId, [
+            'invoice_num' => $invNum,
+            'total'       => format_currency($amount),
+            'due_date'    => $dueDate,
+            'invoice_url' => app_url("client/invoices/{$invoiceId}"),
+        ]);
         flash('success', 'Invoice created.');
         redirect(admin_url("billing/invoices/{$invoiceId}"));
     }
@@ -175,6 +183,12 @@ final class BillingController
 
         Cache::forget('admin:dashboard:stats');
         HookEngine::run('InvoicePaid', ['invoice_id' => $id]);
+        MailerService::sendTemplate('Invoice Payment Confirmation', (int) $invoice['client_id'], [
+            'invoice_num' => $invoice['invoice_num'] ?: (string) $id,
+            'amount'      => format_currency($amount),
+            'gateway'     => ucfirst($gateway),
+            'trans_id'    => $transId,
+        ]);
         flash('success', 'Payment recorded.');
         redirect(admin_url("billing/invoices/{$id}"));
     }

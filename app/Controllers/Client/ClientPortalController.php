@@ -10,6 +10,7 @@ use App\Core\Database;
 use App\Core\Settings;
 use App\Core\Theme;
 use App\Core\Totp;
+use App\Services\MailerService;
 use App\Services\ModuleLoader;
 
 final class ClientPortalController
@@ -433,6 +434,10 @@ final class ClientPortalController
         });
 
         Cache::forget('admin:dashboard:stats');
+        MailerService::sendTemplate('Support Ticket Opened', (int) $c['id'], [
+            'tid'     => $tid,
+            'subject' => $subject,
+        ]);
         flash('success', "Ticket #{$tid} opened.");
         redirect(app_url("client/tickets/{$ticketId}"));
     }

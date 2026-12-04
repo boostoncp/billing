@@ -10,6 +10,7 @@ use App\Core\Database;
 use App\Core\HookEngine;
 use App\Core\Settings;
 use App\Core\Theme;
+use App\Services\MailerService;
 
 final class OrderCartController
 {
@@ -109,6 +110,7 @@ final class OrderCartController
                 ['fn' => $first, 'ln' => $last, 'em' => $email, 'pw' => Auth::hashPassword($pass)]
             );
             $clientId = (int) Database::lastInsertId();
+            MailerService::sendTemplate('Client Signup Welcome Email', $clientId);
             Auth::loginClientById($clientId);
         }
 
@@ -169,6 +171,13 @@ final class OrderCartController
 
         Cache::forget('admin:dashboard:stats');
         HookEngine::run('AfterShoppingCartCheckout', ['invoice_id' => $invoiceId]);
+        $invNum = 'INV-' . str_pad((string) $invoiceId, 5, '0', STR_PAD_LEFT);
+        MailerService::sendTemplate('Invoice Created', $clientId, [
+            'invoice_num' => $invNum,
+            'total'       => format_currency($finalAmount),
+            'due_date'    => date('Y-m-d', strtotime('+7 days')),
+            'invoice_url' => app_url("client/invoices/{$invoiceId}"),
+        ]);
         redirect(app_url("client/invoices/{$invoiceId}"));
     }
 }

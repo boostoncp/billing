@@ -11,6 +11,7 @@ use App\Core\HookEngine;
 use App\Core\Settings;
 use App\Core\Theme;
 use App\Core\Totp;
+use App\Services\MailerService;
 
 final class ClientAuthController
 {
@@ -137,6 +138,7 @@ final class ClientAuthController
         $clientId = (int) Database::lastInsertId();
         Cache::forget('admin:dashboard:stats');
         HookEngine::run('ClientAdd', ['client_id' => $clientId, 'email' => $email]);
+        MailerService::sendTemplate('Client Signup Welcome Email', $clientId);
         Auth::loginClientById($clientId);
         redirect(app_url('client'));
     }
