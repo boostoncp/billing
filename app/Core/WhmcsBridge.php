@@ -42,6 +42,11 @@ namespace App\Core {
             if (!is_file($filePath)) {
                 return false;
             }
+            $head = (string) @file_get_contents($filePath, false, null, 0, 4096);
+            if ((stripos($head, 'ionCube') !== false || str_contains($head, '_il_exec')) && !extension_loaded('ionCube Loader')) {
+                error_log('Skipped ionCube-encoded module without loader: ' . basename($filePath));
+                return false;
+            }
             $dir = dirname($filePath);
             $prevInclude = get_include_path();
             set_include_path($dir . PATH_SEPARATOR . base_path() . PATH_SEPARATOR . $prevInclude);

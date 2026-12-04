@@ -287,3 +287,35 @@ if (!class_exists(Manager::class)) {
         }
     }
 }
+
+namespace WHMCS\Database {
+    if (!class_exists(Capsule::class)) {
+        final class Capsule extends \Illuminate\Database\Capsule\Manager {}
+    }
+}
+
+namespace WHMCS {
+    if (!class_exists(ClientArea::class)) {
+        final class ClientArea
+        {
+            public function isLoggedIn(): bool
+            {
+                return \App\Core\Auth::checkClient();
+            }
+        }
+    }
+}
+
+namespace WHMCS\Domain\Registrar {
+    if (!class_exists(Domain::class)) {
+        final class Domain
+        {
+            public array $data = [];
+            public function __call(string $name, array $args): self
+            {
+                $this->data[$name] = $args[0] ?? true;
+                return $this;
+            }
+        }
+    }
+}
