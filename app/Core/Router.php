@@ -48,7 +48,7 @@ final class Router
                         $params[$k] = $v;
                     }
                 }
-                if ($method === 'POST') {
+                if ($method === 'POST' && !str_starts_with($path, '/api/') && !str_starts_with($path, '/gateway/callback/')) {
                     Csrf::verifyRequest();
                 }
                 $handler = $route['handler'];

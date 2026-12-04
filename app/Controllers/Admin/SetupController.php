@@ -19,8 +19,11 @@ final class SetupController
         $settingsItems = [
             ['title' => 'General Settings', 'cat' => 'System', 'url' => admin_url('setup/general'), 'desc' => 'Company name, system URL, email, and default theme.'],
             ['title' => 'Products/Services', 'cat' => 'Products & Services', 'url' => admin_url('setup/products'), 'desc' => 'Create and manage product groups, plans, and pricing.'],
+            ['title' => 'Configurable Options', 'cat' => 'Products & Services', 'url' => admin_url('setup/configurable-options'), 'desc' => 'Extra RAM, disk, IP, and custom product add-on choices.'],
+            ['title' => 'Product Addons', 'cat' => 'Products & Services', 'url' => admin_url('setup/product-addons'), 'desc' => 'Standalone recurring or one-time service addons.'],
+            ['title' => 'Domain Pricing', 'cat' => 'Products & Services', 'url' => admin_url('setup/domain-pricing'), 'desc' => 'Configure TLD registration, transfer, and renewal prices.'],
             ['title' => 'Promotions & Coupons', 'cat' => 'Products & Services', 'url' => admin_url('setup/promotions'), 'desc' => 'Create discount coupon codes and setup waivers.'],
-            ['title' => 'Servers', 'cat' => 'Products & Services', 'url' => admin_url('setup/servers'), 'desc' => 'Configure BoostonCP, cPanel, DirectAdmin, and VPS nodes.'],
+            ['title' => 'Servers', 'cat' => 'Products & Services', 'url' => admin_url('setup/servers'), 'desc' => 'Configure BoostonCP, cPanel, DirectAdmin, and Virtualizor nodes.'],
             ['title' => 'Payment Gateways', 'cat' => 'System', 'url' => admin_url('setup/gateways'), 'desc' => 'Activate Bank Transfer, bKash, Nagad, SSLCommerz, Stripe.'],
             ['title' => 'Automation Settings', 'cat' => 'System', 'url' => admin_url('utilities/automation'), 'desc' => 'Configure daily cron billing, suspensions, and reminders.'],
             ['title' => 'Currencies', 'cat' => 'System', 'url' => admin_url('setup/currencies'), 'desc' => 'Manage supported currencies and exchange rates.'],
@@ -28,8 +31,12 @@ final class SetupController
             ['title' => 'Email Templates', 'cat' => 'System', 'url' => admin_url('setup/email-templates'), 'desc' => 'Customize automated client emails.'],
             ['title' => 'Support Departments', 'cat' => 'Support', 'url' => admin_url('setup/departments'), 'desc' => 'Manage ticket routing departments.'],
             ['title' => 'Administrator Users', 'cat' => 'User Management', 'url' => admin_url('setup/admins'), 'desc' => 'Manage staff accounts and access levels.'],
+            ['title' => 'API Credentials', 'cat' => 'API & Security', 'url' => admin_url('setup/api-credentials'), 'desc' => 'Generate and revoke External REST API v1 keys.'],
+            ['title' => 'Security & Banned IPs', 'cat' => 'API & Security', 'url' => admin_url('setup/security'), 'desc' => 'Manage banned IPs, email domains, and staff roles.'],
+            ['title' => 'Two-Factor Authentication', 'cat' => 'API & Security', 'url' => admin_url('my-account'), 'desc' => 'Enable TOTP 2FA on your administrator account.'],
             ['title' => 'Addon Modules', 'cat' => 'Apps & Integrations', 'url' => admin_url('addons'), 'desc' => 'Activate and configure addon modules.'],
             ['title' => 'Apps & Integrations', 'cat' => 'Apps & Integrations', 'url' => admin_url('setup/apps'), 'desc' => 'View native BoostonCP, Redis, and gateway integrations.'],
+            ['title' => '1-Click WHMCS Migrator', 'cat' => 'System', 'url' => admin_url('utilities/whmcs-migrator'), 'desc' => 'Import clients, products, services, and invoices from WHMCS.'],
             ['title' => 'System Health', 'cat' => 'API & Security', 'url' => admin_url('setup/health'), 'desc' => 'Check PHP, database, Redis cache, and cron status.'],
         ];
 

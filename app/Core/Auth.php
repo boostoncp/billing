@@ -24,8 +24,13 @@ final class Auth
 
     public static function attemptAdmin(string $usernameOrEmail, string $password): bool
     {
+        return self::attemptAdminStatus($usernameOrEmail, $password) === 'ok';
+    }
+
+    public static function attemptAdminStatus(string $usernameOrEmail, string $password): string
+    {
         $admin = Database::fetchOne(
-            'SELECT a.id, a.role_id, a.username, a.email, a.password_hash, a.first_name, a.last_name, a.status, r.name AS role_name, r.permissions
+            'SELECT a.id, a.role_id, a.username, a.email, a.password_hash, a.first_name, a.last_name, a.status, a.two_factor_secret, r.name AS role_name, r.permissions
              FROM admins a
              LEFT JOIN admin_roles r ON r.id = a.role_id
              WHERE (a.username = :u1 OR a.email = :u2) LIMIT 1',
@@ -33,13 +38,41 @@ final class Auth
         );
 
         if (!$admin || $admin['status'] !== 'active') {
-            return false;
+            return 'fail';
         }
 
         if (!self::verifyPassword($password, (string) $admin['password_hash'])) {
-            return false;
+            return 'fail';
         }
 
+        if (!empty($admin['two_factor_secret'])) {
+            $_SESSION['_booston_pending_2fa'] = [
+                'admin_id' => (int) $admin['id'],
+                'expires'  => time() + 300,
+            ];
+            return '2fa';
+        }
+
+        self::completeAdminLogin($admin);
+        return 'ok';
+    }
+
+    public static function completeAdminLoginById(int $adminId): bool
+    {
+        $admin = Database::fetchOne(
+            'SELECT a.id, a.role_id, a.username, a.email, a.first_name, a.last_name, a.status, r.name AS role_name
+             FROM admins a LEFT JOIN admin_roles r ON r.id = a.role_id WHERE a.id = :id AND a.status = "active" LIMIT 1',
+            ['id' => $adminId]
+        );
+        if (!$admin) {
+            return false;
+        }
+        self::completeAdminLogin($admin);
+        return true;
+    }
+
+    private static function completeAdminLogin(array $admin): void
+    {
         if (session_status() === PHP_SESSION_ACTIVE) {
             session_regenerate_id(true);
         }
@@ -64,8 +97,6 @@ final class Auth
             'INSERT INTO activity_logs (admin_id, description, ip_address, created_at) VALUES (:aid, :desc, :ip, NOW())',
             ['aid' => (int) $admin['id'], 'desc' => 'Admin logged in: ' . $admin['username'], 'ip' => client_ip()]
         );
-
-        return true;
     }
 
     public static function admin(): ?array

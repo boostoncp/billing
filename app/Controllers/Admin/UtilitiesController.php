@@ -228,12 +228,19 @@ final class UtilitiesController
     public function myAccount(): void
     {
         $admin = Auth::requireAdmin();
+        $row   = Database::fetchOne('SELECT two_factor_secret FROM admins WHERE id = :id LIMIT 1', ['id' => (int) $admin['id']]);
+        $has2fa = !empty($row['two_factor_secret']);
+        $newSecret = $has2fa ? '' : \App\Core\Totp::generateSecret();
+
         view('admin/setup/my_account', [
             'pageTitle'   => 'My Account',
             'admin'       => $admin,
             'companyName' => Settings::get('company_name', 'Booston Billing'),
             'version'     => Settings::get('version', '1.0.0'),
             'cacheDriver' => Cache::driver(),
+            'has2fa'      => $has2fa,
+            'newSecret'   => $newSecret,
+            'totpUri'     => $newSecret !== '' ? \App\Core\Totp::getUri('BoostonBilling', (string) $admin['email'], $newSecret) : '',
             'success'     => flash('success'),
             'error'       => flash('error'),
         ]);

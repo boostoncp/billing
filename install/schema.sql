@@ -556,4 +556,67 @@ CREATE TABLE IF NOT EXISTS `ticket_notes` (
   KEY `idx_tnote_ticket` (`ticket_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `api_credentials` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `admin_id` INT UNSIGNED NOT NULL,
+  `description` VARCHAR(150) NOT NULL,
+  `identifier` VARCHAR(64) NOT NULL,
+  `secret_hash` VARCHAR(255) NOT NULL,
+  `active` TINYINT(1) NOT NULL DEFAULT 1,
+  `last_used_at` DATETIME NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_api_ident` (`identifier`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `domain_pricing` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tld` VARCHAR(32) NOT NULL,
+  `registrar` VARCHAR(64) NOT NULL DEFAULT 'resellerclub',
+  `register_price` DECIMAL(10,2) NOT NULL DEFAULT 12.99,
+  `transfer_price` DECIMAL(10,2) NOT NULL DEFAULT 12.99,
+  `renew_price` DECIMAL(10,2) NOT NULL DEFAULT 12.99,
+  `sort_order` INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_domain_tld` (`tld`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `configurable_options` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `group_name` VARCHAR(120) NOT NULL,
+  `option_name` VARCHAR(120) NOT NULL,
+  `option_type` ENUM('dropdown','quantity','yesno') NOT NULL DEFAULT 'dropdown',
+  `monthly_price` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `product_addons` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(150) NOT NULL,
+  `description` TEXT NULL,
+  `billing_cycle` VARCHAR(32) NOT NULL DEFAULT 'Monthly',
+  `price` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  `hidden` TINYINT(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `banned_ips` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `ip_address` VARCHAR(45) NOT NULL,
+  `reason` VARCHAR(255) NOT NULL DEFAULT '',
+  `expires_at` DATETIME NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_banned_ip` (`ip_address`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `banned_emails` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `domain_or_email` VARCHAR(191) NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_banned_email` (`domain_or_email`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 SET FOREIGN_KEY_CHECKS = 1;

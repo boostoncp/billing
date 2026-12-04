@@ -12,10 +12,12 @@ use App\Controllers\Admin\MigratorController;
 use App\Controllers\Admin\OrdersController;
 use App\Controllers\Admin\ReportsController;
 use App\Controllers\Admin\SearchController;
+use App\Controllers\Admin\SecurityCatalogController;
 use App\Controllers\Admin\ServicesController;
 use App\Controllers\Admin\SetupController;
 use App\Controllers\Admin\SupportController;
 use App\Controllers\Admin\UtilitiesController;
+use App\Controllers\Api\ApiController;
 use App\Controllers\Client\ClientAuthController;
 use App\Controllers\Client\ClientPortalController;
 use App\Controllers\Client\GatewayController;
@@ -63,6 +65,8 @@ $router->get('/gateway/callback/{gateway}', [GatewayController::class, 'callback
 // Admin Auth & Dashboard (Phase 1)
 $router->get('/admin/login', [AuthController::class, 'showLogin']);
 $router->post('/admin/login', [AuthController::class, 'login']);
+$router->get('/admin/2fa', [AuthController::class, 'show2fa']);
+$router->post('/admin/2fa', [AuthController::class, 'verify2fa']);
 $router->post('/admin/logout', [AuthController::class, 'logout']);
 $router->get('/admin', [DashboardController::class, 'index']);
 
@@ -187,6 +191,22 @@ $router->get('/admin/setup/email-templates', [ExtrasController::class, 'emailTem
 $router->post('/admin/setup/email-templates', [ExtrasController::class, 'emailTemplates']);
 $router->get('/admin/setup/departments', [ExtrasController::class, 'departments']);
 $router->post('/admin/setup/departments', [ExtrasController::class, 'departments']);
+
+// Phase 6: External REST API v1, 2FA, Security, Domain Pricing, Config Options & Addons
+$router->post('/api/v1', [ApiController::class, 'handle']);
+$router->post('/admin/my-account/2fa', [SecurityCatalogController::class, 'toggle2fa']);
+$router->get('/admin/setup/api-credentials', [SecurityCatalogController::class, 'apiCredentials']);
+$router->post('/admin/setup/api-credentials', [SecurityCatalogController::class, 'createApiCredential']);
+$router->post('/admin/setup/api-credentials/{id}/revoke', [SecurityCatalogController::class, 'revokeApiCredential']);
+$router->get('/admin/setup/security', [SecurityCatalogController::class, 'security']);
+$router->post('/admin/setup/security/ban-ip', [SecurityCatalogController::class, 'addBannedIp']);
+$router->post('/admin/setup/security/ban-email', [SecurityCatalogController::class, 'addBannedEmail']);
+$router->get('/admin/setup/domain-pricing', [SecurityCatalogController::class, 'domainPricing']);
+$router->post('/admin/setup/domain-pricing', [SecurityCatalogController::class, 'domainPricing']);
+$router->get('/admin/setup/configurable-options', [SecurityCatalogController::class, 'configurableOptions']);
+$router->post('/admin/setup/configurable-options', [SecurityCatalogController::class, 'configurableOptions']);
+$router->get('/admin/setup/product-addons', [SecurityCatalogController::class, 'productAddons']);
+$router->post('/admin/setup/product-addons', [SecurityCatalogController::class, 'productAddons']);
 
 $uriPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 $scriptDir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '')), '/');
