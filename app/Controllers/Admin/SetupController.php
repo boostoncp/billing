@@ -105,7 +105,7 @@ final class SetupController
         Auth::requireAdmin();
         $textKeys = [
             // General
-            'company_name', 'system_email', 'domain', 'logo_url', 'system_url', 'pay_to_text',
+            'company_name', 'system_email', 'domain', 'logo_url', 'favicon_url', 'system_url', 'pay_to_text',
             'frontend_theme', 'client_theme', 'default_theme', 'records_per_page',
             'maintenance_message', 'maintenance_redirect_url',
             // Localisation
@@ -151,6 +151,20 @@ final class SetupController
                 $destName = 'company-logo.' . $ext;
                 if (@move_uploaded_file($_FILES['logo_file']['tmp_name'], $upDir . DIRECTORY_SEPARATOR . $destName)) {
                     Settings::set('logo_url', '/public/uploads/' . $destName . '?v=' . time());
+                }
+            }
+        }
+        if (!empty($_FILES['favicon_file']['tmp_name']) && (int) ($_FILES['favicon_file']['error'] ?? 4) === UPLOAD_ERR_OK) {
+            $origName = (string) ($_FILES['favicon_file']['name'] ?? '');
+            $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
+            if (in_array($ext, ['png', 'ico', 'webp', 'svg'], true) && (int) ($_FILES['favicon_file']['size'] ?? 0) <= 1024 * 1024) {
+                $upDir = base_path('public/uploads');
+                if (!is_dir($upDir)) {
+                    @mkdir($upDir, 0755, true);
+                }
+                $destName = 'company-favicon.' . $ext;
+                if (@move_uploaded_file($_FILES['favicon_file']['tmp_name'], $upDir . DIRECTORY_SEPARATOR . $destName)) {
+                    Settings::set('favicon_url', '/public/uploads/' . $destName . '?v=' . time());
                 }
             }
         }

@@ -31,7 +31,7 @@
           <i class="bi bi-list fs-4"></i>
         </button>
         <a class="navbar-brand d-flex align-items-center me-3" href="<?= e(admin_url()) ?>">
-          <img src="<?= e(app_url('public/assets/img/brand/logo-white.svg')) ?>" alt="BoostonBilling" height="30" style="width:auto;display:block;">
+          <img src="<?= e(app_url('public/assets/img/brand/logo-white.svg')) ?>?v=<?= (int) @filemtime(base_path('public/assets/img/brand/logo-white.svg')) ?>" alt="Boost On Billing" height="34" style="height:34px;width:auto;display:block;">
         </a>
       </div>
 

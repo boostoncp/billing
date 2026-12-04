@@ -80,7 +80,20 @@ $activeTab = $activeTab ?? 'general';
                 <?php endif; ?>
               </div>
               <input type="file" name="logo_file" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="form-control form-control-sm">
-              <div class="form-text">Upload a logo or paste URL (rendered in emails &amp; invoices). If empty, Company Name is shown instead.</div>
+              <div class="form-text">Used on Frontend, Client Portal, Invoices &amp; Emails. If blank, Company Name is displayed.</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Favicon URL / Upload</label>
+              <div class="input-group mb-1">
+                <input type="text" name="favicon_url" class="form-control" value="<?= e($v('favicon_url')) ?>" placeholder="https://example.com/favicon.png">
+                <?php if ($v('favicon_url') !== ''):
+                  $previewFav = preg_match('#^https?://#i', $v('favicon_url')) ? $v('favicon_url') : app_url(ltrim($v('favicon_url'), '/'));
+                ?>
+                  <span class="input-group-text p-1 bg-white"><img src="<?= e($previewFav) ?>" alt="Favicon" style="max-height:20px;width:auto;"></span>
+                <?php endif; ?>
+              </div>
+              <input type="file" name="favicon_file" accept="image/png,image/x-icon,image/webp,image/svg+xml" class="form-control form-control-sm">
+              <div class="form-text">Browser tab favicon for Frontend &amp; Client Area (independent of Admin logo).</div>
             </div>
             <div class="col-md-6">
               <label class="form-label">Records to Display per Page</label>
