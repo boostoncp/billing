@@ -35,6 +35,134 @@ final class ModuleLoader
         return $out;
     }
 
+    public static function listAddonModules(): array
+    {
+        return self::scanModules('modules/addons');
+    }
+
+    public static function getAddonMeta(string $slug): array
+    {
+        $slug = preg_replace('/[^a-z0-9_]/i', '', $slug);
+        $file = base_path("modules/addons/{$slug}/{$slug}.php");
+        $meta = ['name' => ucwords(str_replace('_', ' ', $slug)), 'description' => '', 'version' => '1.0', 'author' => '', 'fields' => []];
+        if (!is_file($file)) {
+            return $meta;
+        }
+        require_once $file;
+        $fn = $slug . '_config';
+        if (function_exists($fn)) {
+            $res = (array) $fn();
+            $meta = array_merge($meta, $res);
+        }
+        return $meta;
+    }
+
+    public static function isAddonActive(string $slug): bool
+    {
+        $val = Database::fetchColumn(
+            "SELECT setting_value FROM module_configs WHERE module_type = 'addon' AND module_name = :m AND setting_key = 'active' LIMIT 1",
+            ['m' => $slug]
+        );
+        return $val === '1';
+    }
+
+    public static function activeAddonModules(): array
+    {
+        try {
+            $rows = Database::fetchAll("SELECT module_name FROM module_configs WHERE module_type = 'addon' AND setting_key = 'active' AND setting_value = '1'");
+            return array_column($rows, 'module_name');
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    public static function getAddonSettings(string $slug): array
+    {
+        $rows = Database::fetchAll(
+            "SELECT setting_key, setting_value, is_encrypted FROM module_configs WHERE module_type = 'addon' AND module_name = :m",
+            ['m' => $slug]
+        );
+        $out = [];
+        foreach ($rows as $r) {
+            $val = (string) ($r['setting_value'] ?? '');
+            if (!empty($r['is_encrypted']) && $val !== '' && defined('APP_KEY') && APP_KEY !== '') {
+                try {
+                    $val = Crypto::decrypt($val, APP_KEY);
+                } catch (\Throwable) {
+                }
+            }
+            $out[(string) $r['setting_key']] = $val;
+        }
+        return $out;
+    }
+
+    public static function toggleAddon(string $slug, bool $activate): array
+    {
+        $slug = preg_replace('/[^a-z0-9_]/i', '', $slug);
+        $file = base_path("modules/addons/{$slug}/{$slug}.php");
+        if (!is_file($file)) {
+            return ['status' => 'error', 'description' => 'Addon module not found.'];
+        }
+        require_once $file;
+        $fn = $slug . ($activate ? '_activate' : '_deactivate');
+        if (function_exists($fn)) {
+            $res = $fn();
+            if (is_array($res) && ($res['status'] ?? '') === 'error') {
+                return $res;
+            }
+        }
+        Database::execute(
+            "INSERT INTO module_configs (module_type, module_name, setting_key, setting_value, is_encrypted)
+             VALUES ('addon', :m, 'active', :v, 0)
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+            ['m' => $slug, 'v' => $activate ? '1' : '0']
+        );
+        return ['status' => 'success', 'description' => $activate ? 'Addon activated.' : 'Addon deactivated.'];
+    }
+
+    public static function saveAddonSettings(string $slug, array $posted): void
+    {
+        $meta = self::getAddonMeta($slug);
+        foreach (($meta['fields'] ?? []) as $key => $def) {
+            $type = $def['Type'] ?? 'text';
+            if ($type === 'yesno') {
+                $val = !empty($posted[$key]) ? '1' : '0';
+            } else {
+                $val = trim((string) ($posted[$key] ?? ''));
+            }
+            $isEnc = ($type === 'password') ? 1 : 0;
+            if ($isEnc && $val === '') {
+                continue;
+            }
+            $storeVal = ($isEnc && defined('APP_KEY') && APP_KEY !== '') ? Crypto::encrypt($val, APP_KEY) : $val;
+            Database::execute(
+                "INSERT INTO module_configs (module_type, module_name, setting_key, setting_value, is_encrypted)
+                 VALUES ('addon', :m, :k, :v, :e)
+                 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), is_encrypted = VALUES(is_encrypted)",
+                ['m' => $slug, 'k' => (string) $key, 'v' => $storeVal, 'e' => $isEnc]
+            );
+        }
+    }
+
+    public static function renderAddonOutput(string $slug): string
+    {
+        $slug = preg_replace('/[^a-z0-9_]/i', '', $slug);
+        $file = base_path("modules/addons/{$slug}/{$slug}.php");
+        if (!is_file($file)) {
+            return '<div class="alert alert-danger">Addon module file missing.</div>';
+        }
+        require_once $file;
+        $fn = $slug . '_output';
+        if (!function_exists($fn)) {
+            return '<div class="alert alert-info">This addon does not define an admin output page (<code>' . e($fn) . '()</code>).</div>';
+        }
+        $vars = self::getAddonSettings($slug);
+        $vars['modulelink'] = admin_url("addons/{$slug}");
+        ob_start();
+        $fn($vars);
+        return (string) ob_get_clean();
+    }
+
     public static function runServerClientAction(int $serviceId, string $action, array $extra = []): array
     {
         $svc = Database::fetchOne(

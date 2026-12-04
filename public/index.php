@@ -204,6 +204,10 @@ $router->get('/admin/utilities/whmcs-migrator', [MigratorController::class, 'ind
 $router->post('/admin/utilities/whmcs-migrator', [MigratorController::class, 'run']);
 
 $router->get('/admin/addons', [ExtrasController::class, 'addons']);
+$router->post('/admin/addons/toggle', [ExtrasController::class, 'toggleAddon']);
+$router->post('/admin/addons/config', [ExtrasController::class, 'saveAddonConfig']);
+$router->get('/admin/addons/{slug}', [ExtrasController::class, 'addonPage']);
+$router->post('/admin/addons/{slug}', [ExtrasController::class, 'addonPage']);
 $router->get('/admin/setup/addons', [ExtrasController::class, 'addons']);
 $router->get('/admin/setup/apps', [ExtrasController::class, 'apps']);
 $router->get('/admin/setup/health', [ExtrasController::class, 'health']);

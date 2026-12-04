@@ -14,11 +14,16 @@ final class HookEngine
     public static function loadAll(): void
     {
         $dir = base_path('includes/hooks');
-        if (!is_dir($dir)) {
-            return;
+        if (is_dir($dir)) {
+            foreach (glob($dir . DIRECTORY_SEPARATOR . '*.php') ?: [] as $file) {
+                require_once $file;
+            }
         }
-        foreach (glob($dir . DIRECTORY_SEPARATOR . '*.php') ?: [] as $file) {
-            require_once $file;
+        foreach (\App\Services\ModuleLoader::activeAddonModules() as $addon) {
+            $hookFile = base_path("modules/addons/{$addon}/hooks.php");
+            if (is_file($hookFile)) {
+                require_once $hookFile;
+            }
         }
     }
 

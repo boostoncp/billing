@@ -8,6 +8,7 @@ use App\Core\Cache;
 use App\Core\Database;
 use App\Core\Settings;
 use App\Services\MailerService;
+use App\Services\ModuleLoader;
 
 /**
  * Handles remaining WHMCS-parity pages for Clients, Billing, Utilities, and Setup (zero 404s).
@@ -314,12 +315,52 @@ final class ExtrasController
 
     public function addons(): void
     {
-        view('admin/extras/list', $this->baseData('Addon Modules') + [
-            'headers' => ['Module', 'Version', 'Description', 'Status'],
-            'rows'    => [
-                ['BoostonCP Sync', '1.0.0', 'Native BoostonCP server provisioning & status sync', '<span class="badge bg-success-lt">Active</span>'],
-            ],
-            'empty'   => 'No addon modules installed.',
+        $slugs = ModuleLoader::listAddonModules();
+        $modules = [];
+        foreach ($slugs as $slug) {
+            $meta = ModuleLoader::getAddonMeta($slug);
+            $active = ModuleLoader::isAddonActive($slug);
+            $values = ModuleLoader::getAddonSettings($slug);
+            $modules[] = [
+                'slug'   => $slug,
+                'meta'   => $meta,
+                'active' => $active,
+                'values' => $values,
+            ];
+        }
+        view('admin/extras/addons', $this->baseData('Addon Modules') + ['modules' => $modules]);
+    }
+
+    public function toggleAddon(): void
+    {
+        $slug = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['module'] ?? ''));
+        $act  = ($_POST['enable'] ?? '0') === '1';
+        $res  = ModuleLoader::toggleAddon($slug, $act);
+        flash(($res['status'] ?? '') === 'error' ? 'error' : 'success', (string) ($res['description'] ?? 'Addon status updated.'));
+        redirect(admin_url('addons'));
+    }
+
+    public function saveAddonConfig(): void
+    {
+        $slug = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['module'] ?? ''));
+        ModuleLoader::saveAddonSettings($slug, $_POST);
+        flash('success', "Configuration saved for {$slug}.");
+        redirect(admin_url('addons'));
+    }
+
+    public function addonPage(array $params): void
+    {
+        $slug = preg_replace('/[^a-z0-9_]/i', '', (string) ($params['slug'] ?? ''));
+        if (!ModuleLoader::isAddonActive($slug)) {
+            flash('error', 'Please activate this addon module first.');
+            redirect(admin_url('addons'));
+        }
+        $meta = ModuleLoader::getAddonMeta($slug);
+        $outputHtml = ModuleLoader::renderAddonOutput($slug);
+        view('admin/extras/addon_output', $this->baseData($meta['name'] ?? $slug) + [
+            'slug'       => $slug,
+            'meta'       => $meta,
+            'outputHtml' => $outputHtml,
         ]);
     }
 
