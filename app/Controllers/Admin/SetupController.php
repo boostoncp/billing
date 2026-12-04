@@ -1,0 +1,250 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Controllers\Admin;
+
+use App\Core\Auth;
+use App\Core\Cache;
+use App\Core\Crypto;
+use App\Core\Database;
+use App\Core\Settings;
+
+final class SetupController
+{
+    public function index(): void
+    {
+        $admin = Auth::requireAdmin();
+
+        $settingsItems = [
+            ['title' => 'General Settings', 'cat' => 'System', 'url' => admin_url('setup/general'), 'desc' => 'Company name, system URL, email, and localization.'],
+            ['title' => 'Products/Services', 'cat' => 'Products & Services', 'url' => admin_url('setup/products'), 'desc' => 'Create and manage product groups, plans, and pricing.'],
+            ['title' => 'Servers', 'cat' => 'Products & Services', 'url' => admin_url('setup/servers'), 'desc' => 'Configure BoostonCP, cPanel, DirectAdmin, and VPS nodes.'],
+            ['title' => 'Payment Gateways', 'cat' => 'System', 'url' => admin_url('setup/gateways'), 'desc' => 'Activate Bank Transfer, bKash, Nagad, SSLCommerz, Stripe.'],
+            ['title' => 'Automation Settings', 'cat' => 'System', 'url' => admin_url('utilities/automation'), 'desc' => 'Configure daily cron billing, suspensions, and reminders.'],
+            ['title' => 'Currencies', 'cat' => 'System', 'url' => admin_url('setup/general#currencies'), 'desc' => 'Manage supported currencies and exchange rates.'],
+            ['title' => 'Administrator Users', 'cat' => 'User Management', 'url' => admin_url('setup/admins'), 'desc' => 'Manage staff accounts and access levels.'],
+            ['title' => 'Addon Modules', 'cat' => 'Apps & Integrations', 'url' => admin_url('addons'), 'desc' => 'Activate and configure addon modules.'],
+        ];
+
+        view('admin/setup/index', [
+            'pageTitle'     => 'System Settings',
+            'admin'         => $admin,
+            'companyName'   => Settings::get('company_name', 'Booston Billing'),
+            'version'       => Settings::get('version', '1.0.0'),
+            'cacheDriver'   => Cache::driver(),
+            'settingsItems' => $settingsItems,
+        ]);
+    }
+
+    public function general(): void
+    {
+        $admin = Auth::requireAdmin();
+        view('admin/setup/general', [
+            'pageTitle'   => 'General Settings',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'settings'    => Settings::all(),
+            'success'     => flash('success'),
+        ]);
+    }
+
+    public function saveGeneral(): void
+    {
+        Auth::requireAdmin();
+        $keys = ['company_name', 'system_url', 'system_email', 'default_theme'];
+        foreach ($keys as $k) {
+            if (isset($_POST[$k])) {
+                Settings::set($k, trim((string) $_POST[$k]));
+            }
+        }
+        flash('success', 'General settings saved.');
+        redirect(admin_url('setup/general'));
+    }
+
+    public function products(): void
+    {
+        $admin = Auth::requireAdmin();
+        $groups = Database::fetchAll('SELECT * FROM product_groups ORDER BY sort_order ASC, id ASC');
+        $products = Database::fetchAll(
+            'SELECT p.*, pg.name AS group_name, pp.monthly, pp.annually
+             FROM products p
+             LEFT JOIN product_groups pg ON pg.id = p.group_id
+             LEFT JOIN product_pricing pp ON pp.product_id = p.id AND pp.currency_id = 1
+             ORDER BY p.group_id ASC, p.sort_order ASC, p.id DESC'
+        );
+
+        view('admin/setup/products', [
+            'pageTitle'   => 'Products / Services',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'groups'      => $groups,
+            'products'    => $products,
+            'success'     => flash('success'),
+            'error'       => flash('error'),
+        ]);
+    }
+
+    public function storeProductGroup(): void
+    {
+        Auth::requireAdmin();
+        $name = trim((string) ($_POST['name'] ?? ''));
+        $slug = strtolower(trim((string) preg_replace('/[^a-z0-9]+/i', '-', $name), '-'));
+        if ($name === '') {
+            flash('error', 'Group name is required.');
+            redirect(admin_url('setup/products'));
+        }
+        Database::execute(
+            'INSERT INTO product_groups (name, slug, headline) VALUES (:n, :s, :h)',
+            ['n' => $name, 's' => $slug ?: ('group-' . time()), 'h' => trim((string) ($_POST['headline'] ?? ''))]
+        );
+        flash('success', 'Product group created.');
+        redirect(admin_url('setup/products'));
+    }
+
+    public function storeProduct(): void
+    {
+        Auth::requireAdmin();
+        $groupId = (int) ($_POST['group_id'] ?? 0);
+        $name    = trim((string) ($_POST['name'] ?? ''));
+        $type    = in_array($_POST['type'] ?? 'hostingaccount', ['hostingaccount', 'reselleraccount', 'server', 'other'], true)
+            ? (string) $_POST['type'] : 'hostingaccount';
+        $module  = trim((string) ($_POST['server_module'] ?? 'boostoncp'));
+        $package = trim((string) ($_POST['package_name'] ?? 'default'));
+        $monthly = (float) ($_POST['monthly'] ?? 0);
+        $annual  = (float) ($_POST['annually'] ?? -1);
+
+        if ($groupId <= 0 || $name === '') {
+            flash('error', 'Product group and product name are required.');
+            redirect(admin_url('setup/products'));
+        }
+
+        Database::transaction(static function () use ($groupId, $name, $type, $module, $package, $monthly, $annual): void {
+            Database::execute(
+                'INSERT INTO products (group_id, type, name, description, server_module, module_config, auto_setup)
+                 VALUES (:gid, :type, :name, :desc, :mod, :cfg, :setup)',
+                [
+                    'gid'   => $groupId,
+                    'type'  => $type,
+                    'name'  => $name,
+                    'desc'  => trim((string) ($_POST['description'] ?? '')),
+                    'mod'   => $module,
+                    'cfg'   => json_encode(['package' => $package]),
+                    'setup' => 'on_payment',
+                ]
+            );
+            $prodId = (int) Database::lastInsertId();
+            Database::execute(
+                'INSERT INTO product_pricing (product_id, currency_id, monthly, annually) VALUES (:pid, 1, :m, :a)',
+                ['pid' => $prodId, 'm' => $monthly, 'a' => $annual]
+            );
+        });
+
+        flash('success', 'Product created.');
+        redirect(admin_url('setup/products'));
+    }
+
+    public function servers(): void
+    {
+        $admin = Auth::requireAdmin();
+        $servers = Database::fetchAll('SELECT * FROM servers ORDER BY id DESC');
+
+        view('admin/setup/servers', [
+            'pageTitle'   => 'Servers',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'servers'     => $servers,
+            'success'     => flash('success'),
+            'error'       => flash('error'),
+        ]);
+    }
+
+    public function storeServer(): void
+    {
+        Auth::requireAdmin();
+        $name     = trim((string) ($_POST['name'] ?? ''));
+        $hostname = trim((string) ($_POST['hostname'] ?? ''));
+        $ip       = trim((string) ($_POST['ip_address'] ?? ''));
+        $module   = trim((string) ($_POST['module'] ?? 'boostoncp'));
+        $port     = (int) ($_POST['port'] ?? 8443);
+        $useSsl   = isset($_POST['use_ssl']) ? 1 : 0;
+        $token    = (string) ($_POST['api_token'] ?? '');
+
+        if ($name === '' || $hostname === '') {
+            flash('error', 'Server name and hostname are required.');
+            redirect(admin_url('setup/servers'));
+        }
+
+        $tokenEnc = ($token !== '' && defined('APP_KEY') && APP_KEY !== '') ? Crypto::encrypt($token, APP_KEY) : '';
+
+        Database::execute(
+            'INSERT INTO servers (name, hostname, ip_address, module, port, use_ssl, api_token_enc, nameserver1, nameserver2)
+             VALUES (:n, :h, :ip, :m, :p, :ssl, :tok, :ns1, :ns2)',
+            [
+                'n'   => $name,
+                'h'   => $hostname,
+                'ip'  => $ip,
+                'm'   => $module,
+                'p'   => $port,
+                'ssl' => $useSsl,
+                'tok' => $tokenEnc,
+                'ns1' => trim((string) ($_POST['ns1'] ?? '')),
+                'ns2' => trim((string) ($_POST['ns2'] ?? '')),
+            ]
+        );
+
+        flash('success', 'Server added.');
+        redirect(admin_url('setup/servers'));
+    }
+
+    public function gateways(): void
+    {
+        $admin = Auth::requireAdmin();
+        $gateways = [
+            ['id' => 'banktransfer', 'name' => 'Bank Transfer / Manual', 'desc' => 'Accept bank deposits or manual payments.'],
+            ['id' => 'bkash', 'name' => 'bKash Merchant', 'desc' => 'Bangladesh mobile wallet checkout & callback.'],
+            ['id' => 'nagad', 'name' => 'Nagad Payment', 'desc' => 'Nagad merchant payment gateway.'],
+            ['id' => 'sslcommerz', 'name' => 'SSLCommerz', 'desc' => 'Cards, bKash, Nagad, Rocket via SSLCommerz.'],
+            ['id' => 'stripe', 'name' => 'Stripe', 'desc' => 'International credit/debit cards.'],
+        ];
+
+        $configs = Database::fetchAll("SELECT module_name, setting_key, setting_value FROM module_configs WHERE module_type = 'gateway'");
+        $activeMap = [];
+        foreach ($configs as $c) {
+            $activeMap[$c['module_name']][$c['setting_key']] = $c['setting_value'];
+        }
+
+        view('admin/setup/gateways', [
+            'pageTitle'   => 'Payment Gateways',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'gateways'    => $gateways,
+            'activeMap'   => $activeMap,
+            'success'     => flash('success'),
+        ]);
+    }
+
+    public function toggleGateway(): void
+    {
+        Auth::requireAdmin();
+        $module = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['module'] ?? ''));
+        $active = (string) ($_POST['active'] ?? '0') === '1' ? '1' : '0';
+        if ($module !== '') {
+            Database::execute(
+                "INSERT INTO module_configs (module_type, module_name, setting_key, setting_value)
+                 VALUES ('gateway', :m, 'active', :v)
+                 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+                ['m' => $module, 'v' => $active]
+            );
+            flash('success', ucfirst($module) . ' gateway updated.');
+        }
+        redirect(admin_url('setup/gateways'));
+    }
+}
