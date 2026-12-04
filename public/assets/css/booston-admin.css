@@ -1,33 +1,79 @@
-/* Booston Billing — Clean Professional WHMCS-Parity Theme (#1858a8) */
-:root {
+/* Booston Billing — Unified 60-30-10 Design System (Navy #0F2C59 + Royal Sapphire #1858a8 + Slate) */
+:root,
+[data-bs-theme="light"] {
   --bb-primary: #1858a8;
   --bb-primary-hover: #134688;
   --bb-primary-soft: rgba(24, 88, 168, 0.10);
-  --bb-bg: #f4f6fa;
+  --bb-bg: #f1f5f9;
   --bb-surface: #ffffff;
   --bb-surface-muted: #f8fafc;
   --bb-border: #e2e8f0;
   --bb-text: #0f172a;
-  --bb-text-muted: #64748b;
-  --bb-header-bg: #1858a8;
+  --bb-text-muted: #475569;
+  --bb-header-bg: #0f2c59;
   --bb-header-text: #ffffff;
   --bb-sidebar-bg: #ffffff;
   --bb-sidebar-width: 205px;
+
+  /* Full Bootstrap 5.3 Token Sync (zero #0d6efd / gray mismatch) */
+  --bs-primary: #1858a8;
+  --bs-primary-rgb: 24, 88, 168;
+  --bs-success: #16a34a;
+  --bs-success-rgb: 22, 163, 74;
+  --bs-warning: #ea580c;
+  --bs-warning-rgb: 234, 88, 12;
+  --bs-danger: #dc2626;
+  --bs-danger-rgb: 220, 38, 38;
+  --bs-body-bg: #f1f5f9;
+  --bs-body-color: #0f172a;
+  --bs-emphasis-color: #0f172a;
+  --bs-secondary-color: #475569;
+  --bs-secondary-bg: #f8fafc;
+  --bs-tertiary-bg: #f1f5f9;
+  --bs-border-color: #e2e8f0;
+  --bs-link-color: #1858a8;
+  --bs-link-color-rgb: 24, 88, 168;
+  --bs-link-hover-color: #134688;
+  --bs-card-bg: #ffffff;
+  --bs-card-border-color: #e2e8f0;
 }
 
 [data-bs-theme="dark"] {
   --bb-primary: #3b82f6;
   --bb-primary-hover: #2563eb;
-  --bb-primary-soft: rgba(59, 130, 246, 0.15);
-  --bb-bg: #0b1120;
+  --bb-primary-soft: rgba(59, 130, 246, 0.16);
+  --bb-bg: #090e1a;
   --bb-surface: #111827;
-  --bb-surface-muted: #1e293b;
+  --bb-surface-muted: #182235;
+  --bs-border: #1f2937;
   --bb-border: #1f2937;
   --bb-text: #f1f5f9;
   --bb-text-muted: #94a3b8;
-  --bb-header-bg: #0f172a;
+  --bb-header-bg: #0b162c;
   --bb-header-text: #f8fafc;
   --bb-sidebar-bg: #111827;
+
+  /* Full Bootstrap 5.3 Dark Token Sync (zero #212529 clash) */
+  --bs-primary: #3b82f6;
+  --bs-primary-rgb: 59, 130, 246;
+  --bs-success: #22c55e;
+  --bs-success-rgb: 34, 197, 94;
+  --bs-warning: #fb923c;
+  --bs-warning-rgb: 251, 146, 60;
+  --bs-danger: #f87171;
+  --bs-danger-rgb: 248, 113, 113;
+  --bs-body-bg: #090e1a;
+  --bs-body-color: #f1f5f9;
+  --bs-emphasis-color: #f8fafc;
+  --bs-secondary-color: #94a3b8;
+  --bs-secondary-bg: #182235;
+  --bs-tertiary-bg: #182235;
+  --bs-border-color: #1f2937;
+  --bs-link-color: #60a5fa;
+  --bs-link-color-rgb: 96, 165, 250;
+  --bs-link-hover-color: #93c5fd;
+  --bs-card-bg: #111827;
+  --bs-card-border-color: #1f2937;
 }
 
 body {
@@ -321,6 +367,12 @@ body {
 }
 
 .btn-primary {
+  --bs-btn-bg: var(--bb-primary);
+  --bs-btn-border-color: var(--bb-primary);
+  --bs-btn-hover-bg: var(--bb-primary-hover);
+  --bs-btn-hover-border-color: var(--bb-primary-hover);
+  --bs-btn-active-bg: var(--bb-primary-hover);
+  --bs-btn-active-border-color: var(--bb-primary-hover);
   background-color: var(--bb-primary);
   border-color: var(--bb-primary);
   font-weight: 500;
@@ -329,6 +381,33 @@ body {
 .btn-primary:hover {
   background-color: var(--bb-primary-hover);
   border-color: var(--bb-primary-hover);
+}
+
+.btn-outline-primary {
+  --bs-btn-color: var(--bb-primary);
+  --bs-btn-border-color: var(--bb-primary);
+  --bs-btn-hover-bg: var(--bb-primary);
+  --bs-btn-hover-border-color: var(--bb-primary);
+  --bs-btn-active-bg: var(--bb-primary);
+  --bs-btn-active-border-color: var(--bb-primary);
+}
+
+.table,
+.list-group-item,
+.dropdown-menu {
+  --bs-table-bg: var(--bb-surface);
+  --bs-table-color: var(--bb-text);
+  --bs-table-border-color: var(--bb-border);
+  --bs-table-hover-bg: var(--bb-surface-muted);
+  --bs-list-group-bg: var(--bb-surface);
+  --bs-list-group-color: var(--bb-text);
+  --bs-list-group-border-color: var(--bb-border);
+  --bs-list-group-action-hover-bg: var(--bb-surface-muted);
+  --bs-dropdown-bg: var(--bb-surface);
+  --bs-dropdown-border-color: var(--bb-border);
+  --bs-dropdown-link-color: var(--bb-text);
+  --bs-dropdown-link-hover-bg: var(--bb-primary-soft);
+  --bs-dropdown-link-hover-color: var(--bb-primary);
 }
 
 .form-control,
