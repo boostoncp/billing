@@ -8,6 +8,7 @@ use App\Core\Cache;
 use App\Core\Database;
 use App\Core\HookEngine;
 use App\Core\Settings;
+use App\Services\GatewayConfig;
 
 final class GatewayController
 {
@@ -26,6 +27,7 @@ final class GatewayController
         }
 
         $gwFile = base_path("modules/gateways/{$gateway}.php");
+        $gwCfg  = GatewayConfig::getAll($gateway);
         $instructions = 'Please complete payment using ' . ucfirst($gateway) . '.';
         if (is_file($gwFile)) {
             require_once $gwFile;
@@ -36,6 +38,7 @@ final class GatewayController
                     'invoice_num' => $invoice['invoice_num'] ?: $id,
                     'amount'      => (float) $invoice['total'],
                     'client'      => $client,
+                    'config'      => $gwCfg,
                     'callback'    => app_url("gateway/callback/{$gateway}"),
                 ]);
             }
@@ -61,13 +64,14 @@ final class GatewayController
         );
 
         $invoiceId = (int) ($payload['invoice_id'] ?? 0);
-        $transId   = trim((string) ($payload['trans_id'] ?? ''));
+        $transId   = trim((string) ($payload['trans_id'] ?? $payload['paymentID'] ?? $payload['val_id'] ?? $payload['session_id'] ?? ''));
 
         $gwFile = base_path("modules/gateways/{$gateway}.php");
+        $gwCfg  = GatewayConfig::getAll($gateway);
         if ($invoiceId > 0 && $transId !== '' && is_file($gwFile)) {
             require_once $gwFile;
             $verifyFn = $gateway . '_verify';
-            if (function_exists($verifyFn) && $verifyFn($payload)) {
+            if (function_exists($verifyFn) && $verifyFn($payload, $gwCfg)) {
                 $invoice = Database::fetchOne('SELECT * FROM invoices WHERE id = :id LIMIT 1', ['id' => $invoiceId]);
                 if ($invoice && $invoice['status'] !== 'Paid') {
                     Database::transaction(static function () use ($invoice, $invoiceId, $gateway, $transId): void {

@@ -3,6 +3,21 @@ ob_start();
 ?>
 <h1 class="h4 fw-semibold mb-3">Order Hosting &amp; Services</h1>
 
+<!-- Live Domain Availability Checker -->
+<div class="card mb-4">
+  <div class="card-body">
+    <form id="bb-domain-check-form" class="row g-2 align-items-center">
+      <div class="col-md-9">
+        <input type="text" id="bb-domain-input" class="form-control" placeholder="Search for your domain name (e.g. mybrand.com)...">
+      </div>
+      <div class="col-md-3">
+        <button type="submit" class="btn btn-primary w-100"><i class="bi bi-search me-1"></i> Check Domain</button>
+      </div>
+    </form>
+    <div id="bb-domain-result" class="mt-2 small d-none"></div>
+  </div>
+</div>
+
 <ul class="nav nav-pills mb-4 gap-2">
   <?php foreach ($groups as $g): ?>
     <li class="nav-item">
@@ -33,6 +48,26 @@ ob_start();
     <div class="col-12"><div class="card"><div class="card-body text-center text-secondary py-5">No products available in this category yet.</div></div></div>
   <?php endif; ?>
 </div>
+
+<script>
+document.getElementById('bb-domain-check-form')?.addEventListener('submit', async function (e) {
+  e.preventDefault();
+  const dom = document.getElementById('bb-domain-input').value.trim();
+  const resEl = document.getElementById('bb-domain-result');
+  if (!dom) return;
+  resEl.className = 'mt-2 small alert alert-secondary py-2 mb-0';
+  resEl.textContent = 'Checking ' + dom + '...';
+  try {
+    const r = await fetch('<?= e(app_url('cart/domain-check')) ?>?domain=' + encodeURIComponent(dom));
+    const data = await r.json();
+    resEl.className = 'mt-2 small alert py-2 mb-0 ' + (data.available ? 'alert-success' : 'alert-warning');
+    resEl.textContent = data.message || 'Checked.';
+  } catch (err) {
+    resEl.className = 'mt-2 small alert alert-danger py-2 mb-0';
+    resEl.textContent = 'Lookup failed.';
+  }
+});
+</script>
 <?php
 $content = ob_get_clean();
 require base_path('templates/client/layouts/main.php');

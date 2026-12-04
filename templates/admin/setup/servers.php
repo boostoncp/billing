@@ -23,10 +23,12 @@ ob_start();
             <option value="boostoncp">BoostonCP (Native)</option>
             <option value="cpanel">cPanel / WHM</option>
             <option value="directadmin">DirectAdmin</option>
+            <option value="virtualizor">Virtualizor</option>
           </select>
         </div>
         <div class="col-md-2"><label class="form-label">Port</label><input type="number" name="port" class="form-control" value="8443"></div>
-        <div class="col-md-5"><label class="form-label">API Token (AES-256 Encrypted)</label><input type="password" name="api_token" class="form-control"></div>
+        <div class="col-md-2"><label class="form-label">Username / Key</label><input type="text" name="username" class="form-control" value="root"></div>
+        <div class="col-md-3"><label class="form-label">API Token (AES-256 Encrypted)</label><input type="password" name="api_token" class="form-control"></div>
         <div class="col-md-2 d-flex align-items-end">
           <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="use_ssl" checked><span class="form-check-label">Use SSL</span></label>
         </div>
@@ -42,7 +44,7 @@ ob_start();
   <div class="card-header"><h3 class="card-title">Configured Servers</h3></div>
   <div class="table-responsive">
     <table class="table table-hover align-middle mb-0">
-      <thead><tr><th>ID</th><th>Name</th><th>Hostname</th><th>Module</th><th>Port</th><th>Accounts</th><th>Status</th></tr></thead>
+      <thead><tr><th>ID</th><th>Name</th><th>Hostname</th><th>Module</th><th>Port</th><th>Accounts</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody>
         <?php foreach (($servers ?? []) as $s): ?>
           <tr>
@@ -53,9 +55,19 @@ ob_start();
             <td><?= (int) $s['port'] ?></td>
             <td><?= (int) $s['active_accounts'] ?> / <?= (int) $s['max_accounts'] ?></td>
             <td><span class="badge <?= $s['disabled'] ? 'bg-secondary-subtle text-secondary' : 'bg-success-lt' ?>"><?= $s['disabled'] ? 'Disabled' : 'Active' ?></span></td>
+            <td class="d-flex gap-1">
+              <form method="post" action="<?= e(admin_url('setup/servers/' . $s['id'] . '/test')) ?>" class="m-0">
+                <?= \App\Core\Csrf::field() ?>
+                <button type="submit" class="btn btn-sm btn-outline-primary">Test Connection</button>
+              </form>
+              <form method="post" action="<?= e(admin_url('setup/servers/' . $s['id'] . '/delete')) ?>" class="m-0" onsubmit="return confirm('Delete this server?')">
+                <?= \App\Core\Csrf::field() ?>
+                <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
+              </form>
+            </td>
           </tr>
         <?php endforeach; ?>
-        <?php if (empty($servers)): ?><tr><td colspan="7" class="text-center text-secondary py-4">No servers added yet.</td></tr><?php endif; ?>
+        <?php if (empty($servers)): ?><tr><td colspan="8" class="text-center text-secondary py-4">No servers added yet.</td></tr><?php endif; ?>
       </tbody>
     </table>
   </div>

@@ -71,6 +71,7 @@ final class ProvisioningService
             'server_hostname' => (string) ($service['hostname'] ?? ''),
             'server_port'     => (int) ($service['port'] ?? 8443),
             'server_ssl'      => (bool) ($service['use_ssl'] ?? true),
+            'server_user'     => (string) ($service['server_user'] ?? 'root'),
             'server_token'    => $serverToken,
         ];
 

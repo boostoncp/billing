@@ -36,6 +36,21 @@ final class OrderCartController
         ]);
     }
 
+    public function checkDomain(): void
+    {
+        $domain = strtolower(trim((string) ($_GET['domain'] ?? '')));
+        if (!preg_match('/^[a-z0-9-]+(\.[a-z]{2,})+$/i', $domain)) {
+            json_response(['ok' => false, 'message' => 'Enter a valid domain name (e.g. example.com).']);
+        }
+        $hasDns = checkdnsrr($domain, 'ANY') || checkdnsrr($domain, 'NS') || checkdnsrr($domain, 'A');
+        json_response([
+            'ok'        => true,
+            'domain'    => $domain,
+            'available' => !$hasDns,
+            'message'   => $hasDns ? "{$domain} is already registered." : "Congratulations! {$domain} appears available!",
+        ]);
+    }
+
     public function configure(array $params): void
     {
         $pid = (int) ($params['id'] ?? 0);

@@ -8,6 +8,7 @@ use App\Core\Cache;
 use App\Core\Crypto;
 use App\Core\Database;
 use App\Core\Settings;
+use App\Services\GatewayConfig;
 
 final class SetupController
 {
@@ -189,8 +190,8 @@ final class SetupController
         $tokenEnc = ($token !== '' && defined('APP_KEY') && APP_KEY !== '') ? Crypto::encrypt($token, APP_KEY) : '';
 
         Database::execute(
-            'INSERT INTO servers (name, hostname, ip_address, module, port, use_ssl, api_token_enc, nameserver1, nameserver2)
-             VALUES (:n, :h, :ip, :m, :p, :ssl, :tok, :ns1, :ns2)',
+            'INSERT INTO servers (name, hostname, ip_address, module, port, use_ssl, username, api_token_enc, nameserver1, nameserver2)
+             VALUES (:n, :h, :ip, :m, :p, :ssl, :u, :tok, :ns1, :ns2)',
             [
                 'n'   => $name,
                 'h'   => $hostname,
@@ -198,6 +199,7 @@ final class SetupController
                 'm'   => $module,
                 'p'   => $port,
                 'ssl' => $useSsl,
+                'u'   => trim((string) ($_POST['username'] ?? 'root')),
                 'tok' => $tokenEnc,
                 'ns1' => trim((string) ($_POST['ns1'] ?? '')),
                 'ns2' => trim((string) ($_POST['ns2'] ?? '')),
@@ -205,6 +207,53 @@ final class SetupController
         );
 
         flash('success', 'Server added.');
+        redirect(admin_url('setup/servers'));
+    }
+
+    public function testServer(array $params): void
+    {
+        Auth::requireAdmin();
+        $id = (int) ($params['id'] ?? 0);
+        $srv = Database::fetchOne('SELECT * FROM servers WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$srv) {
+            redirect(admin_url('setup/servers'));
+        }
+        $module = preg_replace('/[^a-z0-9_]/i', '', (string) $srv['module']);
+        $file = base_path("modules/servers/{$module}/{$module}.php");
+        if (!is_file($file)) {
+            flash('error', "Module '{$module}' not found.");
+            redirect(admin_url('setup/servers'));
+        }
+        require_once $file;
+        $fn = $module . '_TestConnection';
+        if (!function_exists($fn)) {
+            flash('error', "TestConnection not supported by {$module}.");
+            redirect(admin_url('setup/servers'));
+        }
+        $tok = '';
+        if (!empty($srv['api_token_enc']) && defined('APP_KEY') && APP_KEY !== '') {
+            try {
+                $tok = Crypto::decrypt((string) $srv['api_token_enc'], APP_KEY);
+            } catch (\Throwable) {
+            }
+        }
+        $res = $fn([
+            'server_hostname' => $srv['hostname'],
+            'server_port'     => (int) $srv['port'],
+            'server_ssl'      => (bool) $srv['use_ssl'],
+            'server_user'     => $srv['username'],
+            'server_token'    => $tok,
+        ]);
+        flash(!empty($res['success']) ? 'success' : 'error', $res['message'] ?? $res['error'] ?? 'Unknown result');
+        redirect(admin_url('setup/servers'));
+    }
+
+    public function deleteServer(array $params): void
+    {
+        Auth::requireAdmin();
+        $id = (int) ($params['id'] ?? 0);
+        Database::execute('DELETE FROM servers WHERE id = :id', ['id' => $id]);
+        flash('success', 'Server deleted.');
         redirect(admin_url('setup/servers'));
     }
 
@@ -225,16 +274,43 @@ final class SetupController
             $activeMap[$c['module_name']][$c['setting_key']] = $c['setting_value'];
         }
 
+        $schemaFields = [];
+        $decValues    = [];
+        foreach ($gateways as $gw) {
+            $id = $gw['id'];
+            $file = base_path("modules/gateways/{$id}.php");
+            if (is_file($file)) {
+                require_once $file;
+                $fn = $id . '_config_fields';
+                $schemaFields[$id] = function_exists($fn) ? $fn() : [];
+            }
+            $decValues[$id] = GatewayConfig::getAll($id);
+        }
+
         view('admin/setup/gateways', [
-            'pageTitle'   => 'Payment Gateways',
-            'admin'       => $admin,
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'version'     => Settings::get('version', '1.0.0'),
-            'cacheDriver' => Cache::driver(),
-            'gateways'    => $gateways,
-            'activeMap'   => $activeMap,
-            'success'     => flash('success'),
+            'pageTitle'    => 'Payment Gateways',
+            'admin'        => $admin,
+            'companyName'  => Settings::get('company_name', 'Booston Billing'),
+            'version'      => Settings::get('version', '1.0.0'),
+            'cacheDriver'  => Cache::driver(),
+            'gateways'     => $gateways,
+            'activeMap'    => $activeMap,
+            'schemaFields' => $schemaFields,
+            'decValues'    => $decValues,
+            'success'      => flash('success'),
         ]);
+    }
+
+    public function saveGatewayConfig(): void
+    {
+        Auth::requireAdmin();
+        $module = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['module'] ?? ''));
+        $fields = $_POST['cfg'] ?? [];
+        if ($module !== '' && is_array($fields)) {
+            GatewayConfig::saveAll($module, $fields);
+            flash('success', ucfirst($module) . ' credentials saved (AES-256 encrypted).');
+        }
+        redirect(admin_url('setup/gateways'));
     }
 
     public function toggleGateway(): void
