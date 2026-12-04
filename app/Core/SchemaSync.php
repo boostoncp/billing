@@ -10,7 +10,7 @@ final class SchemaSync
 {
     public static function ensure(): void
     {
-        $done = Cache::get('system:schema_sync:v7', false);
+        $done = Cache::get('system:schema_sync:v8', false);
         if ($done === true) {
             return;
         }
