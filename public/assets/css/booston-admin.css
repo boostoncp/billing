@@ -601,6 +601,15 @@ body {
 }
 
 /* Responsive Mobile Drawer */
+.bb-nav-utility {
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+}
+@media (min-width: 992px) {
+  .bb-nav-utility {
+    border-top: none;
+  }
+}
+
 @media (max-width: 991.98px) {
   .bb-sidebar {
     position: fixed;
@@ -608,6 +617,8 @@ body {
     left: 0;
     bottom: 0;
     z-index: 1025;
+    overflow-y: auto;
+    max-height: calc(100vh - 52px);
     transform: translateX(-100%);
     box-shadow: 4px 0 20px rgba(0, 0, 0, 0.15);
   }

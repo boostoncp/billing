@@ -4,10 +4,10 @@ ob_start();
 <div class="card mb-4 border-0" style="background:linear-gradient(135deg,#0f2c59 0%,#1858a8 100%);color:#fff;">
   <div class="card-body p-4 p-md-5 text-center">
     <h1 class="h2 fw-semibold mb-2"><?= e($companyName) ?> — Cloud &amp; Hosting Portal</h1>
-    <p class="opacity-75 mb-4 mx-auto" style="max-width:560px;">Instant provisioning, domain registration, and self-service billing powered by Booston Billing.</p>
-    <form method="get" action="<?= e(app_url('cart')) ?>" class="d-flex justify-content-center gap-2 mx-auto mb-3" style="max-width:520px;">
+    <p class="opacity-75 mb-4 mx-auto" style="max-width:620px;">Instant provisioning, domain registration, and self-service billing powered by Booston Billing.</p>
+    <form method="get" action="<?= e(app_url('cart')) ?>" class="d-flex flex-column flex-sm-row justify-content-center gap-2 mx-auto mb-3" style="max-width:520px;">
       <input type="text" name="domain" class="form-control" placeholder="Find your perfect domain name (e.g. mybrand.com)...">
-      <button type="submit" class="btn btn-light text-primary fw-semibold px-4">Search</button>
+      <button type="submit" class="btn btn-light fw-semibold px-4" style="color:#0f2c59;">Search</button>
     </form>
     <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
       <a href="<?= e(app_url('cart')) ?>" class="btn btn-outline-light btn-sm px-3">Browse Hosting Plans</a>

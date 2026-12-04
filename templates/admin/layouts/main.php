@@ -158,7 +158,7 @@
         </ul>
 
         <!-- Right WHMCS Utility Icons -->
-        <ul class="navbar-nav flex-row flex-wrap align-items-center justify-content-end gap-2 mt-2 mt-lg-0 pt-2 pt-lg-0 border-top border-lg-0 border-light border-opacity-25">
+        <ul class="navbar-nav flex-row flex-wrap align-items-center justify-content-start justify-content-lg-end gap-2 mt-2 mt-lg-0 pt-2 pt-lg-0 bb-nav-utility">
           <li class="nav-item">
             <button type="button" id="bb-theme-toggle" class="nav-link border-0 bg-transparent" title="Toggle Light/Dark Mode">
               <span id="bb-theme-icon">🌙</span>

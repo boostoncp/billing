@@ -60,7 +60,7 @@ if ($showSidebar) {
           <li class="nav-item"><a class="nav-link" href="<?= e(app_url('network-issues')) ?>">Network Status</a></li>
         </ul>
 
-        <ul class="navbar-nav flex-row flex-wrap align-items-center justify-content-end gap-2 mt-2 mt-lg-0 pt-2 pt-lg-0 border-top border-lg-0 border-light border-opacity-25">
+        <ul class="navbar-nav flex-row flex-wrap align-items-center justify-content-start justify-content-lg-end gap-2 mt-2 mt-lg-0 pt-2 pt-lg-0 bb-nav-utility">
           <li class="nav-item">
             <button type="button" id="bb-theme-toggle" class="nav-link border-0 bg-transparent" title="Toggle Theme">
               <span id="bb-theme-icon">🌙</span>
@@ -87,7 +87,7 @@ if ($showSidebar) {
             </li>
           <?php else: ?>
             <li class="nav-item"><a class="nav-link" href="<?= e(app_url('login')) ?>">Login</a></li>
-            <li class="nav-item"><a class="btn btn-sm btn-light text-primary fw-medium" href="<?= e(app_url('register')) ?>">Register</a></li>
+            <li class="nav-item"><a class="btn btn-sm btn-light fw-semibold" style="color:#0f2c59;" href="<?= e(app_url('register')) ?>">Register</a></li>
           <?php endif; ?>
         </ul>
       </div>

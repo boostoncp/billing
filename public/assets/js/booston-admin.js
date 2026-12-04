@@ -16,6 +16,7 @@
   applyTheme(savedTheme);
 
   document.addEventListener('DOMContentLoaded', function () {
+    applyTheme(localStorage.getItem(THEME_KEY) || 'light');
     const themeBtn = document.getElementById('bb-theme-toggle');
     if (themeBtn) {
       themeBtn.addEventListener('click', function () {
