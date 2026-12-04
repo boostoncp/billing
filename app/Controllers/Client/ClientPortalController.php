@@ -392,9 +392,9 @@ final class ClientPortalController
             redirect(app_url('client/invoices'));
         }
         $items = Database::fetchAll('SELECT * FROM invoice_items WHERE invoice_id = :id ORDER BY id ASC', ['id' => $id]);
-        $activeGateways = Database::fetchAll("SELECT module_name FROM module_configs WHERE module_type = 'gateway' AND setting_key = 'active' AND setting_value = '1'");
+        $activeGateways = Database::fetchAll("SELECT module_name FROM module_configs WHERE module_type = 'gateway' AND setting_key = 'active' AND setting_value = '1' ORDER BY module_name ASC");
         if (empty($activeGateways)) {
-            $activeGateways = array_map(static fn($m) => ['module_name' => $m], ModuleLoader::listGatewayModules());
+            $activeGateways = [['module_name' => 'banktransfer']];
         }
         Theme::client('invoice_view', [
             'pageTitle'   => 'Invoice #' . ($invoice['invoice_num'] ?: $id),
@@ -477,11 +477,13 @@ final class ClientPortalController
             });
             redirect(app_url("client/invoices/{$invId}"));
         }
+        $activeGwRows = Database::fetchAll("SELECT module_name FROM module_configs WHERE module_type = 'gateway' AND setting_key = 'active' AND setting_value = '1' ORDER BY module_name ASC");
+        $activeGwList = !empty($activeGwRows) ? array_column($activeGwRows, 'module_name') : ['banktransfer'];
         Theme::client('add_funds', [
             'pageTitle'   => 'Add Funds',
             'companyName' => Settings::get('company_name', 'Booston Billing'),
             'credit'      => $currentBal,
-            'gateways'    => ModuleLoader::listGatewayModules(),
+            'gateways'    => $activeGwList,
             'error'       => flash('error'),
         ]);
     }

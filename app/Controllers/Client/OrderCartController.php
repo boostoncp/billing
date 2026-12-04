@@ -344,11 +344,11 @@ final class OrderCartController
 
     private function activeGateways(): array
     {
-        $rows = Database::fetchAll("SELECT module_name FROM module_configs WHERE module_type = 'gateway' AND setting_key = 'active' AND setting_value = '1'");
+        $rows = Database::fetchAll("SELECT module_name FROM module_configs WHERE module_type = 'gateway' AND setting_key = 'active' AND setting_value = '1' ORDER BY module_name ASC");
         if (!empty($rows)) {
             return array_column($rows, 'module_name');
         }
-        return ModuleLoader::listGatewayModules() ?: ['banktransfer'];
+        return ['banktransfer'];
     }
 
     public function checkout(): void

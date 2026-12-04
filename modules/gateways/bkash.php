@@ -90,6 +90,5 @@ function bkash_http(string $url, array $body, array $extraHeaders = []): array
         CURLOPT_HTTPHEADER     => array_merge(['Content-Type: application/json', 'Accept: application/json'], $extraHeaders),
     ]);
     $raw = curl_exec($ch);
-    curl_close($ch);
     return is_string($raw) ? (json_decode($raw, true) ?: []) : [];
 }
