@@ -13,10 +13,14 @@ if (PHP_SAPI !== 'cli') {
 
 require_once __DIR__ . '/app/Core/bootstrap.php';
 
-use App\Core\HookEngine;
-use App\Core\Settings;
+use App\Services\AutomationService;
 
-Settings::set('cron_last_run', date('Y-m-d H:i:s'));
-HookEngine::run('DailyCronJob', ['timestamp' => time()]);
+$stats = AutomationService::runAll();
 
-echo '[' . date('Y-m-d H:i:s') . "] Booston Billing cron completed.\n";
+echo sprintf(
+    "[%s] Booston Billing cron completed: invoices=%d, overdue=%d, suspended=%d\n",
+    date('Y-m-d H:i:s'),
+    $stats['invoices_generated'],
+    $stats['invoices_overdue'],
+    $stats['services_suspended']
+);

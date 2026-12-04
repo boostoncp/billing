@@ -8,9 +8,12 @@ use App\Controllers\Admin\BillingController;
 use App\Controllers\Admin\ClientsController;
 use App\Controllers\Admin\DashboardController;
 use App\Controllers\Admin\OrdersController;
+use App\Controllers\Admin\ReportsController;
 use App\Controllers\Admin\SearchController;
 use App\Controllers\Admin\ServicesController;
 use App\Controllers\Admin\SetupController;
+use App\Controllers\Admin\SupportController;
+use App\Controllers\Admin\UtilitiesController;
 use App\Core\Router;
 
 $router = new Router();
@@ -71,6 +74,38 @@ $router->get('/admin/setup/gateways', [SetupController::class, 'gateways']);
 $router->post('/admin/setup/gateways/toggle', [SetupController::class, 'toggleGateway']);
 
 $router->get('/admin/search', [SearchController::class, 'index']);
+
+// Phase 3: Support, Reports, Utilities, Logs, Admins, Account
+$router->get('/admin/support', [SupportController::class, 'overview']);
+$router->get('/admin/support/tickets', [SupportController::class, 'tickets']);
+$router->get('/admin/support/tickets/open', [SupportController::class, 'showOpen']);
+$router->post('/admin/support/tickets/open', [SupportController::class, 'storeTicket']);
+$router->get('/admin/support/tickets/{id}', [SupportController::class, 'showTicket']);
+$router->post('/admin/support/tickets/{id}/reply', [SupportController::class, 'replyTicket']);
+$router->get('/admin/support/predefined-replies', [SupportController::class, 'predefinedReplies']);
+$router->post('/admin/support/predefined-replies', [SupportController::class, 'storePredefinedReply']);
+$router->get('/admin/support/announcements', [SupportController::class, 'announcements']);
+$router->post('/admin/support/announcements', [SupportController::class, 'storeAnnouncement']);
+$router->get('/admin/support/network-issues', [SupportController::class, 'networkIssues']);
+$router->post('/admin/support/network-issues', [SupportController::class, 'storeNetworkIssue']);
+
+$router->get('/admin/reports', [ReportsController::class, 'index']);
+
+$router->get('/admin/utilities/automation', [UtilitiesController::class, 'automation']);
+$router->post('/admin/utilities/automation/run', [UtilitiesController::class, 'runCronNow']);
+$router->post('/admin/utilities/automation/settings', [UtilitiesController::class, 'saveAutomationSettings']);
+$router->get('/admin/utilities/activity-log', [UtilitiesController::class, 'activityLog']);
+$router->get('/admin/utilities/email-log', [UtilitiesController::class, 'emailLog']);
+$router->get('/admin/utilities/todolist', [UtilitiesController::class, 'todolist']);
+$router->post('/admin/utilities/todolist', [UtilitiesController::class, 'storeTodo']);
+$router->post('/admin/utilities/todolist/{id}/complete', [UtilitiesController::class, 'completeTodo']);
+$router->get('/admin/utilities/whois', [UtilitiesController::class, 'whois']);
+$router->get('/admin/utilities/database', [UtilitiesController::class, 'databaseStatus']);
+
+$router->get('/admin/setup/admins', [UtilitiesController::class, 'admins']);
+$router->post('/admin/setup/admins', [UtilitiesController::class, 'storeAdmin']);
+$router->get('/admin/my-account', [UtilitiesController::class, 'myAccount']);
+$router->post('/admin/my-account', [UtilitiesController::class, 'updateMyAccount']);
 
 $uriPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 $scriptDir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '')), '/');

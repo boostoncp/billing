@@ -1,0 +1,262 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Controllers\Admin;
+
+use App\Core\Auth;
+use App\Core\Cache;
+use App\Core\Database;
+use App\Core\Settings;
+use App\Services\AutomationService;
+
+final class UtilitiesController
+{
+    public function automation(): void
+    {
+        $admin = Auth::requireAdmin();
+        $summary = json_decode(Settings::get('cron_last_summary', '{}'), true) ?: [];
+
+        view('admin/utilities/automation', [
+            'pageTitle'   => 'Automation Status',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'cronLastRun' => Settings::get('cron_last_run', 'Never'),
+            'summary'     => $summary,
+            'settings'    => Settings::all(),
+            'cronPath'    => base_path('cron.php'),
+            'success'     => flash('success'),
+        ]);
+    }
+
+    public function runCronNow(): void
+    {
+        Auth::requireAdmin();
+        $stats = AutomationService::runAll();
+        flash('success', sprintf(
+            'Automation executed: %d invoices generated, %d marked overdue, %d suspended.',
+            $stats['invoices_generated'],
+            $stats['invoices_overdue'],
+            $stats['services_suspended']
+        ));
+        redirect(admin_url('utilities/automation'));
+    }
+
+    public function saveAutomationSettings(): void
+    {
+        Auth::requireAdmin();
+        Settings::set('cron_invoice_days', (string) max(1, (int) ($_POST['cron_invoice_days'] ?? 7)));
+        Settings::set('cron_suspend_days', (string) max(1, (int) ($_POST['cron_suspend_days'] ?? 5)));
+        Settings::set('cron_auto_suspend', isset($_POST['cron_auto_suspend']) ? '1' : '0');
+        flash('success', 'Automation settings saved.');
+        redirect(admin_url('utilities/automation'));
+    }
+
+    public function activityLog(): void
+    {
+        $admin = Auth::requireAdmin();
+        $q = trim((string) ($_GET['q'] ?? ''));
+        $whereSql = $q !== '' ? 'WHERE description LIKE :q' : '';
+        $params = $q !== '' ? ['q' => '%' . $q . '%'] : [];
+
+        $logs = Database::fetchAll(
+            "SELECT al.*, a.username AS admin_user
+             FROM activity_logs al
+             LEFT JOIN admins a ON a.id = al.admin_id
+             {$whereSql}
+             ORDER BY al.id DESC LIMIT 100",
+            $params
+        );
+
+        view('admin/utilities/activity_log', [
+            'pageTitle'   => 'System Activity Log',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'logs'        => $logs,
+            'q'           => $q,
+        ]);
+    }
+
+    public function emailLog(): void
+    {
+        $admin = Auth::requireAdmin();
+        $logs = Database::fetchAll('SELECT * FROM email_logs ORDER BY id DESC LIMIT 100');
+
+        view('admin/utilities/email_log', [
+            'pageTitle'   => 'Email Message Log',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'logs'        => $logs,
+        ]);
+    }
+
+    public function todolist(): void
+    {
+        $admin = Auth::requireAdmin();
+        $todos = Database::fetchAll('SELECT * FROM todos ORDER BY FIELD(status,"New","Pending","In Progress","Postponed","Completed"), id DESC LIMIT 100');
+
+        view('admin/utilities/todolist', [
+            'pageTitle'   => 'To-Do List',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'todos'       => $todos,
+            'success'     => flash('success'),
+        ]);
+    }
+
+    public function storeTodo(): void
+    {
+        $admin = Auth::requireAdmin();
+        $title = trim((string) ($_POST['title'] ?? ''));
+        $due   = trim((string) ($_POST['due_date'] ?? ''));
+        if ($title !== '') {
+            Database::execute(
+                'INSERT INTO todos (admin_id, title, description, status, due_date) VALUES (:aid, :t, :d, "New", :due)',
+                ['aid' => (int) $admin['id'], 't' => $title, 'd' => trim((string) ($_POST['description'] ?? '')), 'due' => $due !== '' ? $due : null]
+            );
+            flash('success', 'To-Do item added.');
+        }
+        redirect(admin_url('utilities/todolist'));
+    }
+
+    public function completeTodo(array $params): void
+    {
+        Auth::requireAdmin();
+        $id = (int) ($params['id'] ?? 0);
+        Database::execute('UPDATE todos SET status = "Completed" WHERE id = :id', ['id' => $id]);
+        flash('success', 'To-Do marked completed.');
+        redirect(admin_url('utilities/todolist'));
+    }
+
+    public function whois(): void
+    {
+        $admin = Auth::requireAdmin();
+        $domain = strtolower(trim((string) ($_GET['domain'] ?? '')));
+        $output = '';
+        if ($domain !== '' && preg_match('/^[a-z0-9.-]+\.[a-z]{2,}$/i', $domain)) {
+            $tld = substr($domain, strrpos($domain, '.') + 1);
+            $server = match ($tld) {
+                'com', 'net' => 'whois.verisign-grs.com',
+                'org'        => 'whois.pir.org',
+                'io'         => 'whois.nic.io',
+                default      => 'whois.iana.org',
+            };
+            $fp = @fsockopen($server, 43, $errno, $errstr, 8);
+            if ($fp) {
+                fwrite($fp, $domain . "\r\n");
+                while (!feof($fp)) {
+                    $output .= fgets($fp, 1024);
+                }
+                fclose($fp);
+            } else {
+                $output = "Unable to connect to {$server}: {$errstr}";
+            }
+        }
+
+        view('admin/utilities/whois', [
+            'pageTitle'   => 'WHOIS Lookup',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'domain'      => $domain,
+            'output'      => $output,
+        ]);
+    }
+
+    public function databaseStatus(): void
+    {
+        $admin = Auth::requireAdmin();
+        $tables = Database::fetchAll('SHOW TABLE STATUS');
+        view('admin/utilities/database', [
+            'pageTitle'   => 'Database Status',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'tables'      => $tables,
+        ]);
+    }
+
+    public function admins(): void
+    {
+        $admin = Auth::requireAdmin();
+        $admins = Database::fetchAll(
+            'SELECT a.*, r.name AS role_name FROM admins a LEFT JOIN admin_roles r ON r.id = a.role_id ORDER BY a.id ASC'
+        );
+        view('admin/setup/admins', [
+            'pageTitle'   => 'Administrator Users',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'admins'      => $admins,
+            'success'     => flash('success'),
+            'error'       => flash('error'),
+        ]);
+    }
+
+    public function storeAdmin(): void
+    {
+        Auth::requireAdmin();
+        $first = trim((string) ($_POST['first_name'] ?? ''));
+        $last  = trim((string) ($_POST['last_name'] ?? ''));
+        $user  = trim((string) ($_POST['username'] ?? ''));
+        $email = trim((string) ($_POST['email'] ?? ''));
+        $pass  = (string) ($_POST['password'] ?? '');
+
+        if ($first === '' || $user === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($pass) < 8) {
+            flash('error', 'Valid name, username, email, and 8+ char password required.');
+            redirect(admin_url('setup/admins'));
+        }
+
+        Database::execute(
+            'INSERT INTO admins (role_id, username, email, password_hash, first_name, last_name, status) VALUES (1, :u, :e, :p, :fn, :ln, "active")',
+            ['u' => $user, 'e' => $email, 'p' => Auth::hashPassword($pass), 'fn' => $first, 'ln' => $last]
+        );
+        flash('success', 'Administrator user created.');
+        redirect(admin_url('setup/admins'));
+    }
+
+    public function myAccount(): void
+    {
+        $admin = Auth::requireAdmin();
+        view('admin/setup/my_account', [
+            'pageTitle'   => 'My Account',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'success'     => flash('success'),
+            'error'       => flash('error'),
+        ]);
+    }
+
+    public function updateMyAccount(): void
+    {
+        $admin = Auth::requireAdmin();
+        $first = trim((string) ($_POST['first_name'] ?? $admin['first_name']));
+        $last  = trim((string) ($_POST['last_name'] ?? $admin['last_name']));
+        $pass  = (string) ($_POST['new_password'] ?? '');
+
+        Database::execute('UPDATE admins SET first_name = :fn, last_name = :ln WHERE id = :id', ['fn' => $first, 'ln' => $last, 'id' => (int) $admin['id']]);
+        if ($pass !== '') {
+            if (strlen($pass) < 8) {
+                flash('error', 'New password must be at least 8 characters.');
+                redirect(admin_url('my-account'));
+            }
+            Database::execute('UPDATE admins SET password_hash = :p WHERE id = :id', ['p' => Auth::hashPassword($pass), 'id' => (int) $admin['id']]);
+        }
+        $_SESSION['_booston_admin']['first_name'] = $first;
+        $_SESSION['_booston_admin']['last_name']  = $last;
+        flash('success', 'Account updated.');
+        redirect(admin_url('my-account'));
+    }
+}
