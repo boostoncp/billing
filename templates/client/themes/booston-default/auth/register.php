@@ -14,9 +14,15 @@ ob_start();
           <div class="col-md-6"><label class="form-label">Company Name</label><input type="text" name="company_name" class="form-control"></div>
           <div class="col-md-6"><label class="form-label">Phone Number</label><input type="text" name="phone" class="form-control"></div>
           <div class="col-12"><label class="form-label">Email Address *</label><input type="email" name="email" class="form-control" required></div>
-          <div class="col-12"><label class="form-label">Password (8+ chars) *</label><input type="password" name="password" class="form-control" minlength="8" required></div>
+          <div class="col-12"><label class="form-label">Password *</label><input type="password" name="password" class="form-control" minlength="<?= max(6, (int) \App\Core\Settings::get('password_min_length', '8')) ?>" required></div>
+          <?php if (\App\Core\Settings::get('marketing_emails_optin', '1') === '1'): ?>
+            <div class="col-12">
+              <label class="form-check small"><input type="checkbox" name="marketing_opt_in" value="1" class="form-check-input" checked><span class="form-check-label">Receive occasional product updates &amp; offers</span></label>
+            </div>
+          <?php endif; ?>
         </div>
-        <button type="submit" class="btn btn-primary w-100 mt-4">Register</button>
+        <div class="mt-3"><?= render_captcha_widget() ?></div>
+        <button type="submit" class="btn btn-primary w-100 mt-3">Register</button>
       </form>
       <div class="text-center mt-3 small">Already registered? <a href="<?= e(app_url('login')) ?>">Sign In</a></div>
     </div>

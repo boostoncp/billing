@@ -107,3 +107,172 @@ if (!function_exists('view')) {
         require $file;
     }
 }
+
+if (!function_exists('format_date')) {
+    function format_date(?string $date, bool $clientFacing = false): string
+    {
+        $raw = trim((string) $date);
+        if ($raw === '' || str_starts_with($raw, '0000-00-00')) {
+            return '—';
+        }
+        $ts = strtotime($raw);
+        if ($ts === false) {
+            return e($raw);
+        }
+        $fmt = \App\Core\Settings::get('date_format', 'Y-m-d');
+        if ($clientFacing) {
+            $cf = \App\Core\Settings::get('client_date_format', 'same');
+            if ($cf !== '' && $cf !== 'same') {
+                $fmt = $cf;
+            }
+        }
+        $allowed = ['Y-m-d', 'd/m/Y', 'm/d/Y', 'd.m.Y', 'j M Y', 'M j, Y'];
+        if (!in_array($fmt, $allowed, true)) {
+            $fmt = 'Y-m-d';
+        }
+        return date($fmt, $ts);
+    }
+}
+
+if (!function_exists('generate_ticket_tid')) {
+    function generate_ticket_tid(): string
+    {
+        $mask = trim(\App\Core\Settings::get('support_ticket_mask', 'TKT-%n'));
+        if ($mask === '') {
+            $mask = 'TKT-%n';
+        }
+        $digits = str_pad((string) random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
+        $alpha  = strtoupper(substr(bin2hex(random_bytes(4)), 0, 6));
+        $tid = str_replace(['%n', '%A', '%a'], [$digits, $alpha, $alpha], $mask);
+        if ($tid === $mask) {
+            $tid = $mask . '-' . $digits;
+        }
+        return substr($tid, 0, 24);
+    }
+}
+
+if (!function_exists('check_password_policy')) {
+    function check_password_policy(string $password): ?string
+    {
+        $minLen = max(6, min(64, (int) \App\Core\Settings::get('password_min_length', '8')));
+        if (strlen($password) < $minLen) {
+            return "Password must be at least {$minLen} characters long.";
+        }
+        if (\App\Core\Settings::get('password_require_strong', '0') === '1') {
+            if (!preg_match('/[A-Z]/', $password) || !preg_match('/[a-z]/', $password) || !preg_match('/\d/', $password)) {
+                return 'Password must contain uppercase, lowercase, and at least one number.';
+            }
+        }
+        return null;
+    }
+}
+
+if (!function_exists('render_captcha_widget')) {
+    function render_captcha_widget(): string
+    {
+        $type = \App\Core\Settings::get('captcha_type', 'off');
+        $site = trim(\App\Core\Settings::get('captcha_site_key', ''));
+        if ($type === 'off' || $site === '') {
+            return '';
+        }
+        $safeSite = e($site);
+        if ($type === 'turnstile') {
+            return '<div class="mb-3"><div class="cf-turnstile" data-sitekey="' . $safeSite . '"></div></div>'
+                . '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>';
+        }
+        if ($type === 'recaptcha') {
+            return '<div class="mb-3"><div class="g-recaptcha" data-sitekey="' . $safeSite . '"></div></div>'
+                . '<script src="https://www.google.com/recaptcha/api.js" async defer></script>';
+        }
+        return '';
+    }
+}
+
+if (!function_exists('verify_captcha')) {
+    function verify_captcha(): bool
+    {
+        $type = \App\Core\Settings::get('captcha_type', 'off');
+        $site = trim(\App\Core\Settings::get('captcha_site_key', ''));
+        if ($type === 'off' || $site === '') {
+            return true;
+        }
+        $secretEnc = \App\Core\Settings::get('captcha_secret_key_enc', '');
+        if ($secretEnc === '') {
+            return true;
+        }
+        $secret = $secretEnc;
+        if (defined('APP_KEY') && APP_KEY !== '') {
+            try {
+                $secret = \App\Core\Crypto::decrypt($secretEnc, APP_KEY);
+            } catch (\Throwable) {
+                $secret = $secretEnc;
+            }
+        }
+        $token = $type === 'turnstile'
+            ? trim((string) ($_POST['cf-turnstile-response'] ?? ''))
+            : trim((string) ($_POST['g-recaptcha-response'] ?? ''));
+        if ($token === '') {
+            return false;
+        }
+        $endpoint = $type === 'turnstile'
+            ? 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
+            : 'https://www.google.com/recaptcha/api/siteverify';
+        $payload = http_build_query([
+            'secret'   => $secret,
+            'response' => $token,
+            'remoteip' => client_ip(),
+        ]);
+        $raw = false;
+        if (function_exists('curl_init')) {
+            $ch = curl_init($endpoint);
+            if ($ch) {
+                curl_setopt_array($ch, [
+                    CURLOPT_POST           => true,
+                    CURLOPT_POSTFIELDS     => $payload,
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_TIMEOUT        => 8,
+                ]);
+                $raw = curl_exec($ch);
+                curl_close($ch);
+            }
+        }
+        if (!is_string($raw) || $raw === '') {
+            return false;
+        }
+        $json = json_decode($raw, true);
+        return !empty($json['success']);
+    }
+}
+
+if (!function_exists('render_social_links')) {
+    function render_social_links(): string
+    {
+        $items = [
+            'social_twitter'  => ['icon' => 'bi-twitter-x', 'label' => 'X / Twitter'],
+            'social_facebook' => ['icon' => 'bi-facebook', 'label' => 'Facebook'],
+            'social_linkedin' => ['icon' => 'bi-linkedin', 'label' => 'LinkedIn'],
+            'social_youtube'  => ['icon' => 'bi-youtube', 'label' => 'YouTube'],
+        ];
+        $html = '';
+        foreach ($items as $key => $meta) {
+            $url = trim(\App\Core\Settings::get($key, ''));
+            if ($url !== '' && filter_var($url, FILTER_VALIDATE_URL)) {
+                $html .= '<a href="' . e($url) . '" target="_blank" rel="noopener noreferrer" class="text-secondary text-decoration-none" title="' . e($meta['label']) . '"><i class="bi ' . $meta['icon'] . '"></i></a>';
+            }
+        }
+        return $html;
+    }
+}
+
+if (!function_exists('render_ga_snippet')) {
+    function render_ga_snippet(): string
+    {
+        $id = trim(\App\Core\Settings::get('ga_measurement_id', ''));
+        if ($id === '' || !preg_match('/^(G|GT|UA)-[A-Z0-9-]+$/i', $id)) {
+            return '';
+        }
+        $safeId = e($id);
+        return "<script async src=\"https://www.googletagmanager.com/gtag/js?id={$safeId}\"></script>"
+            . "<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','{$safeId}');</script>";
+    }
+}

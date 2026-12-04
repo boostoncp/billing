@@ -130,6 +130,10 @@ final class ClientPortalController
     {
         $c = Auth::requireClient();
         $id = (int) ($params['id'] ?? 0);
+        if (Settings::get('allow_client_cancel', '1') !== '1') {
+            flash('error', 'Online cancellation requests are disabled. Please open a support ticket.');
+            redirect(app_url("client/services/{$id}"));
+        }
         $service = Database::fetchOne('SELECT id FROM hosting_services WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $id, 'cid' => (int) $c['id']]);
         if ($service) {
             $type = ($_POST['type'] ?? '') === 'Immediate' ? 'Immediate' : 'End of Billing Period';
@@ -273,11 +277,35 @@ final class ClientPortalController
     public function addFunds(): void
     {
         $c = Auth::requireClient();
+        if (Settings::get('credit_enabled', '1') !== '1') {
+            flash('error', 'Account credit deposits are currently disabled.');
+            redirect(app_url('client'));
+        }
+        $minDep = max(0.01, (float) Settings::get('credit_min_deposit', '1.00'));
+        $maxDep = max($minDep, (float) Settings::get('credit_max_deposit', '5000.00'));
+        $maxBal = max(0.0, (float) Settings::get('credit_max_balance', '10000.00'));
+        $clientRow = Database::fetchOne('SELECT credit FROM clients WHERE id = :id LIMIT 1', ['id' => (int) $c['id']]);
+        $currentBal = (float) ($clientRow['credit'] ?? 0);
+
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            if (Settings::get('credit_require_active_order', '0') === '1') {
+                $activeSvc = (int) Database::fetchColumn(
+                    "SELECT COUNT(*) FROM hosting_services WHERE client_id = :cid AND status = 'Active'",
+                    ['cid' => (int) $c['id']]
+                );
+                if ($activeSvc < 1) {
+                    flash('error', 'An active service or domain order is required before adding funds.');
+                    redirect(app_url('client/add-funds'));
+                }
+            }
             $amt = (float) ($_POST['amount'] ?? 0);
             $gw  = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['gateway'] ?? 'banktransfer'));
-            if ($amt < 1) {
-                flash('error', 'Minimum deposit amount is $1.00.');
+            if ($amt < $minDep || $amt > $maxDep) {
+                flash('error', 'Deposit amount must be between ' . format_currency($minDep) . ' and ' . format_currency($maxDep) . '.');
+                redirect(app_url('client/add-funds'));
+            }
+            if ($maxBal > 0 && ($currentBal + $amt) > $maxBal) {
+                flash('error', 'Deposit would exceed maximum allowed credit balance (' . format_currency($maxBal) . ').');
                 redirect(app_url('client/add-funds'));
             }
             $invId = Database::transaction(static function () use ($c, $amt, $gw): int {
@@ -296,11 +324,10 @@ final class ClientPortalController
             });
             redirect(app_url("client/invoices/{$invId}"));
         }
-        $clientRow = Database::fetchOne('SELECT credit FROM clients WHERE id = :id LIMIT 1', ['id' => (int) $c['id']]);
         Theme::client('add_funds', [
             'pageTitle'   => 'Add Funds',
             'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'credit'      => (float) ($clientRow['credit'] ?? 0),
+            'credit'      => $currentBal,
             'gateways'    => ModuleLoader::listGatewayModules(),
             'error'       => flash('error'),
         ]);
@@ -323,9 +350,17 @@ final class ClientPortalController
     public function affiliates(): void
     {
         $c = Auth::requireClient();
+        if (Settings::get('affiliate_enabled', '1') !== '1') {
+            flash('error', 'Affiliate program is currently disabled.');
+            redirect(app_url('client'));
+        }
         $cid = (int) $c['id'];
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            Database::execute('INSERT IGNORE INTO affiliates (client_id) VALUES (:cid)', ['cid' => $cid]);
+            $exists = Database::fetchColumn('SELECT id FROM affiliates WHERE client_id = :cid LIMIT 1', ['cid' => $cid]);
+            if (!$exists) {
+                $bonus = max(0.0, (float) Settings::get('affiliate_bonus_deposit', '0'));
+                Database::execute('INSERT INTO affiliates (client_id, balance) VALUES (:cid, :bal)', ['cid' => $cid, 'bal' => $bonus]);
+            }
             flash('success', 'Affiliate account activated!');
             redirect(app_url('client/affiliates'));
         }
@@ -342,6 +377,9 @@ final class ClientPortalController
     public function contacts(): void
     {
         $c = Auth::requireClient();
+        if (Settings::get('allow_client_contacts', '1') !== '1') {
+            redirect(app_url('client/profile'));
+        }
         $cid = (int) $c['id'];
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $fn = trim((string) ($_POST['first_name'] ?? ''));
@@ -415,8 +453,9 @@ final class ClientPortalController
     public function tickets(): void
     {
         $c = Auth::requireClient();
+        $whereClosed = Settings::get('show_closed_tickets', '1') === '1' ? '' : " AND t.status != 'Closed'";
         $tickets = Database::fetchAll(
-            'SELECT t.*, td.name AS dept_name FROM tickets t LEFT JOIN ticket_departments td ON td.id = t.department_id WHERE t.client_id = :id ORDER BY t.last_reply_at DESC',
+            "SELECT t.*, td.name AS dept_name FROM tickets t LEFT JOIN ticket_departments td ON td.id = t.department_id WHERE t.client_id = :id{$whereClosed} ORDER BY t.last_reply_at DESC",
             ['id' => (int) $c['id']]
         );
         Theme::client('tickets', ['pageTitle' => 'Support Tickets', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'tickets' => $tickets, 'success' => flash('success')]);
@@ -426,7 +465,16 @@ final class ClientPortalController
     {
         Auth::requireClient();
         $depts = Database::fetchAll('SELECT id, name FROM ticket_departments WHERE hidden = 0 ORDER BY sort_order ASC, id ASC');
-        Theme::client('ticket_open', ['pageTitle' => 'Open Support Ticket', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'depts' => $depts, 'error' => flash('error')]);
+        $kbSuggestions = Settings::get('kb_suggest_on_ticket', '1') === '1'
+            ? Database::fetchAll('SELECT id, title FROM knowledgebase_articles ORDER BY id DESC LIMIT 5')
+            : [];
+        Theme::client('ticket_open', [
+            'pageTitle'     => 'Open Support Ticket',
+            'companyName'   => Settings::get('company_name', 'Booston Billing'),
+            'depts'         => $depts,
+            'kbSuggestions' => $kbSuggestions,
+            'error'         => flash('error'),
+        ]);
     }
 
     public function storeTicket(): void
@@ -442,7 +490,7 @@ final class ClientPortalController
             redirect(app_url('client/tickets/open'));
         }
 
-        $tid = strtoupper(substr(bin2hex(random_bytes(4)), 0, 6));
+        $tid = generate_ticket_tid();
         $ticketId = Database::transaction(static function () use ($tid, $deptId, $c, $subject, $priority, $message): int {
             Database::execute(
                 'INSERT INTO tickets (tid, department_id, client_id, name, email, subject, priority, status, last_reply_at)
@@ -503,16 +551,41 @@ final class ClientPortalController
     {
         $c = Auth::requireClient();
         $client = Database::fetchOne('SELECT * FROM clients WHERE id = :id LIMIT 1', ['id' => (int) $c['id']]);
-        Theme::client('profile', ['pageTitle' => 'Edit Account Details', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'client' => $client, 'success' => flash('success')]);
+        Theme::client('profile', ['pageTitle' => 'Edit Account Details', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'client' => $client, 'success' => flash('success'), 'error' => flash('error')]);
     }
 
     public function updateProfile(): void
     {
         $c = Auth::requireClient();
         $cid = (int) $c['id'];
+        $emailSql = '';
+        $params = [
+            'fn' => trim((string) ($_POST['first_name'] ?? '')),
+            'ln' => trim((string) ($_POST['last_name'] ?? '')),
+            'co' => trim((string) ($_POST['company_name'] ?? '')),
+            'ph' => trim((string) ($_POST['phone'] ?? '')),
+            'a1' => trim((string) ($_POST['address1'] ?? '')),
+            'ci' => trim((string) ($_POST['city'] ?? '')),
+            'pc' => trim((string) ($_POST['postcode'] ?? '')),
+            'id' => $cid,
+        ];
+        if (Settings::get('allow_client_email_change', '1') === '1' && isset($_POST['email'])) {
+            $newEmail = trim((string) $_POST['email']);
+            if (!filter_var($newEmail, FILTER_VALIDATE_EMAIL)) {
+                flash('error', 'Please enter a valid email address.');
+                redirect(app_url('client/profile'));
+            }
+            $dupe = Database::fetchColumn('SELECT id FROM clients WHERE email = :e AND id != :id LIMIT 1', ['e' => $newEmail, 'id' => $cid]);
+            if ($dupe) {
+                flash('error', 'That email address is already registered to another account.');
+                redirect(app_url('client/profile'));
+            }
+            $emailSql = ', email = :em';
+            $params['em'] = $newEmail;
+        }
         Database::execute(
-            'UPDATE clients SET first_name = :fn, last_name = :ln, company_name = :co, phone = :ph, address1 = :a1, city = :ci, postcode = :pc WHERE id = :id',
-            ['fn' => trim((string) ($_POST['first_name'] ?? '')), 'ln' => trim((string) ($_POST['last_name'] ?? '')), 'co' => trim((string) ($_POST['company_name'] ?? '')), 'ph' => trim((string) ($_POST['phone'] ?? '')), 'a1' => trim((string) ($_POST['address1'] ?? '')), 'ci' => trim((string) ($_POST['city'] ?? '')), 'pc' => trim((string) ($_POST['postcode'] ?? '')), 'id' => $cid]
+            "UPDATE clients SET first_name = :fn, last_name = :ln, company_name = :co, phone = :ph, address1 = :a1, city = :ci, postcode = :pc{$emailSql} WHERE id = :id",
+            $params
         );
         flash('success', 'Profile updated.');
         redirect(app_url('client/profile'));

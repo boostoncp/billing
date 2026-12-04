@@ -34,6 +34,11 @@ final class AuthController
         }
 
         $res = Auth::attemptAdminStatus($username, $password);
+        if ($res === 'locked') {
+            $mins = max(1, (int) Settings::get('admin_login_lockout_mins', '15'));
+            flash('error', "Too many failed login attempts. Try again in {$mins} minutes.");
+            redirect(admin_url('login'));
+        }
         if ($res === '2fa') {
             redirect(admin_url('2fa'));
         }

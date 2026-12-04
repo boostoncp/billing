@@ -18,14 +18,25 @@ final class AutomationService
         $invoiceDaysBefore = max(1, (int) Settings::get('cron_invoice_days', '7'));
         $suspendDaysAfter  = max(1, (int) Settings::get('cron_suspend_days', '5'));
         $autoSuspend       = Settings::get('cron_auto_suspend', '1') === '1';
+        $continuousGen     = Settings::get('continuous_invoice_gen', '0') === '1';
 
         $stats = [
             'invoices_generated' => 0,
             'invoices_overdue'   => 0,
+            'late_fees_applied'  => 0,
             'services_suspended' => 0,
         ];
 
         // 1. Generate renewal invoices for active services due within $invoiceDaysBefore days
+        $dupGuardSql = $continuousGen
+            ? ''
+            : "AND NOT EXISTS (
+                   SELECT 1 FROM invoice_items ii
+                   JOIN invoices i ON i.id = ii.invoice_id
+                   WHERE ii.rel_type = 'Hosting'
+                     AND ii.rel_id = hs.id
+                     AND i.status IN ('Unpaid', 'Overdue')
+               )";
         $dueServices = Database::fetchAll(
             "SELECT hs.*, p.name AS product_name, c.email AS client_email
              FROM hosting_services hs
@@ -36,13 +47,7 @@ final class AutomationService
                AND hs.amount > 0
                AND hs.next_due_date IS NOT NULL
                AND hs.next_due_date <= DATE_ADD(CURDATE(), INTERVAL :days DAY)
-               AND NOT EXISTS (
-                   SELECT 1 FROM invoice_items ii
-                   JOIN invoices i ON i.id = ii.invoice_id
-                   WHERE ii.rel_type = 'Hosting'
-                     AND ii.rel_id = hs.id
-                     AND i.status IN ('Unpaid', 'Overdue')
-               )",
+               {$dupGuardSql}",
             ['days' => $invoiceDaysBefore]
         );
 
@@ -79,6 +84,41 @@ final class AutomationService
         $stats['invoices_overdue'] = Database::execute(
             "UPDATE invoices SET status = 'Overdue' WHERE status = 'Unpaid' AND due_date < CURDATE()"
         );
+
+        // 2b. Apply Late Fees to overdue invoices past late_fee_days (respecting client late_fee_override)
+        $lateFeeAmt  = max(0.0, (float) Settings::get('late_fee_amount', '0'));
+        $lateFeeDays = max(0, (int) Settings::get('late_fee_days', '3'));
+        $lateFeeType = Settings::get('late_fee_type', 'Percentage') === 'Fixed' ? 'Fixed' : 'Percentage';
+        if ($lateFeeAmt > 0) {
+            $lateInvoices = Database::fetchAll(
+                "SELECT i.id, i.client_id, i.subtotal, i.total
+                 FROM invoices i
+                 JOIN clients c ON c.id = i.client_id
+                 WHERE i.status = 'Overdue'
+                   AND (c.late_fee_override IS NULL OR c.late_fee_override = 0)
+                   AND i.due_date <= DATE_SUB(CURDATE(), INTERVAL :days DAY)
+                   AND NOT EXISTS (
+                       SELECT 1 FROM invoice_items ii WHERE ii.invoice_id = i.id AND ii.rel_type = 'LateFee'
+                   )",
+                ['days' => $lateFeeDays]
+            );
+            foreach ($lateInvoices as $li) {
+                $fee = $lateFeeType === 'Fixed'
+                    ? round($lateFeeAmt, 2)
+                    : round(((float) $li['total']) * ($lateFeeAmt / 100), 2);
+                if ($fee > 0) {
+                    Database::execute(
+                        'INSERT INTO invoice_items (invoice_id, client_id, rel_type, description, amount, taxed) VALUES (:iid, :cid, "LateFee", "Late Payment Fee", :amt, 0)',
+                        ['iid' => (int) $li['id'], 'cid' => (int) $li['client_id'], 'amt' => $fee]
+                    );
+                    Database::execute(
+                        'UPDATE invoices SET subtotal = subtotal + :f1, total = total + :f2 WHERE id = :id',
+                        ['f1' => $fee, 'f2' => $fee, 'id' => (int) $li['id']]
+                    );
+                    $stats['late_fees_applied']++;
+                }
+            }
+        }
 
         // 3. Auto-suspend overdue services
         if ($autoSuspend) {

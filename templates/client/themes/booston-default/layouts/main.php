@@ -18,7 +18,7 @@ if ($showSidebar) {
 }
 ?>
 <!doctype html>
-<html lang="en" data-bs-theme="light">
+<html lang="en" data-bs-theme="light" data-default-theme="<?= e(\App\Core\Settings::get('default_theme', 'light')) ?>">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -171,7 +171,8 @@ if ($showSidebar) {
   <footer class="border-top py-3 mt-auto small text-secondary" style="background:var(--bb-surface);">
     <div class="container-fluid px-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
       <span>&copy; <?= date('Y') ?> <?= e($companyName ?? 'Booston Billing') ?>. Powered by Booston Billing.</span>
-      <div class="d-flex gap-3">
+      <div class="d-flex flex-wrap align-items-center gap-3">
+        <?= render_social_links() ?>
         <a href="<?= e(app_url('announcements')) ?>" class="text-decoration-none">Announcements</a>
         <a href="<?= e(app_url('kb')) ?>" class="text-decoration-none">Knowledgebase</a>
         <a href="<?= e(app_url('network-issues')) ?>" class="text-decoration-none">Network Status</a>
@@ -179,6 +180,7 @@ if ($showSidebar) {
     </div>
   </footer>
 
+  <?= render_ga_snippet() ?>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>

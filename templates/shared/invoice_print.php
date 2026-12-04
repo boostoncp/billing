@@ -36,6 +36,7 @@ $invNum = $invoice['invoice_num'] ?: (string) $iid;
     .text-end { text-align: right; }
     .total-row td { font-weight: 600; font-size: 15px; background: #f8fafc; border-top: 2px solid #cbd5e1; }
     .seal { position: absolute; right: 44px; top: 120px; opacity: 0.2; width: 90px; height: 90px; }
+    @page { size: <?= e(\App\Core\Settings::get('pdf_paper_size', 'A4')) ?>; margin: 14mm; }
     @media print {
       body { background: #ffffff; padding: 0; }
       .toolbar { display: none !important; }
@@ -56,8 +57,10 @@ $invNum = $invoice['invoice_num'] ?: (string) $iid;
 
     <div class="header">
       <div>
-        <img src="<?= e(app_url('public/assets/img/brand/logo-horizontal.svg')) ?>" alt="<?= e($companyName) ?>" height="32" style="width:auto;margin-bottom:8px;">
+        <?php $logoUrl = trim(\App\Core\Settings::get('logo_url', '')); $payTo = trim(\App\Core\Settings::get('pay_to_text', '')); ?>
+        <img src="<?= e($logoUrl !== '' ? $logoUrl : app_url('public/assets/img/brand/logo-horizontal.svg')) ?>" alt="<?= e($companyName) ?>" height="32" style="width:auto;margin-bottom:8px;">
         <div style="font-size:13px;color:#475569;"><?= e($companyName) ?><?= $companyEmail !== '' ? ' &bull; ' . e($companyEmail) : '' ?></div>
+        <?php if ($payTo !== ''): ?><div style="font-size:12px;color:#64748b;margin-top:4px;white-space:pre-line;"><?= e($payTo) ?></div><?php endif; ?>
       </div>
       <div class="text-end">
         <div style="font-size:22px;font-weight:600;color:#0f2c59;">INVOICE #<?= e($invNum) ?></div>
@@ -81,10 +84,10 @@ $invNum = $invoice['invoice_num'] ?: (string) $iid;
         <div><?= e($invoice['email'] ?? '') ?></div>
       </div>
       <div class="text-end">
-        <div><strong>Invoice Date:</strong> <?= e(substr((string) ($invoice['date_created'] ?? $invoice['created_at']), 0, 10)) ?></div>
-        <div><strong>Due Date:</strong> <?= e(substr((string) ($invoice['due_date'] ?? '—'), 0, 10)) ?></div>
+        <div><strong>Invoice Date:</strong> <?= e(format_date($invoice['date_created'] ?? $invoice['created_at'], true)) ?></div>
+        <div><strong>Due Date:</strong> <?= e(format_date($invoice['due_date'] ?? '', true)) ?></div>
         <?php if (!empty($invoice['date_paid'])): ?>
-          <div><strong>Date Paid:</strong> <?= e(substr((string) $invoice['date_paid'], 0, 16)) ?></div>
+          <div><strong>Date Paid:</strong> <?= e(format_date($invoice['date_paid'], true)) ?></div>
         <?php endif; ?>
         <div><strong>Payment Method:</strong> <?= e(ucfirst((string) ($invoice['payment_method'] ?: 'Banktransfer'))) ?></div>
       </div>

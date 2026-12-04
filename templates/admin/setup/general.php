@@ -1,67 +1,672 @@
 <?php
 ob_start();
+$s = $settings ?? [];
+$v = static fn(string $key, string $default = ''): string => (string) ($s[$key] ?? $default);
+$isOn = static fn(string $key, string $default = '0'): bool => ($s[$key] ?? $default) === '1';
+$activeTab = $activeTab ?? 'general';
 ?>
-<div class="d-flex align-items-center justify-content-between mb-3">
-  <h1 class="h5 fw-semibold mb-0">General Settings</h1>
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <div>
+    <h1 class="h5 fw-semibold mb-0">General Settings</h1>
+    <div class="small text-secondary">Configure core billing, localisation, ordering, domains, mail, support, invoices, credit, affiliates, security, and integrations.</div>
+  </div>
   <a href="<?= e(admin_url('setup')) ?>" class="btn btn-sm btn-outline-secondary">&larr; System Settings</a>
 </div>
+
 <?php if (!empty($success)): ?><div class="alert alert-success py-2 small"><?= e($success) ?></div><?php endif; ?>
+<?php if (!empty($error)): ?><div class="alert alert-danger py-2 small"><?= e($error) ?></div><?php endif; ?>
 
-<div class="card">
-  <div class="card-body">
-    <form method="post" action="<?= e(admin_url('setup/general')) ?>">
-      <?= \App\Core\Csrf::field() ?>
-      <div class="row g-3">
-        <div class="col-md-6">
-          <label class="form-label">Company Name</label>
-          <input type="text" name="company_name" class="form-control" value="<?= e($settings['company_name'] ?? 'Booston Billing') ?>" required>
-        </div>
-        <div class="col-md-6">
-          <label class="form-label">System URL</label>
-          <input type="url" name="system_url" class="form-control" value="<?= e($settings['system_url'] ?? app_url()) ?>" required>
-        </div>
-        <div class="col-md-6">
-          <label class="form-label">System Email</label>
-          <input type="email" name="system_email" class="form-control" value="<?= e($settings['system_email'] ?? '') ?>">
-        </div>
-        <div class="col-md-6">
-          <label class="form-label">Default UI Mode</label>
-          <select name="default_theme" class="form-select">
-            <option value="light" <?= ($settings['default_theme'] ?? 'light') === 'light' ? 'selected' : '' ?>>Light</option>
-            <option value="dark" <?= ($settings['default_theme'] ?? 'light') === 'dark' ? 'selected' : '' ?>>Dark</option>
-          </select>
-        </div>
+<form method="post" action="<?= e(admin_url('setup/general')) ?>" id="bb-general-form">
+  <?= \App\Core\Csrf::field() ?>
+  <input type="hidden" name="_active_tab" id="bb-active-tab-input" value="<?= e($activeTab) ?>">
 
-        <div class="col-12"><hr class="my-1"><h4 class="h6 fw-semibold mt-2 mb-0">Modular Templates &amp; Themes</h4></div>
-        <div class="col-md-4">
-          <label class="form-label">Frontend Theme (<code>templates/frontend/</code>)</label>
-          <select name="frontend_theme" class="form-select">
-            <?php foreach (($frontendThemes ?? ['default']) as $ft): ?>
-              <option value="<?= e($ft) ?>" <?= ($settings['frontend_theme'] ?? 'default') === $ft ? 'selected' : '' ?>><?= e($ft) ?></option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-        <div class="col-md-4">
-          <label class="form-label">Client Area Theme (<code>templates/client/themes/</code>)</label>
-          <select name="client_theme" class="form-select">
-            <?php foreach (($clientThemes ?? ['booston-default']) as $ct): ?>
-              <option value="<?= e($ct) ?>" <?= ($settings['client_theme'] ?? 'booston-default') === $ct ? 'selected' : '' ?>><?= e($ct) ?></option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-        <div class="col-md-4">
-          <label class="form-label">Order Form Template (<code>templates/orderforms/</code>)</label>
-          <select name="orderform_template" class="form-select">
-            <?php foreach (($orderForms ?? ['standard_cart']) as $of): ?>
-              <option value="<?= e($of) ?>" <?= ($settings['orderform_template'] ?? 'standard_cart') === $of ? 'selected' : '' ?>><?= e($of) ?></option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-      </div>
-      <div class="mt-4 d-flex justify-content-end"><button type="submit" class="btn btn-primary">Save Changes</button></div>
-    </form>
+  <!-- WHMCS 1:1 12-Tab Strip (Priority-Plus) -->
+  <div class="bb-tabs-wrap">
+    <ul class="nav nav-tabs" id="bbGeneralTabs" role="tablist">
+      <?php foreach ($tabs as $tKey => $tLabel): ?>
+        <li class="nav-item" role="presentation">
+          <a href="#pane-<?= e($tKey) ?>"
+             class="nav-link <?= $activeTab === $tKey ? 'active fw-medium' : '' ?>"
+             data-bs-toggle="tab"
+             data-bs-target="#pane-<?= e($tKey) ?>"
+             data-tab-key="<?= e($tKey) ?>"
+             role="tab">
+            <?= e($tLabel) ?>
+          </a>
+        </li>
+      <?php endforeach; ?>
+    </ul>
+    <div class="dropdown bb-tabs-more d-none pb-1">
+      <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-label="More Settings Tabs"></button>
+      <ul class="dropdown-menu dropdown-menu-end bb-tabs-more-menu"></ul>
+    </div>
   </div>
-</div>
+
+  <div class="card">
+    <div class="card-body">
+      <div class="tab-content" id="bbGeneralTabContent">
+
+        <!-- 1. GENERAL -->
+        <div class="tab-pane fade <?= $activeTab === 'general' ? 'show active' : '' ?>" id="pane-general" role="tabpanel">
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-label">Company Name</label>
+              <input type="text" name="company_name" class="form-control" value="<?= e($v('company_name', 'Booston Billing')) ?>" required>
+              <div class="form-text">Your company name as displayed throughout client emails, invoices, and titles.</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Email Address</label>
+              <input type="email" name="system_email" class="form-control" value="<?= e($v('system_email')) ?>">
+              <div class="form-text">Default system email address used for admin notifications and replies.</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Domain</label>
+              <input type="text" name="domain" class="form-control" value="<?= e($v('domain')) ?>" placeholder="https://example.com">
+              <div class="form-text">URL to your main website homepage.</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Billing System URL</label>
+              <input type="url" name="system_url" class="form-control" value="<?= e($v('system_url', app_url())) ?>" required>
+              <div class="form-text">URL to your Booston Billing installation (no trailing slash).</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Logo URL</label>
+              <input type="text" name="logo_url" class="form-control" value="<?= e($v('logo_url')) ?>" placeholder="https://example.com/logo.png">
+              <div class="form-text">Custom logo URL rendered on Printable/PDF Invoices and transactional emails.</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Records to Display per Page</label>
+              <input type="number" min="10" max="500" name="records_per_page" class="form-control" value="<?= e($v('records_per_page', '25')) ?>">
+              <div class="form-text">Default table pagination limit across admin lists &amp; activity logs.</div>
+            </div>
+            <div class="col-12">
+              <label class="form-label">Pay To Text</label>
+              <textarea name="pay_to_text" rows="2" class="form-control" placeholder="Company Name, Tax ID, Bank Account / Remittance Instructions..."><?= e($v('pay_to_text')) ?></textarea>
+              <div class="form-text">Text shown in the invoice header / payment details block on printable invoices.</div>
+            </div>
+
+            <div class="col-12"><hr class="my-1"><h4 class="h6 fw-semibold mb-0">Themes &amp; Appearance</h4></div>
+            <div class="col-md-4">
+              <label class="form-label">Frontend Theme (<code>templates/frontend/</code>)</label>
+              <select name="frontend_theme" class="form-select">
+                <?php foreach (($frontendThemes ?? ['default']) as $ft): ?>
+                  <option value="<?= e($ft) ?>" <?= $v('frontend_theme', 'default') === $ft ? 'selected' : '' ?>><?= e($ft) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Client Area Template (<code>templates/client/themes/</code>)</label>
+              <select name="client_theme" class="form-select">
+                <?php foreach (($clientThemes ?? ['booston-default']) as $ct): ?>
+                  <option value="<?= e($ct) ?>" <?= $v('client_theme', 'booston-default') === $ct ? 'selected' : '' ?>><?= e($ct) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Default UI Mode</label>
+              <select name="default_theme" class="form-select">
+                <option value="light" <?= $v('default_theme', 'light') === 'light' ? 'selected' : '' ?>>Light</option>
+                <option value="dark" <?= $v('default_theme', 'light') === 'dark' ? 'selected' : '' ?>>Dark</option>
+              </select>
+            </div>
+
+            <div class="col-12"><hr class="my-1"><h4 class="h6 fw-semibold mb-0">Maintenance Mode</h4></div>
+            <div class="col-md-4">
+              <label class="form-check form-switch mt-2">
+                <input type="checkbox" name="maintenance_mode" value="1" class="form-check-input" <?= $isOn('maintenance_mode', '0') ? 'checked' : '' ?>>
+                <span class="form-check-label fw-medium">Enable Maintenance Mode</span>
+              </label>
+              <div class="form-text">Blocks public storefront &amp; client portal with HTTP 503 while Admins remain logged in.</div>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Maintenance Message</label>
+              <textarea name="maintenance_message" rows="2" class="form-control"><?= e($v('maintenance_message', 'We are currently performing scheduled maintenance. Please check back shortly.')) ?></textarea>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Maintenance Redirect URL (Optional)</label>
+              <input type="text" name="maintenance_redirect_url" class="form-control" value="<?= e($v('maintenance_redirect_url')) ?>" placeholder="https://status.example.com">
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. LOCALISATION -->
+        <div class="tab-pane fade <?= $activeTab === 'localisation' ? 'show active' : '' ?>" id="pane-localisation" role="tabpanel">
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="form-label">System Charset</label>
+              <input type="text" name="charset" class="form-control" value="<?= e($v('charset', 'UTF-8')) ?>">
+              <div class="form-text">Default: UTF-8. Applied via PHP default_charset header.</div>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Global Date Format</label>
+              <select name="date_format" class="form-select">
+                <?php foreach (['Y-m-d' => 'YYYY-MM-DD (2026-12-04)', 'd/m/Y' => 'DD/MM/YYYY (04/12/2026)', 'm/d/Y' => 'MM/DD/YYYY (12/04/2026)', 'd.m.Y' => 'DD.MM.YYYY (04.12.2026)', 'j M Y' => 'j M Y (4 Dec 2026)'] as $df => $dl): ?>
+                  <option value="<?= e($df) ?>" <?= $v('date_format', 'Y-m-d') === $df ? 'selected' : '' ?>><?= e($dl) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Client Date Format</label>
+              <select name="client_date_format" class="form-select">
+                <option value="same" <?= $v('client_date_format', 'same') === 'same' ? 'selected' : '' ?>>Same as Global Date Format</option>
+                <?php foreach (['d/m/Y' => '04/12/2026 (DD/MM/YYYY)', 'm/d/Y' => '12/04/2026 (MM/DD/YYYY)', 'Y-m-d' => '2026-12-04 (YYYY-MM-DD)', 'M j, Y' => 'Dec 4, 2026'] as $cf => $cl): ?>
+                  <option value="<?= e($cf) ?>" <?= $v('client_date_format', 'same') === $cf ? 'selected' : '' ?>><?= e($cl) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Default Country</label>
+              <select name="default_country" class="form-select">
+                <?php foreach (['BD' => 'Bangladesh (BD)', 'US' => 'United States (US)', 'GB' => 'United Kingdom (GB)', 'CA' => 'Canada (CA)', 'AU' => 'Australia (AU)', 'IN' => 'India (IN)', 'SG' => 'Singapore (SG)', 'DE' => 'Germany (DE)', 'AE' => 'United Arab Emirates (AE)'] as $cc => $cn): ?>
+                  <option value="<?= e($cc) ?>" <?= $v('default_country', 'BD') === $cc ? 'selected' : '' ?>><?= e($cn) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Default Language</label>
+              <select name="default_language" class="form-select">
+                <option value="english" <?= $v('default_language', 'english') === 'english' ? 'selected' : '' ?>>English</option>
+                <option value="bengali" <?= $v('default_language', 'english') === 'bengali' ? 'selected' : '' ?>>Bengali</option>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="enable_language_menu" value="1" class="form-check-input" <?= $isOn('enable_language_menu', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Allow users to change language in the Client Area</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="phone_cc_input" value="1" class="form-check-input" <?= $isOn('phone_cc_input', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Automatically format international phone numbers with country dial prefix</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. ORDERING -->
+        <div class="tab-pane fade <?= $activeTab === 'ordering' ? 'show active' : '' ?>" id="pane-ordering" role="tabpanel">
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-label">Default Order Form Template (<code>templates/orderforms/</code>)</label>
+              <select name="orderform_template" class="form-select">
+                <?php foreach (($orderForms ?? ['standard_cart']) as $of): ?>
+                  <option value="<?= e($of) ?>" <?= $v('orderform_template', 'standard_cart') === $of ? 'selected' : '' ?>><?= e($of) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Auto Redirect on Checkout</label>
+              <select name="auto_redirect_checkout" class="form-select">
+                <option value="invoice" <?= $v('auto_redirect_checkout', 'invoice') === 'invoice' ? 'selected' : '' ?>>Automatically take the user to the invoice</option>
+                <option value="gateway" <?= $v('auto_redirect_checkout', 'invoice') === 'gateway' ? 'selected' : '' ?>>Automatically forward the user to the payment gateway</option>
+                <option value="complete" <?= $v('auto_redirect_checkout', 'invoice') === 'complete' ? 'selected' : '' ?>>Just show the order completed page</option>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Terms of Service URL</label>
+              <input type="text" name="tos_url" class="form-control" value="<?= e($v('tos_url')) ?>" placeholder="https://example.com/terms">
+            </div>
+            <div class="col-md-6 d-flex align-items-end">
+              <label class="form-check form-switch mb-2">
+                <input type="checkbox" name="enable_tos" value="1" class="form-check-input" <?= $isOn('enable_tos', '0') ? 'checked' : '' ?>>
+                <span class="form-check-label">Require Terms of Service Acceptance on Checkout</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="allow_order_notes" value="1" class="form-check-input" <?= $isOn('allow_order_notes', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Allow Order Notes / Additional Information at Checkout</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="block_existing_domains" value="1" class="form-check-input" <?= $isOn('block_existing_domains', '0') ? 'checked' : '' ?>>
+                <span class="form-check-label">Block Existing Domains already active in system during order</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="only_auto_provision_existing" value="1" class="form-check-input" <?= $isOn('only_auto_provision_existing', '0') ? 'checked' : '' ?>>
+                <span class="form-check-label">Only Auto Provision for Existing Active Clients (require manual review for new signups)</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="enable_cart_recommendations" value="1" class="form-check-input" <?= $isOn('enable_cart_recommendations', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Display Product Addons / Cross-Sells during Checkout</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. DOMAINS -->
+        <div class="tab-pane fade <?= $activeTab === 'domains' ? 'show active' : '' ?>" id="pane-domains" role="tabpanel">
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="allow_domain_register" value="1" class="form-check-input" <?= $isOn('allow_domain_register', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Allow clients to register domains with you</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="allow_domain_transfer" value="1" class="form-check-input" <?= $isOn('allow_domain_transfer', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Allow clients to transfer a domain to you</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="allow_own_domain" value="1" class="form-check-input" <?= $isOn('allow_own_domain', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Allow clients to use their own existing domain</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="allow_idn_domains" value="1" class="form-check-input" <?= $isOn('allow_idn_domains', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Allow Internationalized Domain Names (IDN)</span>
+              </label>
+            </div>
+
+            <div class="col-12"><hr class="my-1"><h4 class="h6 fw-semibold mb-0">Default Nameservers</h4></div>
+            <div class="col-md-3"><label class="form-label">Default Nameserver 1</label><input type="text" name="default_ns1" class="form-control" value="<?= e($v('default_ns1', 'ns1.boostonserver.com')) ?>"></div>
+            <div class="col-md-3"><label class="form-label">Default Nameserver 2</label><input type="text" name="default_ns2" class="form-control" value="<?= e($v('default_ns2', 'ns2.boostonserver.com')) ?>"></div>
+            <div class="col-md-3"><label class="form-label">Default Nameserver 3</label><input type="text" name="default_ns3" class="form-control" value="<?= e($v('default_ns3')) ?>"></div>
+            <div class="col-md-3"><label class="form-label">Default Nameserver 4</label><input type="text" name="default_ns4" class="form-control" value="<?= e($v('default_ns4')) ?>"></div>
+
+            <div class="col-12"><hr class="my-1"><h4 class="h6 fw-semibold mb-0">Domain Renewal &amp; Sync Automation</h4></div>
+            <div class="col-md-4">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="auto_renew_on_payment" value="1" class="form-check-input" <?= $isOn('auto_renew_on_payment', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Auto Renew on Payment (triggers registrar <code>RenewDomain</code>)</span>
+              </label>
+            </div>
+            <div class="col-md-4">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="domain_sync_enabled" value="1" class="form-check-input" <?= $isOn('domain_sync_enabled', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Domain Sync Enabled</span>
+              </label>
+            </div>
+            <div class="col-md-4">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="domain_sync_next_due" value="1" class="form-check-input" <?= $isOn('domain_sync_next_due', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Sync Next Due Date with Registrar Expiry</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. MAIL -->
+        <div class="tab-pane fade <?= $activeTab === 'mail' ? 'show active' : '' ?>" id="pane-mail" role="tabpanel">
+          <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+            <div class="small text-secondary">Configure global email branding, headers/footers, BCC copies, and mail provider.</div>
+            <a href="<?= e(admin_url('setup/mail')) ?>" class="btn btn-sm btn-outline-primary">Configure SMTP Credentials &amp; Send Test Email &rarr;</a>
+          </div>
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="form-label">Mail Provider</label>
+              <select name="mail_driver" class="form-select">
+                <option value="mail" <?= $v('mail_driver', 'mail') === 'mail' ? 'selected' : '' ?>>PHP Mail()</option>
+                <option value="smtp" <?= $v('mail_driver', 'mail') === 'smtp' ? 'selected' : '' ?>>SMTP</option>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Mail Encoding</label>
+              <select name="mail_encoding" class="form-select">
+                <option value="UTF-8" <?= $v('mail_encoding', 'UTF-8') === 'UTF-8' ? 'selected' : '' ?>>UTF-8 (Recommended)</option>
+                <option value="ISO-8859-1" <?= $v('mail_encoding', 'UTF-8') === 'ISO-8859-1' ? 'selected' : '' ?>>ISO-8859-1</option>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">BCC Messages</label>
+              <input type="text" name="mail_bcc" class="form-control" value="<?= e($v('mail_bcc')) ?>" placeholder="audit@example.com, billing@example.com">
+              <div class="form-text">Comma-separated addresses receiving hidden copies of all outgoing mail.</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">System Emails From Name</label>
+              <input type="text" name="smtp_from_name" class="form-control" value="<?= e($v('smtp_from_name', $v('company_name', 'Booston Billing'))) ?>">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">System Emails From Email</label>
+              <input type="email" name="smtp_from_email" class="form-control" value="<?= e($v('smtp_from_email', $v('system_email'))) ?>">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Global Email Header Content (HTML)</label>
+              <textarea name="mail_header_html" rows="3" class="form-control" placeholder="Leave blank to use default company/logo header..."><?= e($v('mail_header_html')) ?></textarea>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Global Email Footer Content (HTML)</label>
+              <textarea name="mail_footer_html" rows="3" class="form-control" placeholder="Leave blank for default company footer..."><?= e($v('mail_footer_html')) ?></textarea>
+            </div>
+            <div class="col-12">
+              <label class="form-label">Global Email Signature</label>
+              <textarea name="mail_signature" rows="2" class="form-control" placeholder="Best regards, Support Team..."><?= e($v('mail_signature')) ?></textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- 6. SUPPORT -->
+        <div class="tab-pane fade <?= $activeTab === 'support' ? 'show active' : '' ?>" id="pane-support" role="tabpanel">
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-label">Support Ticket Mask Format</label>
+              <input type="text" name="support_ticket_mask" class="form-control" value="<?= e($v('support_ticket_mask', 'TKT-%n')) ?>">
+              <div class="form-text">Use <code>%n</code> for 6 random digits or <code>%A</code> for 6 alphanumeric characters (e.g. <code>TKT-%n</code> or <code>BST-%A</code>).</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Allowed File Attachment Types</label>
+              <input type="text" name="ticket_allowed_extensions" class="form-control" value="<?= e($v('ticket_allowed_extensions', '.jpg,.gif,.jpeg,.png,.pdf,.txt,.zip')) ?>">
+              <div class="form-text">Comma-separated list of permitted extensions.</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="show_closed_tickets" value="1" class="form-check-input" <?= $isOn('show_closed_tickets', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Show Closed Tickets on Client Support Ticket List</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="kb_suggest_on_ticket" value="1" class="form-check-input" <?= $isOn('kb_suggest_on_ticket', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Knowledgebase Suggestions when Opening Support Tickets</span>
+              </label>
+            </div>
+            <div class="col-md-4">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="ticket_client_only" value="1" class="form-check-input" <?= $isOn('ticket_client_only', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Require Client Login for Replies</span>
+              </label>
+            </div>
+            <div class="col-md-4">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="ticket_rating_enabled" value="1" class="form-check-input" <?= $isOn('ticket_rating_enabled', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Support Ticket Ratings Enabled</span>
+              </label>
+            </div>
+            <div class="col-md-4">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="ticket_email_all_replies" value="1" class="form-check-input" <?= $isOn('ticket_email_all_replies', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Include Reply Message in Notification Emails</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- 7. INVOICES -->
+        <div class="tab-pane fade <?= $activeTab === 'invoices' ? 'show active' : '' ?>" id="pane-invoices" role="tabpanel">
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="form-label">Invoice Generation Days Before Due</label>
+              <input type="number" min="1" max="90" name="cron_invoice_days" class="form-control" value="<?= e($v('cron_invoice_days', '7')) ?>">
+              <div class="form-text">Days before renewal due date that cron creates invoices.</div>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Default Payment Due Days</label>
+              <input type="number" min="0" max="90" name="invoice_due_days" class="form-control" value="<?= e($v('invoice_due_days', '7')) ?>">
+              <div class="form-text">Days allowed to pay newly created order invoices.</div>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Invoice Starting #</label>
+              <input type="number" min="1" name="invoice_start_number" class="form-control" value="<?= e($v('invoice_start_number', '1')) ?>">
+              <div class="form-text">Sets next invoice AUTO_INCREMENT if higher than existing max ID.</div>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">PDF / Print Paper Size</label>
+              <select name="pdf_paper_size" class="form-select">
+                <option value="A4" <?= $v('pdf_paper_size', 'A4') === 'A4' ? 'selected' : '' ?>>A4 (210 × 297 mm)</option>
+                <option value="Letter" <?= $v('pdf_paper_size', 'A4') === 'Letter' ? 'selected' : '' ?>>US Letter (8.5 × 11 in)</option>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Sequential Paid Invoice Format</label>
+              <input type="text" name="sequential_paid_format" class="form-control" value="<?= e($v('sequential_paid_format', 'INV-{NUMBER}')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Next Paid Invoice Sequence #</label>
+              <input type="number" min="1" name="sequential_paid_next" class="form-control" value="<?= e($v('sequential_paid_next', '1')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Late Fee Type</label>
+              <select name="late_fee_type" class="form-select">
+                <option value="Percentage" <?= $v('late_fee_type', 'Percentage') === 'Percentage' ? 'selected' : '' ?>>Percentage (%)</option>
+                <option value="Fixed" <?= $v('late_fee_type', 'Percentage') === 'Fixed' ? 'selected' : '' ?>>Fixed Amount</option>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Late Fee Amount (0 = Disabled)</label>
+              <input type="number" step="0.01" min="0" name="late_fee_amount" class="form-control" value="<?= e($v('late_fee_amount', '0')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Add Late Fee Days After Due Date</label>
+              <input type="number" min="0" max="60" name="late_fee_days" class="form-control" value="<?= e($v('late_fee_days', '3')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="continuous_invoice_gen" value="1" class="form-check-input" <?= $isOn('continuous_invoice_gen', '0') ? 'checked' : '' ?>>
+                <span class="form-check-label">Continuous Invoice Generation</span>
+              </label>
+            </div>
+            <div class="col-md-4">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="sequential_paid_numbering" value="1" class="form-check-input" <?= $isOn('sequential_paid_numbering', '0') ? 'checked' : '' ?>>
+                <span class="form-check-label">Sequential Paid Invoice Numbering</span>
+              </label>
+            </div>
+            <div class="col-md-4">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="enable_invoice_tax" value="1" class="form-check-input" <?= $isOn('enable_invoice_tax', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Enable Tax Calculation on Orders &amp; Invoices</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- 8. CREDIT -->
+        <div class="tab-pane fade <?= $activeTab === 'credit' ? 'show active' : '' ?>" id="pane-credit" role="tabpanel">
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="credit_enabled" value="1" class="form-check-input" <?= $isOn('credit_enabled', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label fw-medium">Enable Account Credit / Add Funds System</span>
+              </label>
+              <div class="form-text">Allows clients to prepay credit into their account balance via <code>/client/add-funds</code>.</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="credit_require_active_order" value="1" class="form-check-input" <?= $isOn('credit_require_active_order', '0') ? 'checked' : '' ?>>
+                <span class="form-check-label">Require Active Order Before Client Can Add Funds</span>
+              </label>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Minimum Deposit</label>
+              <input type="number" step="0.01" min="0.01" name="credit_min_deposit" class="form-control" value="<?= e($v('credit_min_deposit', '1.00')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Maximum Deposit</label>
+              <input type="number" step="0.01" min="1" name="credit_max_deposit" class="form-control" value="<?= e($v('credit_max_deposit', '5000.00')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Maximum Account Credit Balance</label>
+              <input type="number" step="0.01" min="0" name="credit_max_balance" class="form-control" value="<?= e($v('credit_max_balance', '10000.00')) ?>">
+              <div class="form-text">0 = unlimited balance.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 9. AFFILIATES -->
+        <div class="tab-pane fade <?= $activeTab === 'affiliates' ? 'show active' : '' ?>" id="pane-affiliates" role="tabpanel">
+          <div class="row g-3">
+            <div class="col-12">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="affiliate_enabled" value="1" class="form-check-input" <?= $isOn('affiliate_enabled', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label fw-medium">Enable Affiliate Program</span>
+              </label>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Affiliate Earning Percentage (%)</label>
+              <input type="number" step="0.1" min="0" max="100" name="affiliate_commission_pct" class="form-control" value="<?= e($v('affiliate_commission_pct', '10')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Affiliate Bonus Deposit</label>
+              <input type="number" step="0.01" min="0" name="affiliate_bonus_deposit" class="form-control" value="<?= e($v('affiliate_bonus_deposit', '0.00')) ?>">
+              <div class="form-text">Starting bonus balance credited when a client activates their affiliate account.</div>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Affiliate Payout Minimum</label>
+              <input type="number" step="0.01" min="0" name="affiliate_min_payout" class="form-control" value="<?= e($v('affiliate_min_payout', '25.00')) ?>">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Affiliate Cookie Lifetime (Days)</label>
+              <input type="number" min="1" max="3650" name="affiliate_cookie_days" class="form-control" value="<?= e($v('affiliate_cookie_days', '90')) ?>">
+              <div class="form-text">Tracks referrals arriving via <code>?aff=ID</code> in cookie <code>bb_aff</code>.</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Affiliate Commission Delay (Days)</label>
+              <input type="number" min="0" max="365" name="affiliate_delay_days" class="form-control" value="<?= e($v('affiliate_delay_days', '30')) ?>">
+            </div>
+          </div>
+        </div>
+
+        <!-- 10. SECURITY -->
+        <div class="tab-pane fade <?= $activeTab === 'security' ? 'show active' : '' ?>" id="pane-security" role="tabpanel">
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="form-label">Captcha Form Protection</label>
+              <select name="captcha_type" class="form-select">
+                <option value="off" <?= $v('captcha_type', 'off') === 'off' ? 'selected' : '' ?>>Disabled (Off)</option>
+                <option value="turnstile" <?= $v('captcha_type', 'off') === 'turnstile' ? 'selected' : '' ?>>Cloudflare Turnstile</option>
+                <option value="recaptcha" <?= $v('captcha_type', 'off') === 'recaptcha' ? 'selected' : '' ?>>Google reCAPTCHA v2</option>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Captcha Site Key</label>
+              <input type="text" name="captcha_site_key" class="form-control" value="<?= e($v('captcha_site_key')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Captcha Secret Key</label>
+              <input type="password" name="captcha_secret_key" class="form-control" placeholder="<?= $v('captcha_secret_key_enc') !== '' ? 'Saved (leave blank to keep)' : 'Enter secret key...' ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Minimum Client Password Length</label>
+              <input type="number" min="6" max="64" name="password_min_length" class="form-control" value="<?= e($v('password_min_length', '8')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Max Failed Admin Logins (0 = Unlimited)</label>
+              <input type="number" min="0" max="50" name="admin_login_max_attempts" class="form-control" value="<?= e($v('admin_login_max_attempts', '5')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Admin Lockout Duration (Minutes)</label>
+              <input type="number" min="1" max="1440" name="admin_login_lockout_mins" class="form-control" value="<?= e($v('admin_login_lockout_mins', '15')) ?>">
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="password_require_strong" value="1" class="form-check-input" <?= $isOn('password_require_strong', '0') ? 'checked' : '' ?>>
+                <span class="form-check-label">Require Uppercase, Lowercase &amp; Number in Client Passwords</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="allow_client_pw_reset" value="1" class="form-check-input" <?= $isOn('allow_client_pw_reset', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Allow Clients to Use Forgot Password / Self-Service Reset</span>
+              </label>
+            </div>
+            <div class="col-12">
+              <label class="form-label">API IP Access Allowlist (Optional)</label>
+              <textarea name="api_allowed_ips" rows="2" class="form-control" placeholder="One IP per line or comma-separated (leave empty to allow all authenticated API requests)"><?= e($v('api_allowed_ips')) ?></textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- 11. SOCIAL -->
+        <div class="tab-pane fade <?= $activeTab === 'social' ? 'show active' : '' ?>" id="pane-social" role="tabpanel">
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-label">X / Twitter Profile URL</label>
+              <input type="url" name="social_twitter" class="form-control" value="<?= e($v('social_twitter')) ?>" placeholder="https://x.com/yourbrand">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Facebook Page URL</label>
+              <input type="url" name="social_facebook" class="form-control" value="<?= e($v('social_facebook')) ?>" placeholder="https://facebook.com/yourbrand">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">LinkedIn Company URL</label>
+              <input type="url" name="social_linkedin" class="form-control" value="<?= e($v('social_linkedin')) ?>" placeholder="https://linkedin.com/company/yourbrand">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">YouTube Channel URL</label>
+              <input type="url" name="social_youtube" class="form-control" value="<?= e($v('social_youtube')) ?>" placeholder="https://youtube.com/@yourbrand">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Google Analytics Measurement ID</label>
+              <input type="text" name="ga_measurement_id" class="form-control" value="<?= e($v('ga_measurement_id')) ?>" placeholder="G-XXXXXXXXXX">
+              <div class="form-text">Automatically injects Google Analytics <code>gtag.js</code> on client portal &amp; storefront pages.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 12. OTHER -->
+        <div class="tab-pane fade <?= $activeTab === 'other' ? 'show active' : '' ?>" id="pane-other" role="tabpanel">
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="allow_client_email_change" value="1" class="form-check-input" <?= $isOn('allow_client_email_change', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Allow Clients to Change Email Address in Profile</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="allow_client_contacts" value="1" class="form-check-input" <?= $isOn('allow_client_contacts', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Enable Client Sub-Accounts &amp; Contacts Management</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="allow_client_cancel" value="1" class="form-check-input" <?= $isOn('allow_client_cancel', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Allow Clients to Submit Online Cancellation Requests</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="marketing_emails_optin" value="1" class="form-check-input" <?= $isOn('marketing_emails_optin', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Display Marketing Emails Opt-in Checkbox on Registration</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="whmcs_bridge_enabled" value="1" class="form-check-input" <?= $isOn('whmcs_bridge_enabled', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label">Enable WHMCS Module Compatibility Bridge (<code>WhmcsBridge</code>)</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="display_errors" value="1" class="form-check-input" <?= $isOn('display_errors', '0') ? 'checked' : '' ?>>
+                <span class="form-check-label">Display PHP Runtime Errors (Enable only when debugging)</span>
+              </label>
+            </div>
+            <div class="col-md-6">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="sql_debug_mode" value="1" class="form-check-input" <?= $isOn('sql_debug_mode', '0') ? 'checked' : '' ?>>
+                <span class="form-check-label">SQL Debug Mode</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+    <div class="card-footer d-flex justify-content-between align-items-center">
+      <span class="small text-secondary">All 12 tabs submit together — switch freely without losing edits.</span>
+      <button type="submit" class="btn btn-primary px-4">Save Changes</button>
+    </div>
+  </div>
+</form>
+
+<script>
+document.addEventListener('shown.bs.tab', function (ev) {
+  const k = ev.target && ev.target.getAttribute ? ev.target.getAttribute('data-tab-key') : '';
+  const hid = document.getElementById('bb-active-tab-input');
+  if (k && hid) hid.value = k;
+});
+</script>
 <?php
 $content = ob_get_clean();
 require base_path('templates/admin/layouts/main.php');

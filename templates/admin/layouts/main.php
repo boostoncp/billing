@@ -8,7 +8,7 @@
 /** @var string $content */
 ?>
 <!doctype html>
-<html lang="en" data-bs-theme="light">
+<html lang="en" data-bs-theme="light" data-default-theme="<?= e(\App\Core\Settings::get('default_theme', 'light')) ?>">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">

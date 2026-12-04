@@ -29,6 +29,16 @@ final class Auth
 
     public static function attemptAdminStatus(string $usernameOrEmail, string $password): string
     {
+        $maxAttempts = max(0, (int) Settings::get('admin_login_max_attempts', '5'));
+        $lockMins    = max(1, (int) Settings::get('admin_login_lockout_mins', '15'));
+        $rateKey     = 'auth:admin_fail:' . md5(client_ip());
+        if ($maxAttempts > 0) {
+            $failCount = (int) Cache::get($rateKey, 0);
+            if ($failCount >= $maxAttempts) {
+                return 'locked';
+            }
+        }
+
         $admin = Database::fetchOne(
             'SELECT a.id, a.role_id, a.username, a.email, a.password_hash, a.first_name, a.last_name, a.status, a.two_factor_secret, r.name AS role_name, r.permissions
              FROM admins a
@@ -37,13 +47,15 @@ final class Auth
             ['u1' => $usernameOrEmail, 'u2' => $usernameOrEmail]
         );
 
-        if (!$admin || $admin['status'] !== 'active') {
+        if (!$admin || $admin['status'] !== 'active' || !self::verifyPassword($password, (string) $admin['password_hash'])) {
+            if ($maxAttempts > 0) {
+                $failCount = (int) Cache::get($rateKey, 0) + 1;
+                Cache::set($rateKey, $failCount, $lockMins * 60);
+            }
             return 'fail';
         }
 
-        if (!self::verifyPassword($password, (string) $admin['password_hash'])) {
-            return 'fail';
-        }
+        Cache::forget($rateKey);
 
         if (!empty($admin['two_factor_secret'])) {
             $_SESSION['_booston_pending_2fa'] = [

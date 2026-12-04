@@ -45,6 +45,20 @@ ob_start();
     </form>
   </div>
 </div>
+
+<?php if (!empty($kbSuggestions)): ?>
+  <div class="card mt-3" style="max-width:720px;">
+    <div class="card-header fw-semibold small">Knowledgebase Suggestions</div>
+    <div class="list-group list-group-flush small">
+      <?php foreach ($kbSuggestions as $ka): ?>
+        <a href="<?= e(app_url('kb')) ?>" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center">
+          <span><?= e($ka['title']) ?></span>
+          <span class="text-secondary">&rarr;</span>
+        </a>
+      <?php endforeach; ?>
+    </div>
+  </div>
+<?php endif; ?>
 <?php
 $content = ob_get_clean();
 require \App\Core\Theme::clientLayoutPath();

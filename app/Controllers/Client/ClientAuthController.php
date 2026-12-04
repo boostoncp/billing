@@ -33,6 +33,11 @@ final class ClientAuthController
         $email    = trim((string) ($_POST['email'] ?? ''));
         $password = (string) ($_POST['password'] ?? '');
 
+        if (!verify_captcha()) {
+            flash('error', 'CAPTCHA verification failed. Please try again.');
+            redirect(app_url('login'));
+        }
+
         if ($email === '' || $password === '') {
             flash('error', 'Invalid email or password.');
             redirect(app_url('login'));
@@ -113,8 +118,14 @@ final class ClientAuthController
         $phone = trim((string) ($_POST['phone'] ?? ''));
         $pass  = (string) ($_POST['password'] ?? '');
 
-        if ($first === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($pass) < 8) {
-            flash('error', 'First name, valid email, and password (8+ chars) are required.');
+        if (!verify_captcha()) {
+            flash('error', 'CAPTCHA verification failed. Please try again.');
+            redirect(app_url('register'));
+        }
+
+        $pwErr = check_password_policy($pass);
+        if ($first === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || $pwErr !== null) {
+            flash('error', $pwErr ?: 'First name and valid email are required.');
             redirect(app_url('register'));
         }
 
@@ -145,6 +156,10 @@ final class ClientAuthController
 
     public function showForgot(): void
     {
+        if (Settings::get('allow_client_pw_reset', '1') !== '1') {
+            flash('error', 'Self-service password reset is currently disabled. Contact support.');
+            redirect(app_url('login'));
+        }
         Theme::client('auth/forgot', [
             'pageTitle'   => 'Forgot Password',
             'companyName' => Settings::get('company_name', 'Booston Billing'),
@@ -155,6 +170,10 @@ final class ClientAuthController
 
     public function sendResetLink(): void
     {
+        if (Settings::get('allow_client_pw_reset', '1') !== '1') {
+            flash('error', 'Self-service password reset is currently disabled.');
+            redirect(app_url('login'));
+        }
         $email = trim((string) ($_POST['email'] ?? ''));
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             flash('error', 'Please enter a valid email address.');
@@ -213,8 +232,9 @@ final class ClientAuthController
             flash('error', 'Password reset link is invalid or has expired.');
             redirect(app_url('password/reset'));
         }
-        if (strlen($pass) < 8 || $pass !== $conf) {
-            flash('error', 'Password must be at least 8 characters and match confirmation.');
+        $pwErr = check_password_policy($pass);
+        if ($pwErr !== null || $pass !== $conf) {
+            flash('error', $pwErr ?: 'Password confirmation does not match.');
             redirect(app_url("password/reset/{$token}"));
         }
 

@@ -125,6 +125,27 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
           <hr class="my-2">
           <div class="d-flex justify-content-between fw-semibold fs-6 mb-3"><span>Total Due Today</span><span id="sum-total">$0.00</span></div>
 
+          <?php if (\App\Core\Settings::get('allow_order_notes', '1') === '1'): ?>
+            <div class="mb-3">
+              <label class="form-label small mb-1">Order Notes (optional)</label>
+              <textarea name="order_notes" rows="2" class="form-control form-control-sm" placeholder="Additional setup instructions..."></textarea>
+            </div>
+          <?php endif; ?>
+
+          <?php if (\App\Core\Settings::get('enable_tos', '0') === '1'): $tosUrl = trim(\App\Core\Settings::get('tos_url', '')); ?>
+            <label class="form-check mb-3 small">
+              <input type="checkbox" name="tos_agreed" value="1" class="form-check-input" required>
+              <span class="form-check-label">
+                I have read and agree to the
+                <?php if ($tosUrl !== ''): ?>
+                  <a href="<?= e($tosUrl) ?>" target="_blank" rel="noopener">Terms of Service</a>
+                <?php else: ?>
+                  Terms of Service
+                <?php endif; ?>
+              </span>
+            </label>
+          <?php endif; ?>
+
           <button type="submit" class="btn btn-primary w-100">Complete Order &rarr;</button>
         </div>
       </div>

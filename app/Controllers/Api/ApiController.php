@@ -6,6 +6,7 @@ namespace App\Controllers\Api;
 use App\Core\Auth;
 use App\Core\Cache;
 use App\Core\Database;
+use App\Core\Settings;
 use App\Services\ProvisioningService;
 
 /**
@@ -16,6 +17,13 @@ final class ApiController
 {
     public function handle(): void
     {
+        $allowedRaw = trim(Settings::get('api_allowed_ips', ''));
+        if ($allowedRaw !== '') {
+            $allowedIps = array_filter(array_map('trim', preg_split('/[\r\n,]+/', $allowedRaw) ?: []));
+            if (!empty($allowedIps) && !in_array(client_ip(), $allowedIps, true)) {
+                json_response(['result' => 'error', 'message' => 'API access denied for IP ' . client_ip() . '.'], 403);
+            }
+        }
         $rawJson = file_get_contents('php://input');
         $body    = ($rawJson !== false && $rawJson !== '') ? (json_decode($rawJson, true) ?: []) : [];
         $input   = array_merge($_POST, $body);

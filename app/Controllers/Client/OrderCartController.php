@@ -71,6 +71,7 @@ final class OrderCartController
         $client = Auth::client();
         $taxRule = $this->resolveTaxRule($client ? (int) $client['id'] : 0);
         $activeGateways = $this->activeGateways();
+        $addonsList = Settings::get('enable_cart_recommendations', '1') === '1' ? $addons : [];
 
         Theme::orderform('checkout', [
             'pageTitle'     => 'Configure & Checkout — ' . $product['name'],
@@ -78,7 +79,7 @@ final class OrderCartController
             'product'       => $product,
             'client'        => $client,
             'configOptions' => $configOptions,
-            'addons'        => $addons,
+            'addons'        => $addonsList,
             'taxRule'       => $taxRule,
             'gateways'      => $activeGateways,
             'error'         => flash('error'),
@@ -112,6 +113,9 @@ final class OrderCartController
 
     private function resolveTaxRule(int $clientId): array
     {
+        if (Settings::get('enable_invoice_tax', '1') !== '1') {
+            return ['name' => 'Tax', 'rate' => 0.0];
+        }
         $country = '';
         if ($clientId > 0) {
             $cl = Database::fetchOne('SELECT country, tax_exempt FROM clients WHERE id = :id LIMIT 1', ['id' => $clientId]);
@@ -157,6 +161,22 @@ final class OrderCartController
             redirect(app_url('cart'));
         }
 
+        if (Settings::get('enable_tos', '0') === '1' && empty($_POST['tos_agreed'])) {
+            flash('error', 'You must accept the Terms of Service before completing your order.');
+            redirect(app_url("cart/configure/{$pid}"));
+        }
+
+        if (Settings::get('block_existing_domains', '0') === '1' && $domain !== '') {
+            $existsDom = Database::fetchColumn(
+                "SELECT id FROM hosting_services WHERE LOWER(domain) = :d AND status IN ('Active','Pending') LIMIT 1",
+                ['d' => strtolower($domain)]
+            );
+            if ($existsDom) {
+                flash('error', 'That domain is already registered in an active service on our system.');
+                redirect(app_url("cart/configure/{$pid}"));
+            }
+        }
+
         $client = Auth::client();
         $clientId = $client ? (int) $client['id'] : 0;
 
@@ -165,8 +185,9 @@ final class OrderCartController
             $last  = trim((string) ($_POST['last_name'] ?? ''));
             $email = trim((string) ($_POST['email'] ?? ''));
             $pass  = (string) ($_POST['password'] ?? '');
-            if ($first === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($pass) < 8) {
-                flash('error', 'Please log in or provide valid registration details (8+ char password).');
+            $pwErr = check_password_policy($pass);
+            if ($first === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || $pwErr !== null) {
+                flash('error', $pwErr ?: 'Please log in or provide valid registration details.');
                 redirect(app_url("cart/configure/{$pid}"));
             }
             if (Database::fetchColumn('SELECT id FROM clients WHERE email = :e LIMIT 1', ['e' => $email])) {
@@ -245,12 +266,14 @@ final class OrderCartController
 
         $orderNum = (string) random_int(10000000, 99999999);
         $dueDate  = date('Y-m-d', strtotime($cycle === 'Annually' ? '+1 year' : '+1 month'));
+        $invDueDays = max(0, (int) Settings::get('invoice_due_days', '7'));
+        $orderNotes = trim((string) ($_POST['order_notes'] ?? ''));
 
-        $invoiceId = Database::transaction(static function () use ($clientId, $pid, $domain, $cycle, $gateway, $promo, $discountedProduct, $subtotal, $taxAmt, $taxRate, $finalAmount, $orderNum, $dueDate, $product, $extraItems): int {
+        $invoiceId = Database::transaction(static function () use ($clientId, $pid, $domain, $cycle, $gateway, $promo, $discountedProduct, $subtotal, $taxAmt, $taxRate, $finalAmount, $orderNum, $dueDate, $invDueDays, $orderNotes, $product, $extraItems): int {
             Database::execute(
                 'INSERT INTO invoices (client_id, date_created, due_date, subtotal, tax, tax_rate, total, payment_method, status)
-                 VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 7 DAY), :sub, :tax, :tr, :tot, :pm, :st)',
-                ['cid' => $clientId, 'sub' => $subtotal, 'tax' => $taxAmt, 'tr' => $taxRate, 'tot' => $finalAmount, 'pm' => $gateway, 'st' => $finalAmount <= 0 ? 'Paid' : 'Unpaid']
+                 VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL :dueDays DAY), :sub, :tax, :tr, :tot, :pm, :st)',
+                ['cid' => $clientId, 'dueDays' => $invDueDays, 'sub' => $subtotal, 'tax' => $taxAmt, 'tr' => $taxRate, 'tot' => $finalAmount, 'pm' => $gateway, 'st' => $finalAmount <= 0 ? 'Paid' : 'Unpaid']
             );
             $invId = (int) Database::lastInsertId();
             $invNum = 'INV-' . str_pad((string) $invId, 5, '0', STR_PAD_LEFT);
@@ -294,12 +317,23 @@ final class OrderCartController
             ProvisioningService::provisionPaidInvoice($invoiceId);
         }
         $invNum = 'INV-' . str_pad((string) $invoiceId, 5, '0', STR_PAD_LEFT);
+        if ($orderNotes !== '') {
+            Database::execute(
+                'INSERT INTO activity_logs (client_id, description, ip_address, created_at) VALUES (:cid, :d, :ip, NOW())',
+                ['cid' => $clientId, 'd' => "Order #{$orderNum} notes: " . substr($orderNotes, 0, 420), 'ip' => client_ip()]
+            );
+        }
         MailerService::sendTemplate('Invoice Created', $clientId, [
             'invoice_num' => $invNum,
             'total'       => format_currency($finalAmount),
-            'due_date'    => date('Y-m-d', strtotime('+7 days')),
+            'due_date'    => format_date(date('Y-m-d', strtotime("+{$invDueDays} days")), true),
             'invoice_url' => app_url("client/invoices/{$invoiceId}"),
         ]);
+        $redirMode = Settings::get('auto_redirect_checkout', 'invoice');
+        if ($redirMode === 'complete') {
+            flash('success', "Order #{$orderNum} placed successfully!");
+            redirect(app_url("client/invoices/{$invoiceId}"));
+        }
         redirect(app_url("client/invoices/{$invoiceId}"));
     }
 }

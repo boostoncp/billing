@@ -63,5 +63,29 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
 \App\Core\Cache::init($config['redis'] ?? [], base_path('storage/cache'));
 \App\Core\Database::connect($config['db'] ?? []);
 \App\Core\SchemaSync::ensure();
-\App\Core\WhmcsBridge::boot();
+
+$charset = \App\Core\Settings::get('charset', 'UTF-8');
+if ($charset !== '') {
+    @ini_set('default_charset', $charset);
+}
+if (\App\Core\Settings::get('display_errors', '0') === '1') {
+    @ini_set('display_errors', '1');
+    error_reporting(E_ALL);
+} else {
+    @ini_set('display_errors', '0');
+}
+
+if (isset($_GET['aff']) && ctype_digit((string) $_GET['aff']) && (int) $_GET['aff'] > 0 && \App\Core\Settings::get('affiliate_enabled', '1') === '1' && !headers_sent()) {
+    $cookieDays = max(1, (int) \App\Core\Settings::get('affiliate_cookie_days', '90'));
+    setcookie('bb_aff', (string) ((int) $_GET['aff']), [
+        'expires'  => time() + ($cookieDays * 86400),
+        'path'     => '/',
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
+
+if (\App\Core\Settings::get('whmcs_bridge_enabled', '1') !== '0') {
+    \App\Core\WhmcsBridge::boot();
+}
 \App\Core\HookEngine::loadAll();

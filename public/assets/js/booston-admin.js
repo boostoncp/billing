@@ -12,11 +12,12 @@
     }
   }
 
-  const savedTheme = localStorage.getItem(THEME_KEY) || 'light';
+  const defaultTheme = document.documentElement.dataset.defaultTheme === 'dark' ? 'dark' : 'light';
+  const savedTheme = localStorage.getItem(THEME_KEY) || defaultTheme;
   applyTheme(savedTheme);
 
   document.addEventListener('DOMContentLoaded', function () {
-    applyTheme(localStorage.getItem(THEME_KEY) || 'light');
+    applyTheme(localStorage.getItem(THEME_KEY) || defaultTheme);
     const themeBtn = document.getElementById('bb-theme-toggle');
     if (themeBtn) {
       themeBtn.addEventListener('click', function () {

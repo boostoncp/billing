@@ -153,11 +153,15 @@ final class MailerService
     {
         $headers = [
             'MIME-Version: 1.0',
-            'Content-Type: text/html; charset=UTF-8',
+            'Content-Type: text/html; charset=' . (Settings::get('mail_encoding', 'UTF-8') ?: 'UTF-8'),
             'From: ' . mb_encode_mimeheader($fromName, 'UTF-8') . " <{$fromEmail}>",
             'Reply-To: ' . $fromEmail,
             'X-Mailer: BoostonBilling/1.0',
         ];
+        $bccList = self::bccAddresses();
+        if (!empty($bccList)) {
+            $headers[] = 'Bcc: ' . implode(', ', $bccList);
+        }
 
         $ok = @mail($toEmail, mb_encode_mimeheader($subject, 'UTF-8'), $htmlBody, implode("\r\n", $headers));
         if (!$ok) {
@@ -270,7 +274,15 @@ final class MailerService
             }
         }
 
-        if (!$cmd("MAIL FROM:<{$fromEmail}>", [250]) || !$cmd("RCPT TO:<{$toEmail}>", [250, 251]) || !$cmd('DATA', [354])) {
+        $bccList = self::bccAddresses();
+        if (!$cmd("MAIL FROM:<{$fromEmail}>", [250]) || !$cmd("RCPT TO:<{$toEmail}>", [250, 251])) {
+            fclose($fp);
+            return false;
+        }
+        foreach ($bccList as $bccAddr) {
+            $cmd("RCPT TO:<{$bccAddr}>", [250, 251]);
+        }
+        if (!$cmd('DATA', [354])) {
             fclose($fp);
             return false;
         }
@@ -286,7 +298,7 @@ final class MailerService
             "Subject: {$encodedSubj}",
             'Message-ID: <' . bin2hex(random_bytes(8)) . "@{$msgIdHost}>",
             'MIME-Version: 1.0',
-            'Content-Type: text/html; charset=UTF-8',
+            'Content-Type: text/html; charset=' . (Settings::get('mail_encoding', 'UTF-8') ?: 'UTF-8'),
             'Content-Transfer-Encoding: base64',
             'X-Mailer: BoostonBilling/1.0',
         ];
@@ -307,6 +319,22 @@ final class MailerService
         return true;
     }
 
+    private static function bccAddresses(): array
+    {
+        $raw = Settings::get('mail_bcc', '');
+        if (trim($raw) === '') {
+            return [];
+        }
+        $out = [];
+        foreach (explode(',', $raw) as $part) {
+            $addr = trim($part);
+            if (filter_var($addr, FILTER_VALIDATE_EMAIL)) {
+                $out[] = $addr;
+            }
+        }
+        return array_values(array_unique($out));
+    }
+
     private static function wrapHtml(string $body, string $company, string $subject): string
     {
         if (stripos($body, '<html') !== false || stripos($body, '<!doctype') !== false) {
@@ -314,11 +342,24 @@ final class MailerService
         }
         $safeCo = htmlspecialchars($company, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $safeSub = htmlspecialchars($subject, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $logoUrl = trim(Settings::get('logo_url', ''));
+        $headerCustom = trim(Settings::get('mail_header_html', ''));
+        $footerCustom = trim(Settings::get('mail_footer_html', ''));
+        $sig = trim(Settings::get('mail_signature', ''));
+
+        $headerBlock = $headerCustom !== ''
+            ? $headerCustom
+            : ($logoUrl !== '' && filter_var($logoUrl, FILTER_VALIDATE_URL)
+                ? '<img src="' . htmlspecialchars($logoUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" alt="' . $safeCo . '" style="max-height:36px;width:auto;display:block;">'
+                : $safeCo);
+        $sigBlock = $sig !== '' ? '<div style="margin-top:18px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:13px;color:#475569;">' . nl2br(htmlspecialchars($sig, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) . '</div>' : '';
+        $footerBlock = $footerCustom !== '' ? $footerCustom : ('Sent by ' . $safeCo);
+
         return '<!doctype html><html><body style="margin:0;padding:24px;background:#f4f6f9;font-family:Inter,Arial,sans-serif;color:#1e293b;">'
             . '<div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">'
-            . '<div style="background:#0f2c59;color:#ffffff;padding:18px 24px;font-size:17px;font-weight:600;">' . $safeCo . '</div>'
-            . '<div style="padding:24px;line-height:1.6;font-size:14px;"><h2 style="margin:0 0 14px;font-size:16px;color:#0f2c59;">' . $safeSub . '</h2>' . $body . '</div>'
-            . '<div style="padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">Sent by ' . $safeCo . '</div>'
+            . '<div style="background:#0f2c59;color:#ffffff;padding:18px 24px;font-size:17px;font-weight:600;">' . $headerBlock . '</div>'
+            . '<div style="padding:24px;line-height:1.6;font-size:14px;"><h2 style="margin:0 0 14px;font-size:16px;color:#0f2c59;">' . $safeSub . '</h2>' . $body . $sigBlock . '</div>'
+            . '<div style="padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">' . $footerBlock . '</div>'
             . '</div></body></html>';
     }
 }

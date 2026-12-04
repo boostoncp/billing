@@ -37,6 +37,29 @@ final class Router
         $method = strtoupper($method);
         $path = '/' . trim($uriPath, '/');
 
+        if (
+            Settings::get('maintenance_mode', '0') === '1'
+            && !str_starts_with($path, '/admin')
+            && !str_starts_with($path, '/api/')
+            && !str_starts_with($path, '/gateway/callback/')
+            && !str_starts_with($path, '/modules/gateways/callback/')
+            && !Auth::checkAdmin()
+        ) {
+            $redir = trim(Settings::get('maintenance_redirect_url', ''));
+            if ($redir !== '' && filter_var($redir, FILTER_VALIDATE_URL)) {
+                redirect($redir, 302);
+            }
+            http_response_code(503);
+            header('Retry-After: 1800');
+            $co = e(Settings::get('company_name', 'Booston Billing'));
+            $msg = nl2br(e(Settings::get('maintenance_message', 'We are currently performing scheduled maintenance. Please check back shortly.')));
+            echo "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Maintenance — {$co}</title>"
+                . "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#f8fafc;font-family:Inter,system-ui,sans-serif;padding:24px}"
+                . ".box{max-width:520px;background:#1e293b;border:1px solid #334155;border-radius:10px;padding:32px;text-align:center}h1{margin:0 0 12px;font-size:20px}p{margin:0;color:#cbd5e1;font-size:14px;line-height:1.6}</style>"
+                . "</head><body><div class=\"box\"><h1>{$co} — Scheduled Maintenance</h1><p>{$msg}</p></div></body></html>";
+            exit;
+        }
+
         foreach ($this->routes as $route) {
             if ($route['method'] !== $method) {
                 continue;

@@ -60,31 +60,119 @@ final class SetupController
     public function general(): void
     {
         $admin = Auth::requireAdmin();
+        $tabs = [
+            'general'      => 'General',
+            'localisation' => 'Localisation',
+            'ordering'     => 'Ordering',
+            'domains'      => 'Domains',
+            'mail'         => 'Mail',
+            'support'      => 'Support',
+            'invoices'     => 'Invoices',
+            'credit'       => 'Credit',
+            'affiliates'   => 'Affiliates',
+            'security'     => 'Security',
+            'social'       => 'Social',
+            'other'        => 'Other',
+        ];
+        $activeTab = (string) ($_GET['tab'] ?? 'general');
+        if (!array_key_exists($activeTab, $tabs)) {
+            $activeTab = 'general';
+        }
         view('admin/setup/general', [
             'pageTitle'      => 'General Settings',
             'admin'          => $admin,
             'companyName'    => Settings::get('company_name', 'Booston Billing'),
             'version'        => Settings::get('version', '1.0.0'),
             'cacheDriver'    => Cache::driver(),
+            'tabs'           => $tabs,
+            'activeTab'      => $activeTab,
             'settings'       => Settings::all(),
             'frontendThemes' => Theme::listAvailable('frontend') ?: ['default'],
             'clientThemes'   => Theme::listAvailable('client') ?: ['booston-default'],
             'orderForms'     => Theme::listAvailable('orderform') ?: ['standard_cart'],
             'success'        => flash('success'),
+            'error'          => flash('error'),
         ]);
     }
 
     public function saveGeneral(): void
     {
         Auth::requireAdmin();
-        $keys = ['company_name', 'system_url', 'system_email', 'default_theme', 'frontend_theme', 'client_theme', 'orderform_template'];
-        foreach ($keys as $k) {
+        $textKeys = [
+            // General
+            'company_name', 'system_email', 'domain', 'logo_url', 'system_url', 'pay_to_text',
+            'frontend_theme', 'client_theme', 'default_theme', 'records_per_page',
+            'maintenance_message', 'maintenance_redirect_url',
+            // Localisation
+            'charset', 'date_format', 'client_date_format', 'default_country', 'default_language',
+            // Ordering
+            'orderform_template', 'tos_url', 'auto_redirect_checkout',
+            // Domains
+            'default_ns1', 'default_ns2', 'default_ns3', 'default_ns4',
+            // Mail
+            'mail_driver', 'mail_encoding', 'smtp_from_name', 'smtp_from_email', 'mail_bcc',
+            'mail_signature', 'mail_header_html', 'mail_footer_html',
+            // Support
+            'support_ticket_mask', 'ticket_allowed_extensions',
+            // Invoices
+            'cron_invoice_days', 'invoice_due_days', 'invoice_start_number',
+            'sequential_paid_format', 'sequential_paid_next', 'pdf_paper_size',
+            'late_fee_type', 'late_fee_amount', 'late_fee_days',
+            // Credit
+            'credit_min_deposit', 'credit_max_deposit', 'credit_max_balance',
+            // Affiliates
+            'affiliate_commission_pct', 'affiliate_bonus_deposit', 'affiliate_min_payout',
+            'affiliate_cookie_days', 'affiliate_delay_days',
+            // Security
+            'captcha_type', 'captcha_site_key', 'password_min_length',
+            'admin_login_max_attempts', 'admin_login_lockout_mins', 'api_allowed_ips',
+            // Social
+            'social_twitter', 'social_facebook', 'social_linkedin', 'social_youtube', 'ga_measurement_id',
+        ];
+        foreach ($textKeys as $k) {
             if (isset($_POST[$k])) {
                 Settings::set($k, trim((string) $_POST[$k]));
             }
         }
-        flash('success', 'General settings & modular themes saved.');
-        redirect(admin_url('setup/general'));
+
+        $boolKeys = [
+            'maintenance_mode',
+            'enable_language_menu', 'phone_cc_input',
+            'enable_tos', 'allow_order_notes', 'block_existing_domains', 'only_auto_provision_existing', 'enable_cart_recommendations',
+            'allow_domain_register', 'allow_domain_transfer', 'allow_own_domain', 'allow_idn_domains',
+            'auto_renew_on_payment', 'domain_sync_enabled', 'domain_sync_next_due',
+            'ticket_client_only', 'show_closed_tickets', 'kb_suggest_on_ticket', 'ticket_rating_enabled', 'ticket_email_all_replies',
+            'continuous_invoice_gen', 'sequential_paid_numbering', 'enable_invoice_tax',
+            'credit_enabled', 'credit_require_active_order',
+            'affiliate_enabled',
+            'password_require_strong', 'allow_client_pw_reset',
+            'allow_client_email_change', 'allow_client_contacts', 'allow_client_cancel',
+            'marketing_emails_optin', 'display_errors', 'sql_debug_mode', 'whmcs_bridge_enabled',
+        ];
+        foreach ($boolKeys as $bk) {
+            Settings::set($bk, !empty($_POST[$bk]) ? '1' : '0');
+        }
+
+        $captchaSecret = trim((string) ($_POST['captcha_secret_key'] ?? ''));
+        if ($captchaSecret !== '') {
+            $enc = (defined('APP_KEY') && APP_KEY !== '') ? Crypto::encrypt($captchaSecret, APP_KEY) : $captchaSecret;
+            Settings::set('captcha_secret_key_enc', $enc);
+        }
+
+        $startNum = (int) ($_POST['invoice_start_number'] ?? 0);
+        if ($startNum > 1) {
+            $maxId = (int) Database::fetchColumn('SELECT COALESCE(MAX(id), 0) FROM invoices');
+            if ($startNum > $maxId) {
+                try {
+                    Database::execute('ALTER TABLE invoices AUTO_INCREMENT = ' . $startNum);
+                } catch (\Throwable) {
+                }
+            }
+        }
+
+        $activeTab = preg_replace('/[^a-z]/', '', (string) ($_POST['_active_tab'] ?? 'general')) ?: 'general';
+        flash('success', 'General settings saved successfully.');
+        redirect(admin_url('setup/general?tab=' . $activeTab));
     }
 
     public function mail(): void

@@ -15,9 +15,13 @@ ob_start();
     <form method="post" action="<?= e(app_url('client/add-funds')) ?>">
       <?= \App\Core\Csrf::field() ?>
       <div class="mb-3">
+        <?php
+        $minDep = max(0.01, (float) \App\Core\Settings::get('credit_min_deposit', '1.00'));
+        $maxDep = max($minDep, (float) \App\Core\Settings::get('credit_max_deposit', '5000.00'));
+        ?>
         <label class="form-label">Amount to Add</label>
-        <input type="number" step="0.01" min="1" name="amount" class="form-control" value="10.00" required>
-        <div class="form-text">An invoice will be generated for immediate payment.</div>
+        <input type="number" step="0.01" min="<?= e(number_format($minDep, 2, '.', '')) ?>" max="<?= e(number_format($maxDep, 2, '.', '')) ?>" name="amount" class="form-control" value="<?= e(number_format(max($minDep, 10.0), 2, '.', '')) ?>" required>
+        <div class="form-text">Allowed: <?= e(format_currency($minDep)) ?> – <?= e(format_currency($maxDep)) ?>. An invoice will be generated for immediate payment.</div>
       </div>
       <div class="mb-3">
         <label class="form-label">Payment Method</label>

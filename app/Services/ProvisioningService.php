@@ -6,6 +6,7 @@ namespace App\Services;
 use App\Core\Crypto;
 use App\Core\Database;
 use App\Core\HookEngine;
+use App\Core\Settings;
 use App\Core\WhmcsBridge;
 
 /**
@@ -45,6 +46,14 @@ final class ProvisioningService
 
     public static function provisionPaidInvoice(int $invoiceId): void
     {
+        if (Settings::get('sequential_paid_numbering', '0') === '1') {
+            $seq = max(1, (int) Settings::get('sequential_paid_next', '1'));
+            $fmt = trim(Settings::get('sequential_paid_format', 'INV-{NUMBER}')) ?: 'INV-{NUMBER}';
+            $paidNum = str_replace('{NUMBER}', str_pad((string) $seq, 5, '0', STR_PAD_LEFT), $fmt);
+            Database::execute('UPDATE invoices SET invoice_num = :num WHERE id = :id', ['num' => $paidNum, 'id' => $invoiceId]);
+            Settings::set('sequential_paid_next', (string) ($seq + 1));
+        }
+
         $items = Database::fetchAll(
             "SELECT ii.rel_id, hs.status AS svc_status, hs.order_id, p.auto_setup
              FROM invoice_items ii
@@ -59,6 +68,16 @@ final class ProvisioningService
                 if (!empty($res['ok']) && !empty($it['order_id'])) {
                     Database::execute("UPDATE orders SET status = 'Active' WHERE id = :oid", ['oid' => (int) $it['order_id']]);
                 }
+            }
+        }
+
+        if (Settings::get('auto_renew_on_payment', '1') === '1') {
+            $domItems = Database::fetchAll(
+                "SELECT d.* FROM invoice_items ii INNER JOIN domains d ON d.id = ii.rel_id WHERE ii.invoice_id = :iid AND ii.rel_type = 'Domain' AND ii.rel_id > 0",
+                ['iid' => $invoiceId]
+            );
+            foreach ($domItems as $dRow) {
+                ModuleLoader::runRegistrarAction($dRow, 'RenewDomain');
             }
         }
     }
