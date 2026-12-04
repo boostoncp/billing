@@ -25,7 +25,7 @@ ob_start();
         <div class="bb-stat-value"><?= (int) ($stats['tickets_waiting'] ?? 0) ?></div>
         <div class="bb-stat-label">Tickets Waiting</div>
       </div>
-      <div class="bb-stat-icon"><i class="bi bi-chat-left-text"></i></div>
+      <div class="bb-stat-icon bb-icon-orange"><i class="bi bi-chat-left-text"></i></div>
     </a>
   </div>
   <div class="col-12 col-sm-6 col-xl-3">
@@ -34,7 +34,7 @@ ob_start();
         <div class="bb-stat-value">0</div>
         <div class="bb-stat-label">Pending Cancellations</div>
       </div>
-      <div class="bb-stat-icon"><i class="bi bi-x-circle"></i></div>
+      <div class="bb-stat-icon bb-icon-red"><i class="bi bi-x-circle"></i></div>
     </a>
   </div>
   <div class="col-12 col-sm-6 col-xl-3">
@@ -43,7 +43,7 @@ ob_start();
         <div class="bb-stat-value">0</div>
         <div class="bb-stat-label">Pending Module Actions</div>
       </div>
-      <div class="bb-stat-icon"><i class="bi bi-hdd-stack"></i></div>
+      <div class="bb-stat-icon bb-icon-green"><i class="bi bi-hdd-stack"></i></div>
     </a>
   </div>
 </div>
