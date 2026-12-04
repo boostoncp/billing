@@ -298,9 +298,15 @@ final class ClientsController
         $country     = strtoupper(substr(trim((string) ($_POST['country'] ?? 'BD')), 0, 2));
         $status      = in_array($_POST['status'] ?? 'Active', ['Active', 'Inactive', 'Closed'], true) ? (string) $_POST['status'] : 'Active';
         $credit      = (float) ($_POST['credit'] ?? 0);
+        $newPassword = (string) ($_POST['new_password'] ?? '');
 
         if ($firstName === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
             flash('error', 'First name and valid email are required.');
+            redirect(admin_url("clients/{$clientId}?tab=profile"));
+        }
+
+        if ($newPassword !== '' && strlen($newPassword) < 6) {
+            flash('error', 'New password must be at least 6 characters.');
             redirect(admin_url("clients/{$clientId}?tab=profile"));
         }
 
@@ -313,6 +319,13 @@ final class ClientsController
                 'status' => $status, 'cr' => $credit, 'id' => $clientId,
             ]
         );
+
+        if ($newPassword !== '') {
+            Database::execute(
+                'UPDATE clients SET password_hash = :pw WHERE id = :id',
+                ['pw' => Auth::hashPassword($newPassword), 'id' => $clientId]
+            );
+        }
 
         Database::execute(
             'INSERT INTO activity_logs (admin_id, client_id, description, ip_address, created_at) VALUES (:aid, :cid, :desc, :ip, NOW())',
@@ -377,6 +390,22 @@ final class ClientsController
             $next = (int) !$client['tax_exempt'];
             Database::execute('UPDATE clients SET tax_exempt = :t WHERE id = :id', ['t' => $next, 'id' => $clientId]);
             flash('success', 'Tax exempt setting updated.');
+        } elseif ($action === 'login_as_client') {
+            Auth::loginClientById($clientId);
+            redirect(app_url('client'));
+        } elseif ($action === 'change_password') {
+            $pw = (string) ($_POST['new_password'] ?? '');
+            if (strlen($pw) < 6) {
+                flash('error', 'Password must be at least 6 characters.');
+            } else {
+                Database::execute('UPDATE clients SET password_hash = :pw WHERE id = :id', ['pw' => Auth::hashPassword($pw), 'id' => $clientId]);
+                Database::execute(
+                    'INSERT INTO activity_logs (admin_id, client_id, description, ip_address, created_at) VALUES (:aid, :cid, :desc, :ip, NOW())',
+                    ['aid' => $admin['id'], 'cid' => $clientId, 'desc' => "Admin changed password for Client #{$clientId}", 'ip' => client_ip()]
+                );
+                flash('success', 'Client password updated.');
+            }
+            redirect(admin_url("clients/{$clientId}?tab=users"));
         } elseif ($action === 'activate_affiliate') {
             Database::execute('INSERT IGNORE INTO affiliates (client_id) VALUES (:cid)', ['cid' => $clientId]);
             flash('success', 'Client activated as affiliate.');

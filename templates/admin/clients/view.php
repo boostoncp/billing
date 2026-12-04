@@ -116,6 +116,9 @@ $cid = (int) $client['id'];
           <a href="<?= e(admin_url("clients/{$cid}?tab=tickets")) ?>" class="text-decoration-none"><i class="bi bi-chat-left-text me-1"></i>View all Support Tickets</a>
           <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>" class="m-0">
             <?= \App\Core\Csrf::field() ?>
+            <div class="mb-1">
+              <button type="submit" name="action" value="login_as_client" class="btn btn-link btn-sm p-0 text-decoration-none"><i class="bi bi-box-arrow-in-right me-1"></i>Login as Client</button>
+            </div>
             <?php if (empty($summaryStats['is_affiliate'])): ?>
               <button type="submit" name="action" value="activate_affiliate" class="btn btn-link btn-sm p-0 text-decoration-none"><i class="bi bi-share me-1"></i>Activate as Affiliate</button>
             <?php else: ?>
@@ -169,6 +172,10 @@ $cid = (int) $client['id'];
               <?php endforeach; ?>
             </select>
           </div>
+          <div class="col-md-6">
+            <label class="form-label">New Password (leave blank to keep current)</label>
+            <input type="password" name="new_password" class="form-control" minlength="6" placeholder="Enter new client password...">
+          </div>
         </div>
         <div class="mt-4 d-flex justify-content-end"><button type="submit" class="btn btn-primary">Save Changes</button></div>
       </form>
@@ -176,15 +183,35 @@ $cid = (int) $client['id'];
   </div>
 
 <?php elseif ($activeTab === 'users'): ?>
-  <div class="card">
-    <div class="card-header"><h3 class="card-title">Associated Users</h3></div>
-    <div class="table-responsive">
-      <table class="table table-sm mb-0">
-        <thead><tr><th>Name</th><th>Email Address</th><th>Role</th><th>Last Login</th></tr></thead>
-        <tbody>
-          <tr><td><?= e($client['first_name'] . ' ' . $client['last_name']) ?></td><td><?= e($client['email']) ?></td><td><span class="badge bg-success-lt">Owner</span></td><td><?= e($client['last_login_at'] ?: 'Never') ?></td></tr>
-        </tbody>
-      </table>
+  <div class="row g-3">
+    <div class="col-lg-7">
+      <div class="card">
+        <div class="card-header"><h3 class="card-title">Associated Users</h3></div>
+        <div class="table-responsive">
+          <table class="table table-sm mb-0">
+            <thead><tr><th>Name</th><th>Email Address</th><th>Role</th><th>Last Login</th></tr></thead>
+            <tbody>
+              <tr><td><?= e($client['first_name'] . ' ' . $client['last_name']) ?></td><td><?= e($client['email']) ?></td><td><span class="badge bg-success-lt">Owner</span></td><td><?= e($client['last_login_at'] ?: 'Never') ?></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-5">
+      <div class="card">
+        <div class="card-header"><h3 class="card-title">Change Client Password</h3></div>
+        <div class="card-body">
+          <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>">
+            <?= \App\Core\Csrf::field() ?>
+            <input type="hidden" name="action" value="change_password">
+            <div class="mb-3">
+              <label class="form-label">New Password (min 6 chars)</label>
+              <input type="password" name="new_password" class="form-control form-control-sm" minlength="6" required>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Update Password</button>
+          </form>
+        </div>
+      </div>
     </div>
   </div>
 
