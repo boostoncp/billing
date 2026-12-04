@@ -437,12 +437,12 @@ final class AutomationService
             $closingTickets = Database::fetchAll(
                 "SELECT id, tid, client_id, subject FROM tickets
                  WHERE status = 'Answered'
-                   AND updated_at <= DATE_SUB(NOW(), INTERVAL :days DAY)
+                   AND COALESCE(last_reply_at, created_at) <= DATE_SUB(NOW(), INTERVAL :days DAY)
                  LIMIT 50",
                 ['days' => $closeTicketDays]
             );
             foreach ($closingTickets as $ct) {
-                Database::execute("UPDATE tickets SET status = 'Closed', updated_at = NOW() WHERE id = :id", ['id' => (int) $ct['id']]);
+                Database::execute("UPDATE tickets SET status = 'Closed' WHERE id = :id", ['id' => (int) $ct['id']]);
                 $stats['tickets_closed']++;
                 if ($sendEmails && !empty($ct['client_id'])) {
                     if (MailerService::sendTemplate('Support Ticket Auto Close Notification', (int) $ct['client_id'], [

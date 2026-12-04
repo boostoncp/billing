@@ -311,7 +311,6 @@ final class ExtrasController
             ]);
             $raw = curl_exec($ch);
             $err = curl_error($ch);
-            curl_close($ch);
 
             $json = is_string($raw) ? json_decode($raw, true) : null;
             if (!is_array($json) || strtoupper((string) ($json['status'] ?? '')) !== 'SUCCESS' || !is_array($json['pricing'] ?? null)) {

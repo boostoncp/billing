@@ -444,7 +444,6 @@ if (!function_exists('verify_captcha')) {
                     CURLOPT_TIMEOUT        => 8,
                 ]);
                 $raw = curl_exec($ch);
-                curl_close($ch);
             }
         }
         if (!is_string($raw) || $raw === '') {

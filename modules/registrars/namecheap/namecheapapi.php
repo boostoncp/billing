@@ -204,8 +204,6 @@ class NamecheapRegistrarApi
             curl_setopt($ch, CURLOPT_FOLLOWLOCATION, 1);
             $this->_response = curl_exec($ch);
             $curl_error = curl_error($ch);
-
-            curl_close($ch);
         }
         
         // if we didn't get a response from curl, or curl had encountered an error, do it through fsockopen.

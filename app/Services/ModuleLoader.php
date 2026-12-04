@@ -525,7 +525,6 @@ final class ModuleLoader
                 curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15]);
                 $raw = curl_exec($ch);
                 $err = curl_error($ch);
-                curl_close($ch);
                 if (!is_string($raw) || $raw === '') {
                     return ['ok' => false, 'message' => 'NameSilo connection failed: ' . ($err ?: 'Empty response')];
                 }

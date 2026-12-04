@@ -33,19 +33,20 @@ ob_start();
         </div>
 
         <div class="mt-3">
-          <label class="form-label fw-medium mb-1">CLI Crontab Command (Recommended — Every 5 Mins)</label>
-          <input type="text" class="form-control form-control-sm font-monospace" readonly value="*/5 * * * * php <?= e($cronPath) ?> >/dev/null 2>&1">
+          <label class="form-label fw-medium mb-1">CLI Crontab Command (Use full PHP binary e.g. <code>/usr/bin/php</code> or <code>/usr/bin/php8.2</code>)</label>
+          <input type="text" class="form-control form-control-sm font-monospace" readonly value="*/5 * * * * /usr/bin/php <?= e($cronPath) ?> >/dev/null 2>&1">
         </div>
 
         <div class="mt-3">
           <div class="d-flex justify-content-between align-items-center mb-1">
-            <label class="form-label fw-medium mb-0">Web URL Cron (aaPanel / Shared Hosting)</label>
+            <label class="form-label fw-medium mb-0">Panel / Web Cron Command (Works even if <code>php</code> is not in PATH)</label>
             <form method="post" action="<?= e(admin_url('utilities/automation/settings')) ?>" class="m-0">
               <?= \App\Core\Csrf::field() ?>
               <button type="submit" name="action" value="regen_key" class="btn btn-link btn-sm p-0 text-decoration-none" style="font-size:11px;">Regenerate Key</button>
             </form>
           </div>
-          <input type="text" class="form-control form-control-sm font-monospace" readonly value="<?= e($cronWebUrl ?? '') ?>">
+          <input type="text" class="form-control form-control-sm font-monospace mb-1" readonly value='curl -fsS "<?= e($cronWebUrl ?? '') ?>" >/dev/null 2>&1'>
+          <div class="text-secondary" style="font-size:11px;">Direct URL: <code><?= e($cronWebUrl ?? '') ?></code></div>
         </div>
       </div>
     </div>
