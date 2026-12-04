@@ -129,16 +129,19 @@ $presets = [
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  function presetOptionsHtml(currentUrl) {
-    let matched = false;
+  function isPresetUrl(url) {
+    return url !== '' && Object.prototype.hasOwnProperty.call(presets, url);
+  }
+
+  function presetOptionsHtml(currentUrl, isCustom) {
     let html = '';
     for (const [val, label] of Object.entries(presets)) {
       if (val === '') continue;
-      const sel = (currentUrl === val) ? 'selected' : '';
-      if (sel) matched = true;
+      const sel = (!isCustom && currentUrl === val) ? 'selected' : '';
       html += `<option value="${esc(val)}" ${sel}>${esc(label)}</option>`;
     }
-    return `<option value="" ${!matched ? 'selected' : ''}>Custom URL...</option>` + html;
+    html += `<option value="__custom__" ${isCustom ? 'selected' : ''}>Custom Link...</option>`;
+    return html;
   }
 
   function renderPreview() {
@@ -168,25 +171,29 @@ $presets = [
     }
 
     listEl.innerHTML = items.map((it, pIdx) => {
-      const childrenHtml = (it.children || []).map((ch, cIdx) => `
+      const pCustom = it.customMode !== undefined ? !!it.customMode : !isPresetUrl(it.url);
+      const childrenHtml = (it.children || []).map((ch, cIdx) => {
+        const cCustom = ch.customMode !== undefined ? !!ch.customMode : !isPresetUrl(ch.url);
+        return `
         <div class="d-flex flex-wrap align-items-center gap-2 ps-3 ms-3 mt-2 pt-2 border-start border-2 border-primary-subtle">
           <div class="btn-group btn-group-sm">
             <button type="button" class="btn btn-outline-secondary py-0 px-1" data-act="sub-up" data-p="${pIdx}" data-c="${cIdx}" title="Move Up">&uarr;</button>
             <button type="button" class="btn btn-outline-secondary py-0 px-1" data-act="sub-down" data-p="${pIdx}" data-c="${cIdx}" title="Move Down">&darr;</button>
           </div>
           <span class="small text-secondary">&lfloor;</span>
-          <input type="text" class="form-control form-control-sm" style="width:180px;" placeholder="Submenu Label" value="${esc(ch.label)}" data-bind="sub-label" data-p="${pIdx}" data-c="${cIdx}">
-          <select class="form-select form-select-sm" style="width:190px;" data-bind="sub-preset" data-p="${pIdx}" data-c="${cIdx}">
-            ${presetOptionsHtml(ch.url)}
+          <input type="text" class="form-control form-control-sm" style="width:190px;" placeholder="Submenu Name" value="${esc(ch.label)}" data-bind="sub-label" data-p="${pIdx}" data-c="${cIdx}">
+          <select class="form-select form-select-sm" style="width:210px;" data-bind="sub-preset" data-p="${pIdx}" data-c="${cIdx}">
+            ${presetOptionsHtml(ch.url, cCustom)}
           </select>
-          <input type="text" class="form-control form-control-sm" style="width:200px;" placeholder="URL / path" value="${esc(ch.url)}" data-bind="sub-url" data-p="${pIdx}" data-c="${cIdx}">
+          <input type="text" class="form-control form-control-sm ${cCustom ? '' : 'd-none'}" style="width:220px;" placeholder="https://example.com" value="${esc(ch.url)}" data-bind="sub-url" data-p="${pIdx}" data-c="${cIdx}">
           <label class="form-check form-check-inline small mb-0">
             <input type="checkbox" class="form-check-input" ${ch.new_tab ? 'checked' : ''} data-bind="sub-tab" data-p="${pIdx}" data-c="${cIdx}">
             <span class="form-check-label">New Tab</span>
           </label>
           <button type="button" class="btn btn-sm btn-outline-danger ms-auto py-0 px-2" data-act="sub-del" data-p="${pIdx}" data-c="${cIdx}" title="Remove Submenu">&times;</button>
         </div>
-      `).join('');
+      `;
+      }).join('');
 
       return `
         <div class="border rounded p-2 mb-2 bg-body-tertiary">
@@ -195,12 +202,12 @@ $presets = [
               <button type="button" class="btn btn-outline-secondary" data-act="up" data-p="${pIdx}" title="Move Up">&uarr;</button>
               <button type="button" class="btn btn-outline-secondary" data-act="down" data-p="${pIdx}" title="Move Down">&darr;</button>
             </div>
-            <input type="text" class="form-control form-control-sm fw-medium" style="width:170px;" placeholder="Menu Label *" value="${esc(it.label)}" data-bind="label" data-p="${pIdx}" required>
-            <select class="form-select form-select-sm" style="width:190px;" data-bind="preset" data-p="${pIdx}">
-              ${presetOptionsHtml(it.url)}
+            <input type="text" class="form-control form-control-sm fw-medium" style="width:180px;" placeholder="Menu Name *" value="${esc(it.label)}" data-bind="label" data-p="${pIdx}" required>
+            <select class="form-select form-select-sm" style="width:210px;" data-bind="preset" data-p="${pIdx}">
+              ${presetOptionsHtml(it.url, pCustom)}
             </select>
-            <input type="text" class="form-control form-control-sm" style="width:180px;" placeholder="URL or #" value="${esc(it.url)}" data-bind="url" data-p="${pIdx}">
-            <select class="form-select form-select-sm" style="width:125px;" data-bind="visibility" data-p="${pIdx}">
+            <input type="text" class="form-control form-control-sm ${pCustom ? '' : 'd-none'}" style="width:220px;" placeholder="https://example.com" value="${esc(it.url)}" data-bind="url" data-p="${pIdx}">
+            <select class="form-select form-select-sm" style="width:130px;" data-bind="visibility" data-p="${pIdx}">
               <option value="all" ${it.visibility === 'all' ? 'selected' : ''}>Everyone</option>
               <option value="guest" ${it.visibility === 'guest' ? 'selected' : ''}>Guests Only</option>
               <option value="client" ${it.visibility === 'client' ? 'selected' : ''}>Clients Only</option>
@@ -276,7 +283,12 @@ $presets = [
     const c = el.dataset.c !== undefined ? parseInt(el.dataset.c, 10) : -1;
 
     if (bind === 'preset') {
-      if (el.value !== '') {
+      if (el.value === '__custom__') {
+        items[p].customMode = true;
+        if (isPresetUrl(items[p].url)) items[p].url = 'https://';
+        render();
+      } else {
+        items[p].customMode = false;
         items[p].url = el.value;
         if (!items[p].label || items[p].label === 'New Menu') {
           items[p].label = el.options[el.selectedIndex].text;
@@ -284,7 +296,12 @@ $presets = [
         render();
       }
     } else if (bind === 'sub-preset' && c >= 0) {
-      if (el.value !== '') {
+      if (el.value === '__custom__') {
+        items[p].children[c].customMode = true;
+        if (isPresetUrl(items[p].children[c].url)) items[p].children[c].url = 'https://';
+        render();
+      } else {
+        items[p].children[c].customMode = false;
         items[p].children[c].url = el.value;
         if (!items[p].children[c].label || items[p].children[c].label === 'New Submenu') {
           items[p].children[c].label = el.options[el.selectedIndex].text;
