@@ -4,7 +4,7 @@
  * Translates WHMCS tbl* table queries cleanly to Booston Billing PDO Database calls.
  */
 
-namespace Illuminate\Database\Capsule;
+namespace Illuminate\Database\Capsule {
 
 use App\Core\Database;
 
@@ -286,6 +286,7 @@ if (!class_exists(Manager::class)) {
             }
         }
     }
+}
 }
 
 namespace WHMCS\Database {
