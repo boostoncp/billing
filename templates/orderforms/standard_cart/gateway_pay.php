@@ -9,18 +9,25 @@ ob_start();
     </div>
     <div class="card-body">
       <div class="mb-3"><?= $instructions ?></div>
-      <form method="post" action="<?= e(app_url("gateway/callback/{$gateway}")) ?>">
-        <?= \App\Core\Csrf::field() ?>
-        <input type="hidden" name="invoice_id" value="<?= (int) $invoice['id'] ?>">
-        <div class="mb-3">
-          <label class="form-label">Transaction ID / Payment Reference</label>
-          <input type="text" name="trans_id" class="form-control" placeholder="Enter TrxID..." required>
-        </div>
-        <div class="d-flex justify-content-between">
+      <?php $isManualFlow = !preg_match('/<form\b|Proceed to/i', (string) $instructions); ?>
+      <?php if ($isManualFlow): ?>
+        <form method="post" action="<?= e(app_url("gateway/callback/{$gateway}")) ?>">
+          <?= \App\Core\Csrf::field() ?>
+          <input type="hidden" name="invoice_id" value="<?= (int) $invoice['id'] ?>">
+          <div class="mb-3">
+            <label class="form-label">Transaction ID / Payment Reference</label>
+            <input type="text" name="trans_id" class="form-control" placeholder="Enter TrxID..." required>
+          </div>
+          <div class="d-flex justify-content-between">
+            <a href="<?= e(app_url('client/invoices/' . $invoice['id'])) ?>" class="btn btn-outline-secondary btn-sm">&larr; Back to Invoice</a>
+            <button type="submit" class="btn btn-primary btn-sm">Submit Payment Reference</button>
+          </div>
+        </form>
+      <?php else: ?>
+        <div class="text-center mt-2">
           <a href="<?= e(app_url('client/invoices/' . $invoice['id'])) ?>" class="btn btn-outline-secondary btn-sm">&larr; Back to Invoice</a>
-          <button type="submit" class="btn btn-primary btn-sm">Submit Payment Reference</button>
         </div>
-      </form>
+      <?php endif; ?>
     </div>
   </div>
 </div>

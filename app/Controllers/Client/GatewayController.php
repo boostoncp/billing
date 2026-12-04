@@ -145,6 +145,12 @@ final class GatewayController
             if (function_exists($verifyFn)) {
                 if ($invoiceId > 0 && $transId !== '' && $verifyFn($payload, $gwCfg)) {
                     addInvoicePayment($invoiceId, $transId, 0, 0, $gateway);
+                    flash('success', 'Payment completed successfully via ' . ucfirst($gateway) . '!');
+                    redirect(app_url("client/invoices/{$invoiceId}"));
+                }
+                if ($invoiceId > 0 && isset($payload['status']) && in_array(strtolower((string) $payload['status']), ['cancel', 'failure', 'failed'], true)) {
+                    flash('error', ucfirst($gateway) . ' payment was cancelled or failed.');
+                    redirect(app_url("client/invoices/{$invoiceId}"));
                 }
             } elseif (is_file($cbFile)) {
                 WhmcsBridge::boot();

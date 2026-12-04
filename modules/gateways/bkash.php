@@ -4,11 +4,12 @@ declare(strict_types=1);
 function bkash_config_fields(): array
 {
     return [
-        ['key' => 'sandbox',    'label' => 'Sandbox Mode (1=Sandbox, 0=Live)', 'type' => 'text',     'default' => '1'],
-        ['key' => 'app_key',    'label' => 'bKash App Key',                    'type' => 'text',     'default' => ''],
-        ['key' => 'app_secret', 'label' => 'bKash App Secret',                 'type' => 'password', 'default' => ''],
-        ['key' => 'username',   'label' => 'bKash Username',                   'type' => 'text',     'default' => ''],
-        ['key' => 'password',   'label' => 'bKash Password',                   'type' => 'password', 'default' => ''],
+        ['key' => 'sandbox',         'label' => 'Sandbox Mode (1=Sandbox, 0=Live)', 'type' => 'text',     'default' => '1'],
+        ['key' => 'app_key',         'label' => 'bKash App Key',                    'type' => 'text',     'default' => ''],
+        ['key' => 'app_secret',      'label' => 'bKash App Secret',                 'type' => 'password', 'default' => ''],
+        ['key' => 'username',        'label' => 'bKash Username',                   'type' => 'text',     'default' => ''],
+        ['key' => 'password',        'label' => 'bKash Password',                   'type' => 'password', 'default' => ''],
+        ['key' => 'usd_to_bdt_rate', 'label' => 'USD to BDT Rate (if invoice is not BDT)', 'type' => 'text', 'default' => '120'],
     ];
 }
 
@@ -19,6 +20,14 @@ function bkash_link(array $params): string
         $base = (($cfg['sandbox'] ?? '1') === '1')
             ? 'https://tokenized.sandbox.bka.sh/v1.2.0-beta'
             : 'https://tokenized.pay.bka.sh/v1.2.0-beta';
+
+        $rawAmount = (float) ($params['amount'] ?? 0);
+        $curCode   = strtoupper((string) ($params['currency'] ?? 'USD'));
+        $bdtAmount = $rawAmount;
+        if ($curCode !== 'BDT') {
+            $rate = max(1.0, (float) ($cfg['usd_to_bdt_rate'] ?? 120));
+            $bdtAmount = round($rawAmount * $rate, 2);
+        }
 
         $tokenRes = bkash_http($base . '/tokenized/checkout/token/grant', [
             'app_key'    => $cfg['app_key'],
@@ -31,9 +40,9 @@ function bkash_link(array $params): string
         if (!empty($tokenRes['id_token'])) {
             $createRes = bkash_http($base . '/tokenized/checkout/create', [
                 'mode'                  => '0011',
-                'payerReference'        => (string) ($params['client']['email'] ?? 'client'),
+                'payerReference'        => (string) ($params['client']['email'] ?? ('INV' . $params['invoice_id'])),
                 'callbackURL'           => $params['callback'] . '?invoice_id=' . $params['invoice_id'],
-                'amount'                => number_format((float) $params['amount'], 2, '.', ''),
+                'amount'                => number_format($bdtAmount, 2, '.', ''),
                 'currency'              => 'BDT',
                 'intent'                => 'sale',
                 'merchantInvoiceNumber' => (string) $params['invoice_num'],
@@ -43,7 +52,22 @@ function bkash_link(array $params): string
             ]);
             if (!empty($createRes['bkashURL'])) {
                 $_SESSION['_bkash_token_' . $params['invoice_id']] = $tokenRes['id_token'];
-                return '<div class="text-center py-2"><a href="' . e($createRes['bkashURL']) . '" class="btn btn-primary w-100">Proceed to bKash Payment &rarr;</a></div>';
+                $_SESSION['_bkash_payment_id_' . $params['invoice_id']] = (string) ($createRes['paymentID'] ?? '');
+                if (!headers_sent()) {
+                    header('Location: ' . $createRes['bkashURL']);
+                    exit;
+                }
+                return '<script>window.location.href=' . json_encode($createRes['bkashURL']) . ';</script>'
+                    . '<div class="text-center py-2"><a href="' . e($createRes['bkashURL']) . '" class="btn btn-primary w-100">Proceed to bKash Payment &rarr;</a></div>';
+            }
+            $errMsg = trim((string) ($createRes['statusMessage'] ?? $createRes['errorMessage'] ?? ''));
+            if ($errMsg !== '') {
+                return '<div class="alert alert-danger small mb-0">bKash Error: ' . e($errMsg) . '</div>';
+            }
+        } else {
+            $errMsg = trim((string) ($tokenRes['statusMessage'] ?? $tokenRes['errorMessage'] ?? ''));
+            if ($errMsg !== '') {
+                return '<div class="alert alert-danger small mb-0">bKash Auth Failed: ' . e($errMsg) . '</div>';
             }
         }
     }
@@ -56,7 +80,7 @@ function bkash_link(array $params): string
 function bkash_verify(array $payload, array $cfg = []): bool
 {
     $paymentID = (string) ($payload['paymentID'] ?? '');
-    $status    = (string) ($payload['status'] ?? '');
+    $status    = strtolower((string) ($payload['status'] ?? ''));
     $invId     = (int) ($payload['invoice_id'] ?? 0);
     if ($paymentID === '' || $status !== 'success' || empty($cfg['app_key'])) {
         return false;
@@ -65,9 +89,20 @@ function bkash_verify(array $payload, array $cfg = []): bool
     $base = (($cfg['sandbox'] ?? '1') === '1')
         ? 'https://tokenized.sandbox.bka.sh/v1.2.0-beta'
         : 'https://tokenized.pay.bka.sh/v1.2.0-beta';
-    $token = $_SESSION['_bkash_token_' . $invId] ?? '';
+    $token = (string) ($_SESSION['_bkash_token_' . $invId] ?? '');
+    if ($token === '' && !empty($cfg['app_secret']) && !empty($cfg['username']) && !empty($cfg['password'])) {
+        $tokenRes = bkash_http($base . '/tokenized/checkout/token/grant', [
+            'app_key'    => $cfg['app_key'],
+            'app_secret' => $cfg['app_secret'],
+        ], [
+            'username: ' . $cfg['username'],
+            'password: ' . $cfg['password'],
+        ]);
+        $token = (string) ($tokenRes['id_token'] ?? '');
+    }
     if ($token === '') {
         return false;
+    }
     }
     $exec = bkash_http($base . '/tokenized/checkout/execute', ['paymentID' => $paymentID], [
         'Authorization: ' . $token,
