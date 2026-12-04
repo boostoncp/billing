@@ -142,6 +142,8 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('utilities/database')) ?>">Database Status</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('utilities/cleanup')) ?>">System Cleanup</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('utilities/phpinfo')) ?>">PHP Info</a></li>
+              <li><hr class="dropdown-divider"></li>
+              <li><a class="dropdown-item" href="<?= e(admin_url('utilities/whmcs-migrator')) ?>">1-Click WHMCS Migrator</a></li>
             </ul>
           </li>
 

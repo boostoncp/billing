@@ -8,6 +8,7 @@ use App\Controllers\Admin\BillingController;
 use App\Controllers\Admin\ClientsController;
 use App\Controllers\Admin\DashboardController;
 use App\Controllers\Admin\ExtrasController;
+use App\Controllers\Admin\MigratorController;
 use App\Controllers\Admin\OrdersController;
 use App\Controllers\Admin\ReportsController;
 use App\Controllers\Admin\SearchController;
@@ -15,21 +16,48 @@ use App\Controllers\Admin\ServicesController;
 use App\Controllers\Admin\SetupController;
 use App\Controllers\Admin\SupportController;
 use App\Controllers\Admin\UtilitiesController;
+use App\Controllers\Client\ClientAuthController;
+use App\Controllers\Client\ClientPortalController;
+use App\Controllers\Client\GatewayController;
+use App\Controllers\Client\OrderCartController;
 use App\Core\Router;
 
 $router = new Router();
 
-// Public Client Area placeholder (Phase 4)
-$router->get('/', static function (): void {
-    echo '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-        . '<title>Booston Billing</title>'
-        . '<link rel="icon" type="image/svg+xml" href="' . e(app_url('public/assets/img/brand/icon.svg')) . '">'
-        . '</head><body style="font-family:system-ui,sans-serif;padding:48px;text-align:center;background:#f4f6fa;">'
-        . '<img src="' . e(app_url('public/assets/img/brand/logo-stacked.svg')) . '" alt="BoostonBilling" height="96" style="margin-bottom:16px;">'
-        . '<p style="color:#475569;">Client Portal is coming in Phase 4.</p>'
-        . '<p><a href="' . e(admin_url()) . '" style="display:inline-block;padding:10px 20px;background:#1858a8;color:#fff;text-decoration:none;border-radius:6px;font-weight:500;">Go to Admin Area</a></p>'
-        . '</body></html>';
-});
+// Phase 4: Public Storefront, Client Portal, Order Cart & Gateways
+$router->get('/', [ClientPortalController::class, 'home']);
+$router->get('/login', [ClientAuthController::class, 'showLogin']);
+$router->post('/login', [ClientAuthController::class, 'login']);
+$router->get('/register', [ClientAuthController::class, 'showRegister']);
+$router->post('/register', [ClientAuthController::class, 'register']);
+$router->post('/logout', [ClientAuthController::class, 'logout']);
+
+$router->get('/client', [ClientPortalController::class, 'dashboard']);
+$router->get('/client/services', [ClientPortalController::class, 'services']);
+$router->get('/client/services/{id}', [ClientPortalController::class, 'showService']);
+$router->post('/client/services/{id}/cancel', [ClientPortalController::class, 'requestCancellation']);
+$router->get('/client/domains', [ClientPortalController::class, 'domains']);
+$router->get('/client/invoices', [ClientPortalController::class, 'invoices']);
+$router->get('/client/invoices/{id}', [ClientPortalController::class, 'showInvoice']);
+$router->get('/client/tickets', [ClientPortalController::class, 'tickets']);
+$router->get('/client/tickets/open', [ClientPortalController::class, 'showOpenTicket']);
+$router->post('/client/tickets/open', [ClientPortalController::class, 'storeTicket']);
+$router->get('/client/tickets/{id}', [ClientPortalController::class, 'showTicket']);
+$router->post('/client/tickets/{id}/reply', [ClientPortalController::class, 'replyTicket']);
+$router->get('/client/profile', [ClientPortalController::class, 'profile']);
+$router->post('/client/profile', [ClientPortalController::class, 'updateProfile']);
+
+$router->get('/announcements', [ClientPortalController::class, 'announcements']);
+$router->get('/kb', [ClientPortalController::class, 'knowledgebase']);
+$router->get('/network-issues', [ClientPortalController::class, 'networkIssues']);
+
+$router->get('/cart', [OrderCartController::class, 'index']);
+$router->get('/cart/configure/{id}', [OrderCartController::class, 'configure']);
+$router->post('/cart/checkout', [OrderCartController::class, 'checkout']);
+
+$router->post('/gateway/pay/{id}', [GatewayController::class, 'pay']);
+$router->post('/gateway/callback/{gateway}', [GatewayController::class, 'callback']);
+$router->get('/gateway/callback/{gateway}', [GatewayController::class, 'callback']);
 
 // Admin Auth & Dashboard (Phase 1)
 $router->get('/admin/login', [AuthController::class, 'showLogin']);
@@ -138,6 +166,8 @@ $router->get('/admin/utilities/calendar', [ExtrasController::class, 'calendar'])
 $router->get('/admin/utilities/cleanup', [ExtrasController::class, 'cleanup']);
 $router->post('/admin/utilities/cleanup', [ExtrasController::class, 'cleanup']);
 $router->get('/admin/utilities/phpinfo', [ExtrasController::class, 'phpInfo']);
+$router->get('/admin/utilities/whmcs-migrator', [MigratorController::class, 'index']);
+$router->post('/admin/utilities/whmcs-migrator', [MigratorController::class, 'run']);
 
 $router->get('/admin/addons', [ExtrasController::class, 'addons']);
 $router->get('/admin/setup/addons', [ExtrasController::class, 'addons']);

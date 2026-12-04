@@ -96,6 +96,50 @@ final class Auth
         }
     }
 
+    public static function attemptClient(string $email, string $password): bool
+    {
+        $client = Database::fetchOne(
+            'SELECT id, first_name, last_name, email, password_hash, status FROM clients WHERE email = :e LIMIT 1',
+            ['e' => $email]
+        );
+        if (!$client || $client['status'] === 'Closed') {
+            return false;
+        }
+        if (!self::verifyPassword($password, (string) $client['password_hash'])) {
+            return false;
+        }
+        self::setClientSession($client);
+        return true;
+    }
+
+    public static function loginClientById(int $clientId): void
+    {
+        $client = Database::fetchOne(
+            'SELECT id, first_name, last_name, email, status FROM clients WHERE id = :id LIMIT 1',
+            ['id' => $clientId]
+        );
+        if ($client) {
+            self::setClientSession($client);
+        }
+    }
+
+    private static function setClientSession(array $client): void
+    {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_regenerate_id(true);
+        }
+        $_SESSION[self::CLIENT_SESSION_KEY] = [
+            'id'         => (int) $client['id'],
+            'first_name' => (string) $client['first_name'],
+            'last_name'  => (string) $client['last_name'],
+            'email'      => (string) $client['email'],
+        ];
+        Database::execute(
+            'UPDATE clients SET last_login_at = NOW(), last_login_ip = :ip WHERE id = :id',
+            ['ip' => client_ip(), 'id' => (int) $client['id']]
+        );
+    }
+
     public static function client(): ?array
     {
         $data = $_SESSION[self::CLIENT_SESSION_KEY] ?? null;
@@ -107,8 +151,20 @@ final class Auth
         return self::client() !== null;
     }
 
+    public static function requireClient(): array
+    {
+        $client = self::client();
+        if ($client === null) {
+            redirect(app_url('login'));
+        }
+        return $client;
+    }
+
     public static function logoutClient(): void
     {
         unset($_SESSION[self::CLIENT_SESSION_KEY]);
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_regenerate_id(true);
+        }
     }
 }
