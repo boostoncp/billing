@@ -40,9 +40,9 @@ final class GatewayController
 
         // Recompute optional gateway surcharge cleanly on the base unpaid invoice amount
         Database::execute("DELETE FROM invoice_items WHERE invoice_id = :id AND rel_type = 'GatewayFee'", ['id' => $id]);
-        $itemCount = (int) (Database::fetchValue('SELECT COUNT(*) FROM invoice_items WHERE invoice_id = :id', ['id' => $id]) ?? 0);
+        $itemCount = (int) (Database::fetchColumn('SELECT COUNT(*) FROM invoice_items WHERE invoice_id = :id', ['id' => $id]) ?: 0);
         if ($itemCount > 0) {
-            $baseSubtotal = (float) (Database::fetchValue('SELECT COALESCE(SUM(amount), 0) FROM invoice_items WHERE invoice_id = :id', ['id' => $id]) ?? 0);
+            $baseSubtotal = (float) (Database::fetchColumn('SELECT COALESCE(SUM(amount), 0) FROM invoice_items WHERE invoice_id = :id', ['id' => $id]) ?: 0);
             $baseTotal    = round(max(0.0, $baseSubtotal + (float) ($invoice['tax'] ?? 0)), 2);
         } else {
             $baseTotal = round(max(0.0, (float) $invoice['total']), 2);
