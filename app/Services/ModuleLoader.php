@@ -166,7 +166,7 @@ final class ModuleLoader
     public static function runServerClientAction(int $serviceId, string $action, array $extra = []): array
     {
         $svc = Database::fetchOne(
-            'SELECT hs.*, p.server_module, p.module_config, s.hostname, s.port, s.use_ssl, s.username AS server_user, s.api_token_enc, c.email AS client_email
+            'SELECT hs.*, p.server_module, p.module_config, s.hostname, s.ip_address AS server_ip, s.port, s.use_ssl, s.username AS server_user, s.api_token_enc, c.email AS client_email
              FROM hosting_services hs
              LEFT JOIN products p ON p.id = hs.product_id
              LEFT JOIN servers s ON s.id = hs.server_id
@@ -204,7 +204,8 @@ final class ModuleLoader
             'client_email'    => (string) ($svc['client_email'] ?? ''),
             'package'         => (string) ($modCfg['package'] ?? 'default'),
             'server_hostname' => (string) ($svc['hostname'] ?? ''),
-            'server_port'     => (int) ($svc['port'] ?? 8443),
+            'server_ip'       => (string) ($svc['server_ip'] ?? ''),
+            'server_port'     => (int) ($svc['port'] ?? 2087),
             'server_ssl'      => (bool) ($svc['use_ssl'] ?? true),
             'server_user'     => (string) ($svc['server_user'] ?? 'root'),
             'server_token'    => $tok,

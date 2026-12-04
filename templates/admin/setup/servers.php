@@ -1,5 +1,9 @@
 <?php
 ob_start();
+$es = $editServer ?? null;
+$isEdit = !empty($es);
+$actionUrl = $isEdit ? admin_url('setup/servers/' . (int) $es['id'] . '/update') : admin_url('setup/servers');
+$curMod = $es['module'] ?? 'boostoncp';
 ?>
 <div class="d-flex align-items-center justify-content-between mb-3">
   <h1 class="h5 fw-semibold mb-0">Servers</h1>
@@ -9,33 +13,46 @@ ob_start();
 <?php if (!empty($error)): ?><div class="alert alert-danger py-2 small"><?= e($error) ?></div><?php endif; ?>
 
 <div class="card mb-4">
-  <div class="card-header"><h3 class="card-title">Add New Server</h3></div>
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <h3 class="card-title mb-0"><?= $isEdit ? 'Edit Server #' . (int) $es['id'] . ' (' . e($es['name']) . ')' : 'Add New Server' ?></h3>
+    <?php if ($isEdit): ?>
+      <a href="<?= e(admin_url('setup/servers')) ?>" class="btn btn-sm btn-outline-secondary">Cancel Edit</a>
+    <?php endif; ?>
+  </div>
   <div class="card-body">
-    <form method="post" action="<?= e(admin_url('setup/servers')) ?>">
+    <form method="post" action="<?= e($actionUrl) ?>" id="bb-server-form">
       <?= \App\Core\Csrf::field() ?>
+      <?php if ($isEdit): ?>
+        <input type="hidden" name="server_id" value="<?= (int) $es['id'] ?>">
+      <?php endif; ?>
       <div class="row g-3">
-        <div class="col-md-4"><label class="form-label">Server Name *</label><input type="text" name="name" class="form-control" placeholder="Booston Node 1" required></div>
-        <div class="col-md-4"><label class="form-label">Hostname *</label><input type="text" name="hostname" class="form-control" placeholder="node1.boostonserver.com" required></div>
-        <div class="col-md-4"><label class="form-label">IP Address</label><input type="text" name="ip_address" class="form-control" placeholder="192.0.2.1"></div>
+        <div class="col-md-4"><label class="form-label">Server Name *</label><input type="text" name="name" class="form-control" value="<?= e($es['name'] ?? '') ?>" placeholder="Booston Node 1" required></div>
+        <div class="col-md-4"><label class="form-label">Hostname *</label><input type="text" name="hostname" class="form-control" value="<?= e($es['hostname'] ?? '') ?>" placeholder="server.boostonserver.com" required></div>
+        <div class="col-md-4"><label class="form-label">IP Address</label><input type="text" name="ip_address" class="form-control" value="<?= e($es['ip_address'] ?? '') ?>" placeholder="103.240.4.33"></div>
         <div class="col-md-3">
           <label class="form-label">Module</label>
-          <select name="module" class="form-select">
-            <option value="boostoncp">BoostonCP (Native)</option>
-            <option value="cpanel">cPanel / WHM</option>
-            <option value="directadmin">DirectAdmin</option>
-            <option value="virtualizor">Virtualizor</option>
+          <select name="module" id="bb-server-module" class="form-select">
+            <?php foreach (($serverModules ?? ['boostoncp', 'cpanel', 'directadmin', 'virtualizor']) as $mod): ?>
+              <option value="<?= e($mod) ?>" <?= $curMod === $mod ? 'selected' : '' ?>><?= e($mod === 'boostoncp' ? 'BoostonCP (Native)' : ucfirst($mod)) ?></option>
+            <?php endforeach; ?>
           </select>
         </div>
-        <div class="col-md-2"><label class="form-label">Port</label><input type="number" name="port" class="form-control" value="8443"></div>
-        <div class="col-md-2"><label class="form-label">Username / Key</label><input type="text" name="username" class="form-control" value="root"></div>
-        <div class="col-md-3"><label class="form-label">API Token (AES-256 Encrypted)</label><input type="password" name="api_token" class="form-control"></div>
+        <div class="col-md-2"><label class="form-label">Port</label><input type="number" name="port" id="bb-server-port" class="form-control" value="<?= (int) ($es['port'] ?? 2087) ?>"></div>
+        <div class="col-md-2"><label class="form-label">Username / Key</label><input type="text" name="username" class="form-control" value="<?= e($es['username'] ?? 'admin') ?>"></div>
+        <div class="col-md-3"><label class="form-label">API Token (AES-256 Encrypted)</label><input type="password" name="api_token" class="form-control" placeholder="<?= ($isEdit && !empty($es['api_token_enc'])) ? 'Saved (leave blank to keep)' : 'Enter API Key / Token' ?>"></div>
         <div class="col-md-2 d-flex align-items-end">
-          <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="use_ssl" checked><span class="form-check-label">Use SSL</span></label>
+          <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="use_ssl" <?= ($es === null || !empty($es['use_ssl'])) ? 'checked' : '' ?>><span class="form-check-label">Use SSL</span></label>
         </div>
-        <div class="col-md-6"><label class="form-label">Primary Nameserver</label><input type="text" name="ns1" class="form-control" placeholder="ns1.yourdomain.com"></div>
-        <div class="col-md-6"><label class="form-label">Secondary Nameserver</label><input type="text" name="ns2" class="form-control" placeholder="ns2.yourdomain.com"></div>
+        <div class="col-md-6"><label class="form-label">Primary Nameserver</label><input type="text" name="ns1" class="form-control" value="<?= e($es['nameserver1'] ?? '') ?>" placeholder="ns1.yourdomain.com"></div>
+        <div class="col-md-6"><label class="form-label">Secondary Nameserver</label><input type="text" name="ns2" class="form-control" value="<?= e($es['nameserver2'] ?? '') ?>" placeholder="ns2.yourdomain.com"></div>
       </div>
-      <div class="mt-3"><button type="submit" class="btn btn-primary btn-sm">Add Server</button></div>
+
+      <div id="bb-server-test-result" class="alert py-2 small mt-3 d-none"></div>
+
+      <div class="mt-3 d-flex flex-wrap gap-2">
+        <button type="submit" class="btn btn-primary btn-sm"><?= $isEdit ? 'Save Server Changes' : 'Add Server' ?></button>
+        <button type="button" id="bb-test-draft-btn" class="btn btn-outline-primary btn-sm"><i class="bi bi-plug me-1"></i>Test Connection</button>
+      </div>
     </form>
   </div>
 </div>
@@ -55,11 +72,15 @@ ob_start();
             <td><?= (int) $s['port'] ?></td>
             <td><?= (int) $s['active_accounts'] ?> / <?= (int) $s['max_accounts'] ?></td>
             <td><span class="badge <?= $s['disabled'] ? 'bg-secondary-subtle text-secondary' : 'bg-success-lt' ?>"><?= $s['disabled'] ? 'Disabled' : 'Active' ?></span></td>
-            <td class="d-flex gap-1">
+            <td class="d-flex flex-wrap gap-1">
               <form method="post" action="<?= e(admin_url('setup/servers/' . $s['id'] . '/test')) ?>" class="m-0">
                 <?= \App\Core\Csrf::field() ?>
                 <button type="submit" class="btn btn-sm btn-outline-primary">Test Connection</button>
               </form>
+              <?php if ($s['module'] === 'boostoncp'): ?>
+                <a href="<?= e(admin_url('setup/servers/' . $s['id'] . '/sso')) ?>" target="_blank" class="btn btn-sm btn-outline-success">Login Panel</a>
+              <?php endif; ?>
+              <a href="<?= e(admin_url('setup/servers?edit=' . $s['id'])) ?>" class="btn btn-sm btn-outline-secondary">Edit</a>
               <form method="post" action="<?= e(admin_url('setup/servers/' . $s['id'] . '/delete')) ?>" class="m-0" onsubmit="return confirm('Delete this server?')">
                 <?= \App\Core\Csrf::field() ?>
                 <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
@@ -72,6 +93,57 @@ ob_start();
     </table>
   </div>
 </div>
+
+<script>
+(function () {
+  const modSel = document.getElementById('bb-server-module');
+  const portInp = document.getElementById('bb-server-port');
+  const isEdit = <?= $isEdit ? 'true' : 'false' ?>;
+  const defaultPorts = { boostoncp: 2087, cpanel: 2087, directadmin: 2222, virtualizor: 4085 };
+  if (modSel && portInp && !isEdit) {
+    modSel.addEventListener('change', function () {
+      if (defaultPorts[this.value]) portInp.value = defaultPorts[this.value];
+    });
+  }
+
+  const testBtn = document.getElementById('bb-test-draft-btn');
+  const resBox = document.getElementById('bb-server-test-result');
+  const form = document.getElementById('bb-server-form');
+  if (testBtn && form && resBox) {
+    testBtn.addEventListener('click', function () {
+      testBtn.disabled = true;
+      testBtn.textContent = 'Testing...';
+      resBox.className = 'alert alert-info py-2 small mt-3';
+      resBox.textContent = 'Connecting to server...';
+
+      const fd = new FormData(form);
+      if (!form.querySelector('input[name="use_ssl"]').checked) {
+        fd.set('use_ssl', '0');
+      } else {
+        fd.set('use_ssl', '1');
+      }
+
+      fetch('<?= e(admin_url('setup/servers/test-draft')) ?>', {
+        method: 'POST',
+        body: fd
+      })
+      .then(r => r.json())
+      .then(d => {
+        resBox.className = 'alert py-2 small mt-3 ' + (d.ok ? 'alert-success' : 'alert-danger');
+        resBox.textContent = d.message || (d.ok ? 'Connected successfully.' : 'Connection failed.');
+      })
+      .catch(() => {
+        resBox.className = 'alert alert-danger py-2 small mt-3';
+        resBox.textContent = 'Request error while testing connection.';
+      })
+      .finally(() => {
+        testBtn.disabled = false;
+        testBtn.innerHTML = '<i class="bi bi-plug me-1"></i>Test Connection';
+      });
+    });
+  }
+})();
+</script>
 <?php
 $content = ob_get_clean();
 require base_path('templates/admin/layouts/main.php');

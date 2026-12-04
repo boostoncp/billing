@@ -229,16 +229,20 @@ final class SetupController
     {
         $admin = Auth::requireAdmin();
         $servers = Database::fetchAll('SELECT * FROM servers ORDER BY id DESC');
+        $editId = (int) ($_GET['edit'] ?? 0);
+        $editServer = $editId > 0 ? Database::fetchOne('SELECT * FROM servers WHERE id = :id LIMIT 1', ['id' => $editId]) : null;
 
         view('admin/setup/servers', [
-            'pageTitle'   => 'Servers',
-            'admin'       => $admin,
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'version'     => Settings::get('version', '1.0.0'),
-            'cacheDriver' => Cache::driver(),
-            'servers'     => $servers,
-            'success'     => flash('success'),
-            'error'       => flash('error'),
+            'pageTitle'     => 'Servers',
+            'admin'         => $admin,
+            'companyName'   => Settings::get('company_name', 'Booston Billing'),
+            'version'       => Settings::get('version', '1.0.0'),
+            'cacheDriver'   => Cache::driver(),
+            'servers'       => $servers,
+            'editServer'    => $editServer,
+            'serverModules' => ModuleLoader::listServerModules(),
+            'success'       => flash('success'),
+            'error'         => flash('error'),
         ]);
     }
 
@@ -249,7 +253,7 @@ final class SetupController
         $hostname = trim((string) ($_POST['hostname'] ?? ''));
         $ip       = trim((string) ($_POST['ip_address'] ?? ''));
         $module   = trim((string) ($_POST['module'] ?? 'boostoncp'));
-        $port     = (int) ($_POST['port'] ?? 8443);
+        $port     = (int) ($_POST['port'] ?? 2087);
         $useSsl   = isset($_POST['use_ssl']) ? 1 : 0;
         $token    = (string) ($_POST['api_token'] ?? '');
 
@@ -281,6 +285,93 @@ final class SetupController
         redirect(admin_url('setup/servers'));
     }
 
+    public function updateServer(array $params): void
+    {
+        Auth::requireAdmin();
+        $id       = (int) ($params['id'] ?? 0);
+        $existing = Database::fetchOne('SELECT id, api_token_enc FROM servers WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$existing) {
+            flash('error', 'Server not found.');
+            redirect(admin_url('setup/servers'));
+        }
+        $name     = trim((string) ($_POST['name'] ?? ''));
+        $hostname = trim((string) ($_POST['hostname'] ?? ''));
+        if ($name === '' || $hostname === '') {
+            flash('error', 'Server name and hostname are required.');
+            redirect(admin_url("setup/servers?edit={$id}"));
+        }
+        $token = (string) ($_POST['api_token'] ?? '');
+        $tokenEnc = ($token !== '')
+            ? ((defined('APP_KEY') && APP_KEY !== '') ? Crypto::encrypt($token, APP_KEY) : $token)
+            : (string) ($existing['api_token_enc'] ?? '');
+
+        Database::execute(
+            'UPDATE servers SET name=:n, hostname=:h, ip_address=:ip, module=:m, port=:p, use_ssl=:ssl, username=:u, api_token_enc=:tok, nameserver1=:ns1, nameserver2=:ns2 WHERE id=:id',
+            [
+                'n'   => $name,
+                'h'   => $hostname,
+                'ip'  => trim((string) ($_POST['ip_address'] ?? '')),
+                'm'   => trim((string) ($_POST['module'] ?? 'boostoncp')),
+                'p'   => (int) ($_POST['port'] ?? 2087),
+                'ssl' => isset($_POST['use_ssl']) ? 1 : 0,
+                'u'   => trim((string) ($_POST['username'] ?? 'root')),
+                'tok' => $tokenEnc,
+                'ns1' => trim((string) ($_POST['ns1'] ?? '')),
+                'ns2' => trim((string) ($_POST['ns2'] ?? '')),
+                'id'  => $id,
+            ]
+        );
+        flash('success', 'Server updated.');
+        redirect(admin_url('setup/servers'));
+    }
+
+    public function testDraftServer(): void
+    {
+        Auth::requireAdmin();
+        $module   = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['module'] ?? 'boostoncp'));
+        $hostname = trim((string) ($_POST['hostname'] ?? ''));
+        $ip       = trim((string) ($_POST['ip_address'] ?? ''));
+        $port     = (int) ($_POST['port'] ?? 2087);
+        $useSsl   = !empty($_POST['use_ssl']) && $_POST['use_ssl'] !== '0';
+        $user     = trim((string) ($_POST['username'] ?? 'root'));
+        $tok      = (string) ($_POST['api_token'] ?? '');
+        $serverId = (int) ($_POST['server_id'] ?? 0);
+
+        if ($tok === '' && $serverId > 0) {
+            $srv = Database::fetchOne('SELECT api_token_enc FROM servers WHERE id = :id LIMIT 1', ['id' => $serverId]);
+            if ($srv && !empty($srv['api_token_enc']) && defined('APP_KEY') && APP_KEY !== '') {
+                try {
+                    $tok = Crypto::decrypt((string) $srv['api_token_enc'], APP_KEY);
+                } catch (\Throwable) {
+                }
+            }
+        }
+
+        $file = base_path("modules/servers/{$module}/{$module}.php");
+        if (!is_file($file)) {
+            json_response(['ok' => false, 'message' => "Module '{$module}' not found."]);
+        }
+        require_once $file;
+        $fn = $module . '_TestConnection';
+        if (!function_exists($fn)) {
+            json_response(['ok' => false, 'message' => "TestConnection not supported by {$module}."]);
+        }
+
+        $res = $fn([
+            'server_hostname' => $hostname,
+            'server_ip'       => $ip,
+            'server_port'     => $port,
+            'server_ssl'      => $useSsl,
+            'server_user'     => $user,
+            'server_token'    => $tok,
+        ]);
+        $ok = !empty($res['success']);
+        json_response([
+            'ok'      => $ok,
+            'message' => (string) ($res['message'] ?? $res['error'] ?? ($ok ? 'Connected successfully.' : 'Connection failed.')),
+        ]);
+    }
+
     public function testServer(array $params): void
     {
         Auth::requireAdmin();
@@ -310,12 +401,55 @@ final class SetupController
         }
         $res = $fn([
             'server_hostname' => $srv['hostname'],
+            'server_ip'       => (string) ($srv['ip_address'] ?? ''),
             'server_port'     => (int) $srv['port'],
             'server_ssl'      => (bool) $srv['use_ssl'],
             'server_user'     => $srv['username'],
             'server_token'    => $tok,
         ]);
         flash(!empty($res['success']) ? 'success' : 'error', $res['message'] ?? $res['error'] ?? 'Unknown result');
+        redirect(admin_url('setup/servers'));
+    }
+
+    public function ssoServer(array $params): void
+    {
+        Auth::requireAdmin();
+        $id = (int) ($params['id'] ?? 0);
+        $srv = Database::fetchOne('SELECT * FROM servers WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$srv) {
+            redirect(admin_url('setup/servers'));
+        }
+        $module = preg_replace('/[^a-z0-9_]/i', '', (string) $srv['module']);
+        $file = base_path("modules/servers/{$module}/{$module}.php");
+        if (!is_file($file)) {
+            flash('error', "Module '{$module}' not found.");
+            redirect(admin_url('setup/servers'));
+        }
+        require_once $file;
+        $fn = $module . '_AdminSingleSignOn';
+        if (!function_exists($fn)) {
+            flash('error', "Admin Single Sign-On not supported by {$module}.");
+            redirect(admin_url('setup/servers'));
+        }
+        $tok = '';
+        if (!empty($srv['api_token_enc']) && defined('APP_KEY') && APP_KEY !== '') {
+            try {
+                $tok = Crypto::decrypt((string) $srv['api_token_enc'], APP_KEY);
+            } catch (\Throwable) {
+            }
+        }
+        $res = $fn([
+            'server_hostname' => $srv['hostname'],
+            'server_ip'       => (string) ($srv['ip_address'] ?? ''),
+            'server_port'     => (int) $srv['port'],
+            'server_ssl'      => (bool) $srv['use_ssl'],
+            'server_user'     => $srv['username'],
+            'server_token'    => $tok,
+        ]);
+        if (!empty($res['success']) && !empty($res['url'])) {
+            redirect((string) $res['url']);
+        }
+        flash('error', (string) ($res['error'] ?? 'Admin SSO failed.'));
         redirect(admin_url('setup/servers'));
     }
 

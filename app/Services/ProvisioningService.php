@@ -15,7 +15,7 @@ final class ProvisioningService
     public static function runAction(int $serviceId, string $action, ?int $adminId = null): array
     {
         $service = Database::fetchOne(
-            'SELECT hs.*, p.name AS product_name, p.server_module, p.module_config, s.hostname, s.port, s.use_ssl, s.username AS server_user, s.password_enc AS server_pass_enc, s.api_token_enc, c.email AS client_email
+            'SELECT hs.*, p.name AS product_name, p.server_module, p.module_config, s.hostname, s.ip_address AS server_ip, s.port, s.use_ssl, s.username AS server_user, s.password_enc AS server_pass_enc, s.api_token_enc, c.email AS client_email
              FROM hosting_services hs
              LEFT JOIN products p ON p.id = hs.product_id
              LEFT JOIN servers s ON s.id = hs.server_id
@@ -69,7 +69,8 @@ final class ProvisioningService
             'package'         => (string) ($modCfg['package'] ?? 'default'),
             'suspend_reason'  => (string) ($service['suspend_reason'] ?? ''),
             'server_hostname' => (string) ($service['hostname'] ?? ''),
-            'server_port'     => (int) ($service['port'] ?? 8443),
+            'server_ip'       => (string) ($service['server_ip'] ?? ''),
+            'server_port'     => (int) ($service['port'] ?? 2087),
             'server_ssl'      => (bool) ($service['use_ssl'] ?? true),
             'server_user'     => (string) ($service['server_user'] ?? 'root'),
             'server_token'    => $serverToken,
