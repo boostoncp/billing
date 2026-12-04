@@ -337,4 +337,71 @@ final class UtilitiesController
         flash('success', 'Account updated.');
         redirect(admin_url('my-account'));
     }
+
+    public function updater(): void
+    {
+        $admin = Auth::requireAdmin();
+        $curVersion = Settings::get('version', '1.0.0');
+        $localCommit = '';
+        if (function_exists('shell_exec')) {
+            $localCommit = trim((string) @shell_exec('cd ' . escapeshellarg(base_path()) . ' && git rev-parse --short HEAD 2>/dev/null'));
+        }
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $act = (string) ($_POST['action'] ?? 'check');
+            if ($act === 'save_config') {
+                Settings::set('update_channel', in_array($_POST['update_channel'] ?? 'stable', ['stable', 'beta'], true) ? (string) $_POST['update_channel'] : 'stable');
+                Settings::set('auto_check_updates', !empty($_POST['auto_check_updates']) ? '1' : '0');
+                flash('success', 'Update settings saved.');
+                redirect(admin_url('utilities/update'));
+            } elseif ($act === 'update_now') {
+                if (!function_exists('shell_exec')) {
+                    flash('error', 'shell_exec is disabled on this PHP server; pull updates via webhook or hosting control panel.');
+                    redirect(admin_url('utilities/update'));
+                }
+                $out = trim((string) @shell_exec('cd ' . escapeshellarg(base_path()) . ' && git pull origin main 2>&1'));
+                \App\Core\SchemaSync::ensure();
+                flash('success', 'Update executed: ' . substr($out !== '' ? $out : 'Already up to date.', 0, 260));
+                redirect(admin_url('utilities/update'));
+            }
+            Cache::forget('system:latest_release_check');
+        }
+
+        $remote = Cache::get('system:latest_release_check', null);
+        if (!is_array($remote) || ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'check')) {
+            $remote = ['version' => $curVersion, 'commit' => '', 'checked_at' => date('Y-m-d H:i:s'), 'notes' => ''];
+            if (function_exists('curl_init')) {
+                $ch = curl_init('https://api.github.com/repos/boostoncp/billing/commits/main');
+                curl_setopt_array($ch, [
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_TIMEOUT        => 6,
+                    CURLOPT_HTTPHEADER     => ['User-Agent: BoostonBilling-Updater/1.0', 'Accept: application/vnd.github+json'],
+                ]);
+                $resp = curl_exec($ch);
+                $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                if ($code === 200 && is_string($resp)) {
+                    $json = json_decode($resp, true);
+                    if (is_array($json) && !empty($json['sha'])) {
+                        $remote['commit'] = substr((string) $json['sha'], 0, 7);
+                        $remote['notes']  = (string) ($json['commit']['message'] ?? '');
+                    }
+                }
+            }
+            Cache::set('system:latest_release_check', $remote, 3600);
+        }
+
+        view('admin/utilities/update', [
+            'pageTitle'    => 'Update Booston Billing',
+            'admin'        => $admin,
+            'companyName'  => Settings::get('company_name', 'Booston Billing'),
+            'version'      => $curVersion,
+            'cacheDriver'  => Cache::driver(),
+            'localCommit'  => $localCommit,
+            'remote'       => $remote,
+            'channel'      => Settings::get('update_channel', 'stable'),
+            'autoCheck'    => Settings::get('auto_check_updates', '1') === '1',
+            'success'      => flash('success'),
+            'error'        => flash('error'),
+        ]);
+    }
 }

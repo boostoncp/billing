@@ -526,17 +526,29 @@ final class MailerService
         }
         $safeCo = htmlspecialchars($company, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $safeSub = htmlspecialchars($subject, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $logoUrl = trim(Settings::get('logo_url', ''));
+        $logoRaw = trim(Settings::get('logo_url', '') ?: Settings::get('header_logo_url', ''));
+        $logoUrl = '';
+        if ($logoRaw !== '') {
+            $logoUrl = preg_match('#^https?://#i', $logoRaw) ? $logoRaw : app_url(ltrim($logoRaw, '/'));
+        }
         $headerCustom = trim(Settings::get('mail_header_html', ''));
         $footerCustom = trim(Settings::get('mail_footer_html', ''));
         $sig = trim(Settings::get('mail_signature', ''));
 
         $headerBlock = $headerCustom !== ''
             ? $headerCustom
-            : ($logoUrl !== '' && filter_var($logoUrl, FILTER_VALIDATE_URL)
-                ? '<img src="' . htmlspecialchars($logoUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" alt="' . $safeCo . '" style="max-height:36px;width:auto;display:block;">'
+            : ($logoUrl !== ''
+                ? '<img src="' . htmlspecialchars($logoUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" alt="' . $safeCo . '" style="max-height:42px;width:auto;display:block;">'
                 : $safeCo);
-        $sigBlock = $sig !== '' ? '<div style="margin-top:18px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:13px;color:#475569;">' . nl2br(htmlspecialchars($sig, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) . '</div>' : '';
+        if ($sig !== '') {
+            $hasHtml = str_contains($sig, '<') && str_contains($sig, '>');
+            $renderedSig = $hasHtml
+                ? preg_replace('#<script\b[^>]*>.*?</script>#is', '', $sig)
+                : nl2br(htmlspecialchars($sig, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
+            $sigBlock = '<div style="margin-top:20px;padding-top:14px;border-top:1px solid #e2e8f0;font-size:13px;color:#475569;">' . $renderedSig . '</div>';
+        } else {
+            $sigBlock = '';
+        }
         $footerBlock = $footerCustom !== '' ? $footerCustom : ('Sent by ' . $safeCo);
 
         return '<!doctype html><html><body style="margin:0;padding:24px;background:#f4f6f9;font-family:Inter,Arial,sans-serif;color:#1e293b;">'

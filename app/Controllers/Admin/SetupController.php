@@ -37,7 +37,10 @@ final class SetupController
             ['title' => 'Currencies', 'cat' => 'System', 'url' => admin_url('setup/currencies'), 'desc' => 'Manage supported currencies and exchange rates.'],
             ['title' => 'Tax Configuration', 'cat' => 'System', 'url' => admin_url('setup/tax'), 'desc' => 'Configure VAT/GST and regional tax rules.'],
             ['title' => 'Email Templates', 'cat' => 'System', 'url' => admin_url('setup/email-templates'), 'desc' => 'Customize automated client emails.'],
-            ['title' => 'Support Departments', 'cat' => 'Support', 'url' => admin_url('setup/departments'), 'desc' => 'Manage ticket routing departments.'],
+            ['title' => 'Email Signatures', 'cat' => 'System', 'url' => admin_url('setup/email-signatures'), 'desc' => 'Design branded HTML email signatures (10 corporate templates).'],
+            ['title' => 'Support Departments', 'cat' => 'Support', 'url' => admin_url('setup/departments'), 'desc' => 'Manage ticket routing departments, mail importing, and custom fields.'],
+            ['title' => 'Spam Control', 'cat' => 'Support', 'url' => admin_url('setup/spam-control'), 'desc' => 'Block spam senders, subjects, and phrases from opening tickets.'],
+            ['title' => 'Support Ticket Statuses', 'cat' => 'Support', 'url' => admin_url('support/tickets'), 'desc' => 'Review open, answered, and closed support queues.'],
             ['title' => 'Administrator Users', 'cat' => 'User Management', 'url' => admin_url('setup/admins'), 'desc' => 'Manage staff accounts and access levels.'],
             ['title' => 'API Credentials', 'cat' => 'API & Security', 'url' => admin_url('setup/api-credentials'), 'desc' => 'Generate and revoke External REST API v1 keys.'],
             ['title' => 'Security & Banned IPs', 'cat' => 'API & Security', 'url' => admin_url('setup/security'), 'desc' => 'Manage banned IPs, email domains, and staff roles.'],
@@ -45,6 +48,7 @@ final class SetupController
             ['title' => 'Addon Modules', 'cat' => 'Apps & Integrations', 'url' => admin_url('addons'), 'desc' => 'Activate and configure addon modules.'],
             ['title' => 'Apps & Integrations', 'cat' => 'Apps & Integrations', 'url' => admin_url('setup/apps'), 'desc' => 'View native BoostonCP, Redis, and gateway integrations.'],
             ['title' => '1-Click WHMCS Migrator', 'cat' => 'System', 'url' => admin_url('utilities/whmcs-migrator'), 'desc' => 'Import clients, products, services, and invoices from WHMCS.'],
+            ['title' => 'System Updater', 'cat' => 'System', 'url' => admin_url('utilities/update'), 'desc' => 'Check latest release, inspect commits, and update Booston Billing.'],
             ['title' => 'System Health', 'cat' => 'API & Security', 'url' => admin_url('setup/health'), 'desc' => 'Check PHP, database, Redis cache, and cron status.'],
         ];
 
@@ -133,6 +137,21 @@ final class SetupController
         foreach ($textKeys as $k) {
             if (isset($_POST[$k])) {
                 Settings::set($k, trim((string) $_POST[$k]));
+            }
+        }
+
+        if (!empty($_FILES['logo_file']['tmp_name']) && (int) ($_FILES['logo_file']['error'] ?? 4) === UPLOAD_ERR_OK) {
+            $origName = (string) ($_FILES['logo_file']['name'] ?? '');
+            $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
+            if (in_array($ext, ['png', 'jpg', 'jpeg', 'webp', 'svg'], true) && (int) ($_FILES['logo_file']['size'] ?? 0) <= 2 * 1024 * 1024) {
+                $upDir = base_path('public/uploads');
+                if (!is_dir($upDir)) {
+                    @mkdir($upDir, 0755, true);
+                }
+                $destName = 'company-logo.' . $ext;
+                if (@move_uploaded_file($_FILES['logo_file']['tmp_name'], $upDir . DIRECTORY_SEPARATOR . $destName)) {
+                    Settings::set('logo_url', '/public/uploads/' . $destName . '?v=' . time());
+                }
             }
         }
 

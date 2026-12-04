@@ -16,7 +16,7 @@ $activeTab = $activeTab ?? 'general';
 <?php if (!empty($success)): ?><div class="alert alert-success py-2 small"><?= e($success) ?></div><?php endif; ?>
 <?php if (!empty($error)): ?><div class="alert alert-danger py-2 small"><?= e($error) ?></div><?php endif; ?>
 
-<form method="post" action="<?= e(admin_url('setup/general')) ?>" id="bb-general-form">
+<form method="post" action="<?= e(admin_url('setup/general')) ?>" enctype="multipart/form-data" id="bb-general-form">
   <?= \App\Core\Csrf::field() ?>
   <input type="hidden" name="_active_tab" id="bb-active-tab-input" value="<?= e($activeTab) ?>">
 
@@ -70,9 +70,17 @@ $activeTab = $activeTab ?? 'general';
               <div class="form-text">URL to your Booston Billing installation (no trailing slash).</div>
             </div>
             <div class="col-md-6">
-              <label class="form-label">Logo URL</label>
-              <input type="text" name="logo_url" class="form-control" value="<?= e($v('logo_url')) ?>" placeholder="https://example.com/logo.png">
-              <div class="form-text">Custom logo URL rendered on Printable/PDF Invoices and transactional emails.</div>
+              <label class="form-label">Logo URL / Upload</label>
+              <div class="input-group mb-1">
+                <input type="text" name="logo_url" class="form-control" value="<?= e($v('logo_url')) ?>" placeholder="https://example.com/logo.png">
+                <?php if ($v('logo_url') !== ''):
+                  $previewLogo = preg_match('#^https?://#i', $v('logo_url')) ? $v('logo_url') : app_url(ltrim($v('logo_url'), '/'));
+                ?>
+                  <span class="input-group-text p-1 bg-white"><img src="<?= e($previewLogo) ?>" alt="Logo" style="max-height:24px;width:auto;"></span>
+                <?php endif; ?>
+              </div>
+              <input type="file" name="logo_file" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="form-control form-control-sm">
+              <div class="form-text">Upload a logo or paste URL (rendered in emails &amp; invoices). If empty, Company Name is shown instead.</div>
             </div>
             <div class="col-md-6">
               <label class="form-label">Records to Display per Page</label>

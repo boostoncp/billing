@@ -531,20 +531,129 @@ final class ExtrasController
     public function promotions(): void
     {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $code = strtoupper(trim((string) ($_POST['code'] ?? '')));
-            $type = in_array($_POST['type'] ?? 'Percentage', ['Percentage', 'Fixed Amount', 'Free Setup'], true) ? (string) $_POST['type'] : 'Percentage';
-            $val  = (float) ($_POST['value'] ?? 0);
-            if ($code !== '') {
-                Database::execute(
-                    'INSERT INTO promotions (code, type, value, max_uses, expires_at) VALUES (:c, :t, :v, :m, :e)',
-                    ['c' => $code, 't' => $type, 'v' => $val, 'm' => (int) ($_POST['max_uses'] ?? 0), 'e' => ($_POST['expires_at'] ?? '') !== '' ? $_POST['expires_at'] : null]
-                );
-                flash('success', "Promotion {$code} created.");
+            $act = (string) ($_POST['action'] ?? 'save');
+            if ($act === 'expire') {
+                $pid = (int) ($_POST['id'] ?? 0);
+                if ($pid > 0) {
+                    Database::execute('UPDATE promotions SET expires_at = DATE_SUB(CURDATE(), INTERVAL 1 DAY) WHERE id = :id', ['id' => $pid]);
+                    flash('success', 'Promotion expired.');
+                }
+                redirect(admin_url('setup/promotions'));
+            } elseif ($act === 'duplicate') {
+                $pid = (int) ($_POST['id'] ?? 0);
+                $src = $pid > 0 ? Database::fetchOne('SELECT * FROM promotions WHERE id = :id LIMIT 1', ['id' => $pid]) : null;
+                if ($src) {
+                    $newCode = strtoupper(substr((string) $src['code'], 0, 52)) . '_' . substr(bin2hex(random_bytes(2)), 0, 4);
+                    Database::execute(
+                        'INSERT INTO promotions (code, type, value, recurring, recur_for, applies_to, requires, existing_qualify, cycles, start_date, expires_at, max_uses, uses, lifetime, apply_once, new_signups, once_per_client, existing_client, upgrades, notes)
+                         VALUES (:c, :t, :v, :r, :rf, :at, :rq, :eq, :cy, :sd, :ed, :mu, 0, :lt, :ao, :ns, :oc, :ec, :up, :nt)',
+                        [
+                            'c'  => $newCode,
+                            't'  => $src['type'],
+                            'v'  => $src['value'],
+                            'r'  => (int) $src['recurring'],
+                            'rf' => (int) ($src['recur_for'] ?? 0),
+                            'at' => $src['applies_to'] ?? null,
+                            'rq' => $src['requires'] ?? null,
+                            'eq' => (int) ($src['existing_qualify'] ?? 0),
+                            'cy' => $src['cycles'] ?? null,
+                            'sd' => $src['start_date'] ?? null,
+                            'ed' => $src['expires_at'] ?? null,
+                            'mu' => (int) $src['max_uses'],
+                            'lt' => (int) ($src['lifetime'] ?? 0),
+                            'ao' => (int) ($src['apply_once'] ?? 0),
+                            'ns' => (int) ($src['new_signups'] ?? 0),
+                            'oc' => (int) ($src['once_per_client'] ?? 0),
+                            'ec' => (int) ($src['existing_client'] ?? 0),
+                            'up' => (int) ($src['upgrades'] ?? 0),
+                            'nt' => $src['notes'] ?? null,
+                        ]
+                    );
+                    flash('success', "Promotion duplicated as {$newCode}.");
+                }
+                redirect(admin_url('setup/promotions'));
+            } elseif ($act === 'delete') {
+                $pid = (int) ($_POST['id'] ?? 0);
+                if ($pid > 0) {
+                    Database::execute('DELETE FROM promotions WHERE id = :id', ['id' => $pid]);
+                    flash('success', 'Promotion deleted.');
+                }
+                redirect(admin_url('setup/promotions'));
+            } else {
+                $pid  = (int) ($_POST['id'] ?? 0);
+                $code = strtoupper(trim((string) ($_POST['code'] ?? '')));
+                $type = in_array($_POST['type'] ?? 'Percentage', ['Percentage', 'Fixed Amount', 'Free Setup'], true) ? (string) $_POST['type'] : 'Percentage';
+                $val  = (float) ($_POST['value'] ?? 0);
+                if ($code !== '') {
+                    $params = [
+                        'c'  => $code,
+                        't'  => $type,
+                        'v'  => $val,
+                        'r'  => !empty($_POST['recurring']) ? 1 : 0,
+                        'rf' => max(0, (int) ($_POST['recur_for'] ?? 0)),
+                        'at' => json_encode(array_values(array_map('intval', (array) ($_POST['applies_to'] ?? [])))),
+                        'rq' => json_encode(array_values(array_map('intval', (array) ($_POST['requires'] ?? [])))),
+                        'eq' => !empty($_POST['existing_qualify']) ? 1 : 0,
+                        'cy' => json_encode(array_values(array_map('strval', (array) ($_POST['cycles'] ?? [])))),
+                        'sd' => ($_POST['start_date'] ?? '') !== '' ? $_POST['start_date'] : null,
+                        'ed' => ($_POST['expires_at'] ?? '') !== '' ? $_POST['expires_at'] : null,
+                        'mu' => max(0, (int) ($_POST['max_uses'] ?? 0)),
+                        'us' => max(0, (int) ($_POST['uses'] ?? 0)),
+                        'lt' => !empty($_POST['lifetime']) ? 1 : 0,
+                        'ao' => !empty($_POST['apply_once']) ? 1 : 0,
+                        'ns' => !empty($_POST['new_signups']) ? 1 : 0,
+                        'oc' => !empty($_POST['once_per_client']) ? 1 : 0,
+                        'ec' => !empty($_POST['existing_client']) ? 1 : 0,
+                        'up' => !empty($_POST['upgrades']) ? 1 : 0,
+                        'nt' => trim((string) ($_POST['notes'] ?? '')),
+                    ];
+                    if ($pid > 0) {
+                        $params['id'] = $pid;
+                        Database::execute(
+                            'UPDATE promotions SET code=:c, type=:t, value=:v, recurring=:r, recur_for=:rf, applies_to=:at, requires=:rq, existing_qualify=:eq, cycles=:cy, start_date=:sd, expires_at=:ed, max_uses=:mu, uses=:us, lifetime=:lt, apply_once=:ao, new_signups=:ns, once_per_client=:oc, existing_client=:ec, upgrades=:up, notes=:nt WHERE id=:id',
+                            $params
+                        );
+                        flash('success', "Promotion {$code} updated.");
+                    } else {
+                        Database::execute(
+                            'INSERT INTO promotions (code, type, value, recurring, recur_for, applies_to, requires, existing_qualify, cycles, start_date, expires_at, max_uses, uses, lifetime, apply_once, new_signups, once_per_client, existing_client, upgrades, notes)
+                             VALUES (:c, :t, :v, :r, :rf, :at, :rq, :eq, :cy, :sd, :ed, :mu, :us, :lt, :ao, :ns, :oc, :ec, :up, :nt)',
+                            $params
+                        );
+                        flash('success', "Promotion {$code} created.");
+                    }
+                }
             }
             redirect(admin_url('setup/promotions'));
         }
-        $items = Database::fetchAll('SELECT * FROM promotions ORDER BY id DESC');
-        view('admin/extras/promotions', $this->baseData('Promotions & Coupons') + ['items' => $items]);
+
+        $action = (string) ($_GET['action'] ?? '');
+        $editId = (int) ($_GET['id'] ?? 0);
+        if ($action === 'new' || ($action === 'edit' && $editId > 0)) {
+            $editing = $editId > 0 ? Database::fetchOne('SELECT * FROM promotions WHERE id = :id LIMIT 1', ['id' => $editId]) : null;
+            $products = Database::fetchAll('SELECT p.id, p.name, pg.name AS group_name FROM products p LEFT JOIN product_groups pg ON pg.id = p.group_id ORDER BY pg.sort_order ASC, p.name ASC');
+            view('admin/extras/promotions', $this->baseData('Promotions & Coupons') + [
+                'mode'     => 'form',
+                'editing'  => $editing,
+                'products' => $products,
+            ]);
+            return;
+        }
+
+        $filter = (string) ($_GET['filter'] ?? 'active');
+        $today = date('Y-m-d');
+        $all = Database::fetchAll('SELECT * FROM promotions ORDER BY id DESC');
+        $items = array_values(array_filter($all, static function (array $p) use ($filter, $today): bool {
+            $expired = (!empty($p['expires_at']) && $p['expires_at'] < $today) || ((int) $p['max_uses'] > 0 && (int) $p['uses'] >= (int) $p['max_uses']);
+            if ($filter === 'expired') return $expired;
+            if ($filter === 'active') return !$expired;
+            return true;
+        }));
+        view('admin/extras/promotions', $this->baseData('Promotions & Coupons') + [
+            'mode'   => 'list',
+            'filter' => $filter,
+            'items'  => $items,
+        ]);
     }
 
     public function currencies(): void
@@ -714,17 +823,218 @@ final class ExtrasController
         ]);
     }
 
+    public function emailSignatures(): void
+    {
+        $rawList = Settings::get('email_signatures_json', '');
+        $sigs = $rawList !== '' ? json_decode($rawList, true) : null;
+        $company = Settings::get('company_name', 'Booston Hosting');
+        $sysEmail = Settings::get('system_email', 'support@' . ($_SERVER['HTTP_HOST'] ?? 'example.com'));
+        $sysUrl = Settings::get('domain', '') ?: Settings::get('system_url', app_url());
+        $logoUrl = Settings::get('logo_url', '') ?: app_url('public/assets/img/brand/icon.svg');
+
+        if (!is_array($sigs) || empty($sigs)) {
+            $sigs = [[
+                'id'         => 'default',
+                'name'       => 'Default Signature',
+                'template'   => 2,
+                'full_name'  => 'Support Team',
+                'title'      => 'Customer Success & Technical Operations',
+                'department' => 'Support Department',
+                'company'    => $company,
+                'phone'      => '+880 1800-000000',
+                'email'      => $sysEmail,
+                'website'    => $sysUrl,
+                'address'    => 'Dhaka, Bangladesh',
+                'facebook'   => '',
+                'linkedin'   => '',
+                'twitter'    => '',
+                'cta_label'  => 'Client Portal',
+                'logo_url'   => $logoUrl,
+                'img_shape'  => 'circle',
+                'img_size'   => 72,
+                'color'      => '#1858a8',
+                'font'       => 'Inter, Arial, sans-serif',
+                'divider'    => 'solid',
+                'raw_html'   => Settings::get('mail_signature', ''),
+                'mode'       => 'visual',
+            ]];
+        }
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $act = (string) ($_POST['action'] ?? 'save');
+            if ($act === 'save') {
+                $postedJson = trim((string) ($_POST['signatures_json'] ?? ''));
+                $decoded = $postedJson !== '' ? json_decode($postedJson, true) : null;
+                $activeId = (string) ($_POST['active_sig_id'] ?? 'default');
+                $newUse = (string) ($_POST['mail_signature_new'] ?? $activeId);
+                $replyUse = (string) ($_POST['mail_signature_reply'] ?? $activeId);
+                $renderedHtml = (string) ($_POST['rendered_html'] ?? '');
+
+                if (is_array($decoded) && !empty($decoded)) {
+                    Settings::set('email_signatures_json', json_encode($decoded, JSON_UNESCAPED_UNICODE));
+                }
+                Settings::set('mail_signature_new', $newUse);
+                Settings::set('mail_signature_reply', $replyUse);
+                if (trim($renderedHtml) !== '') {
+                    Settings::set('mail_signature', $renderedHtml);
+                }
+                flash('success', 'Email signature design saved & applied to {$signature} across all transactional emails.');
+            }
+            redirect(admin_url('setup/email-signatures'));
+        }
+
+        view('admin/extras/email_signatures', $this->baseData('Visual Email Signature Builder') + [
+            'signatures' => $sigs,
+            'newUse'     => Settings::get('mail_signature_new', 'default'),
+            'replyUse'   => Settings::get('mail_signature_reply', 'default'),
+        ]);
+    }
+
     public function departments(): void
     {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $name = trim((string) ($_POST['name'] ?? ''));
-            if ($name !== '') {
-                Database::execute('INSERT INTO ticket_departments (name, email) VALUES (:n, :e)', ['n' => $name, 'e' => trim((string) ($_POST['email'] ?? ''))]);
-                flash('success', 'Support department added.');
+            $act = (string) ($_POST['action'] ?? 'save');
+            $did = (int) ($_POST['id'] ?? 0);
+            if ($act === 'delete' && $did > 0) {
+                Database::execute('DELETE FROM ticket_departments WHERE id = :id', ['id' => $did]);
+                flash('success', 'Support department deleted.');
+                redirect(admin_url('setup/departments'));
+            } elseif ($act === 'test_mail') {
+                $host = trim((string) ($_POST['mail_host'] ?? ''));
+                $port = max(1, (int) ($_POST['mail_port'] ?? 110));
+                if ($host === '') {
+                    json_response(['ok' => false, 'message' => 'Enter Mail Hostname first.']);
+                }
+                $fp = @fsockopen($host, $port, $errno, $errstr, 5);
+                if ($fp) {
+                    fclose($fp);
+                    json_response(['ok' => true, 'message' => "Connected to {$host}:{$port} successfully."]);
+                }
+                json_response(['ok' => false, 'message' => "Connection failed ({$errno}): {$errstr}"]);
+            } elseif ($act === 'add_field' && $did > 0) {
+                $row = Database::fetchOne('SELECT custom_fields FROM ticket_departments WHERE id = :id LIMIT 1', ['id' => $did]);
+                $cfs = json_decode((string) ($row['custom_fields'] ?? '[]'), true) ?: [];
+                $fn = trim((string) ($_POST['field_name'] ?? ''));
+                if ($fn !== '') {
+                    $cfs[] = [
+                        'name'        => $fn,
+                        'order'       => (int) ($_POST['field_order'] ?? 0),
+                        'type'        => (string) ($_POST['field_type'] ?? 'Text Box'),
+                        'description' => trim((string) ($_POST['field_desc'] ?? '')),
+                        'validation'  => trim((string) ($_POST['field_validation'] ?? '')),
+                        'options'     => trim((string) ($_POST['field_options'] ?? '')),
+                        'admin_only'  => !empty($_POST['field_admin_only']) ? 1 : 0,
+                        'required'    => !empty($_POST['field_required']) ? 1 : 0,
+                    ];
+                    Database::execute('UPDATE ticket_departments SET custom_fields = :cf WHERE id = :id', ['cf' => json_encode($cfs), 'id' => $did]);
+                    flash('success', "Custom field '{$fn}' added.");
+                }
+                redirect(admin_url("setup/departments?action=edit&id={$did}&tab=fields"));
+            } elseif ($act === 'del_field' && $did > 0) {
+                $idx = (int) ($_POST['field_idx'] ?? -1);
+                $row = Database::fetchOne('SELECT custom_fields FROM ticket_departments WHERE id = :id LIMIT 1', ['id' => $did]);
+                $cfs = json_decode((string) ($row['custom_fields'] ?? '[]'), true) ?: [];
+                if (isset($cfs[$idx])) {
+                    array_splice($cfs, $idx, 1);
+                    Database::execute('UPDATE ticket_departments SET custom_fields = :cf WHERE id = :id', ['cf' => json_encode(array_values($cfs)), 'id' => $did]);
+                    flash('success', 'Custom field removed.');
+                }
+                redirect(admin_url("setup/departments?action=edit&id={$did}&tab=fields"));
+            } else {
+                $name = trim((string) ($_POST['name'] ?? ''));
+                if ($name !== '') {
+                    $mailCfg = [
+                        'provider' => (string) ($_POST['mail_provider'] ?? 'POP3/IMAP'),
+                        'host'     => trim((string) ($_POST['mail_host'] ?? '')),
+                        'port'     => (int) ($_POST['mail_port'] ?? 110),
+                        'email'    => trim((string) ($_POST['mail_email'] ?? '')),
+                        'pass'     => (string) ($_POST['mail_pass'] ?? ''),
+                    ];
+                    $params = [
+                        'n'   => $name,
+                        'd'   => trim((string) ($_POST['description'] ?? '')),
+                        'e'   => trim((string) ($_POST['email'] ?? '')),
+                        'aa'  => json_encode(array_values(array_map('intval', (array) ($_POST['assigned_admins'] ?? [])))),
+                        'co'  => !empty($_POST['clients_only']) ? 1 : 0,
+                        'pr'  => !empty($_POST['pipe_replies_only']) ? 1 : 0,
+                        'na'  => !empty($_POST['no_autoresponder']) ? 1 : 0,
+                        'fr'  => !empty($_POST['feedback_request']) ? 1 : 0,
+                        'hd'  => !empty($_POST['hidden']) ? 1 : 0,
+                        'mc'  => json_encode($mailCfg),
+                    ];
+                    if ($did > 0) {
+                        $params['id'] = $did;
+                        Database::execute(
+                            'UPDATE ticket_departments SET name=:n, description=:d, email=:e, assigned_admins=:aa, clients_only=:co, pipe_replies_only=:pr, no_autoresponder=:na, feedback_request=:fr, hidden=:hd, mail_config=:mc WHERE id=:id',
+                            $params
+                        );
+                        flash('success', "Department '{$name}' updated.");
+                        redirect(admin_url("setup/departments?action=edit&id={$did}"));
+                    } else {
+                        Database::execute(
+                            'INSERT INTO ticket_departments (name, description, email, assigned_admins, clients_only, pipe_replies_only, no_autoresponder, feedback_request, hidden, mail_config) VALUES (:n, :d, :e, :aa, :co, :pr, :na, :fr, :hd, :mc)',
+                            $params
+                        );
+                        flash('success', "Department '{$name}' created.");
+                    }
+                }
+                redirect(admin_url('setup/departments'));
             }
-            redirect(admin_url('setup/departments'));
         }
+
+        $action = (string) ($_GET['action'] ?? '');
+        $editId = (int) ($_GET['id'] ?? 0);
+        if ($action === 'new' || ($action === 'edit' && $editId > 0)) {
+            $editing = $editId > 0 ? Database::fetchOne('SELECT * FROM ticket_departments WHERE id = :id LIMIT 1', ['id' => $editId]) : null;
+            $admins = Database::fetchAll('SELECT id, username, first_name, last_name FROM admins ORDER BY id ASC');
+            view('admin/extras/departments', $this->baseData($editing ? 'Edit Department — ' . $editing['name'] : 'Add Support Department') + [
+                'mode'    => 'form',
+                'editing' => $editing,
+                'admins'  => $admins,
+                'tab'     => (string) ($_GET['tab'] ?? 'details'),
+            ]);
+            return;
+        }
+
         $items = Database::fetchAll('SELECT * FROM ticket_departments ORDER BY sort_order ASC, id ASC');
-        view('admin/extras/departments', $this->baseData('Support Departments') + ['items' => $items]);
+        view('admin/extras/departments', $this->baseData('Support Ticket Departments') + [
+            'mode'  => 'list',
+            'items' => $items,
+        ]);
+    }
+
+    public function spamControl(): void
+    {
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $act = (string) ($_POST['action'] ?? 'add');
+            if ($act === 'delete') {
+                $sid = (int) ($_POST['id'] ?? 0);
+                if ($sid > 0) {
+                    Database::execute('DELETE FROM ticket_spam_filters WHERE id = :id', ['id' => $sid]);
+                    flash('success', 'Spam filter removed.');
+                }
+            } else {
+                $type = in_array($_POST['type'] ?? 'sender', ['sender', 'subject', 'phrase'], true) ? (string) $_POST['type'] : 'sender';
+                $val  = trim((string) ($_POST['content'] ?? ''));
+                if ($val !== '') {
+                    Database::execute('INSERT INTO ticket_spam_filters (type, content) VALUES (:t, :c)', ['t' => $type, 'c' => $val]);
+                    flash('success', 'Added spam control rule.');
+                }
+                redirect(admin_url('setup/spam-control?tab=' . $type));
+            }
+            redirect(admin_url('setup/spam-control'));
+        }
+        $tab = in_array($_GET['tab'] ?? 'sender', ['sender', 'subject', 'phrase'], true) ? (string) $_GET['tab'] : 'sender';
+        $items = Database::fetchAll('SELECT * FROM ticket_spam_filters WHERE type = :t ORDER BY id DESC', ['t' => $tab]);
+        $counts = [
+            'sender'  => (int) Database::fetchColumn("SELECT COUNT(*) FROM ticket_spam_filters WHERE type='sender'"),
+            'subject' => (int) Database::fetchColumn("SELECT COUNT(*) FROM ticket_spam_filters WHERE type='subject'"),
+            'phrase'  => (int) Database::fetchColumn("SELECT COUNT(*) FROM ticket_spam_filters WHERE type='phrase'"),
+        ];
+        view('admin/extras/spam_control', $this->baseData('Support Ticket Spam Control') + [
+            'tab'    => $tab,
+            'items'  => $items,
+            'counts' => $counts,
+        ]);
     }
 }

@@ -37,8 +37,9 @@ final class ClientsController
         $admin = Auth::requireAdmin();
         $q = trim((string) ($_GET['q'] ?? ''));
         $status = trim((string) ($_GET['status'] ?? ''));
+        $hideInactive = ($_GET['hide_inactive'] ?? '0') === '1';
         $page = max(1, (int) ($_GET['page'] ?? 1));
-        $perPage = 25;
+        $perPage = max(10, min(200, (int) Settings::get('records_per_page', '25')));
         $offset = ($page - 1) * $perPage;
 
         $where = [];
@@ -46,6 +47,8 @@ final class ClientsController
         if ($status !== '' && in_array($status, ['Active', 'Inactive', 'Closed'], true)) {
             $where[] = 'c.status = :status';
             $params['status'] = $status;
+        } elseif ($hideInactive) {
+            $where[] = "c.status = 'Active'";
         }
         if ($q !== '') {
             $where[] = '(c.first_name LIKE :q1 OR c.last_name LIKE :q2 OR c.company_name LIKE :q3 OR c.email LIKE :q4)';
@@ -62,10 +65,17 @@ final class ClientsController
             "SELECT COUNT(*) FROM clients c {$whereSql}",
             $params
         );
+        $inactiveCount = (int) Database::fetchColumn("SELECT COUNT(*) FROM clients WHERE status != 'Active'");
+        $totalPages = max(1, (int) ceil($total / $perPage));
+        if ($page > $totalPages) {
+            $page = $totalPages;
+            $offset = ($page - 1) * $perPage;
+        }
 
         $clients = Database::fetchAll(
             "SELECT c.*,
-                    (SELECT COUNT(*) FROM hosting_services hs WHERE hs.client_id = c.id AND hs.status = 'Active') AS active_services
+                    (SELECT COUNT(*) FROM hosting_services hs WHERE hs.client_id = c.id AND hs.status = 'Active') AS active_services,
+                    (SELECT COUNT(*) FROM hosting_services hs2 WHERE hs2.client_id = c.id) AS total_services
              FROM clients c
              {$whereSql}
              ORDER BY c.id DESC
@@ -74,20 +84,50 @@ final class ClientsController
         );
 
         view('admin/clients/index', [
-            'pageTitle'   => 'Clients',
-            'admin'       => $admin,
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'version'     => Settings::get('version', '1.0.0'),
-            'cacheDriver' => Cache::driver(),
-            'clients'     => $clients,
-            'total'       => $total,
-            'page'        => $page,
-            'perPage'     => $perPage,
-            'q'           => $q,
-            'status'      => $status,
-            'success'     => flash('success'),
-            'error'       => flash('error'),
+            'pageTitle'     => 'Clients',
+            'admin'         => $admin,
+            'companyName'   => Settings::get('company_name', 'Booston Billing'),
+            'version'       => Settings::get('version', '1.0.0'),
+            'cacheDriver'   => Cache::driver(),
+            'clients'       => $clients,
+            'total'         => $total,
+            'inactiveCount' => $inactiveCount,
+            'hideInactive'  => $hideInactive,
+            'page'          => $page,
+            'perPage'       => $perPage,
+            'totalPages'    => $totalPages,
+            'q'             => $q,
+            'status'        => $status,
+            'success'       => flash('success'),
+            'error'         => flash('error'),
         ]);
+    }
+
+    public function bulkMessage(): void
+    {
+        Auth::requireAdmin();
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['client_ids'] ?? [])))));
+        $subject = trim((string) ($_POST['subject'] ?? ''));
+        $message = trim((string) ($_POST['message'] ?? ''));
+        if (empty($ids) || $subject === '' || $message === '') {
+            flash('error', 'Select at least one client and enter both Subject and Message.');
+            redirect(admin_url('clients'));
+        }
+        $sent = 0;
+        $inSql = implode(',', $ids);
+        $rows = Database::fetchAll("SELECT id, first_name, last_name, email FROM clients WHERE id IN ({$inSql})");
+        foreach ($rows as $c) {
+            $body = str_replace(
+                ['{$client_name}', '{$first_name}', '{$company_name}'],
+                [trim($c['first_name'] . ' ' . $c['last_name']), (string) $c['first_name'], Settings::get('company_name', 'Booston Billing')],
+                $message
+            );
+            if (MailerService::send((int) $c['id'], (string) $c['email'], $subject, nl2br(e($body)))) {
+                $sent++;
+            }
+        }
+        flash('success', "Mass message sent to {$sent} of " . count($rows) . ' selected client(s).');
+        redirect(admin_url('clients'));
     }
 
     public function showAdd(): void

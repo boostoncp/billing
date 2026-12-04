@@ -100,6 +100,7 @@ $router->get('/admin', [DashboardController::class, 'index']);
 
 // Phase 2: Clients, Services, Orders, Billing, Setup, Search
 $router->get('/admin/clients', [ClientsController::class, 'index']);
+$router->post('/admin/clients/bulk-message', [ClientsController::class, 'bulkMessage']);
 $router->get('/admin/clients/add', [ClientsController::class, 'showAdd']);
 $router->post('/admin/clients/add', [ClientsController::class, 'store']);
 $router->get('/admin/clients/{id}', [ClientsController::class, 'show']);
@@ -196,6 +197,8 @@ $router->post('/admin/utilities/todolist', [UtilitiesController::class, 'storeTo
 $router->post('/admin/utilities/todolist/{id}/complete', [UtilitiesController::class, 'completeTodo']);
 $router->get('/admin/utilities/whois', [UtilitiesController::class, 'whois']);
 $router->get('/admin/utilities/database', [UtilitiesController::class, 'databaseStatus']);
+$router->get('/admin/utilities/update', [UtilitiesController::class, 'updater']);
+$router->post('/admin/utilities/update', [UtilitiesController::class, 'updater']);
 
 $router->get('/admin/setup/admins', [UtilitiesController::class, 'admins']);
 $router->post('/admin/setup/admins', [UtilitiesController::class, 'storeAdmin']);
@@ -243,8 +246,12 @@ $router->get('/admin/setup/tax', [ExtrasController::class, 'tax']);
 $router->post('/admin/setup/tax', [ExtrasController::class, 'tax']);
 $router->get('/admin/setup/email-templates', [ExtrasController::class, 'emailTemplates']);
 $router->post('/admin/setup/email-templates', [ExtrasController::class, 'emailTemplates']);
+$router->get('/admin/setup/email-signatures', [ExtrasController::class, 'emailSignatures']);
+$router->post('/admin/setup/email-signatures', [ExtrasController::class, 'emailSignatures']);
 $router->get('/admin/setup/departments', [ExtrasController::class, 'departments']);
 $router->post('/admin/setup/departments', [ExtrasController::class, 'departments']);
+$router->get('/admin/setup/spam-control', [ExtrasController::class, 'spamControl']);
+$router->post('/admin/setup/spam-control', [ExtrasController::class, 'spamControl']);
 
 // Phase 6: External REST API v1, 2FA, Security, Domain Pricing, Config Options & Addons
 $router->post('/api/v1', [ApiController::class, 'handle']);

@@ -10,7 +10,7 @@ final class SchemaSync
 {
     public static function ensure(): void
     {
-        $done = Cache::get('system:schema_sync:v10', false);
+        $done = Cache::get('system:schema_sync:v11', false);
         if ($done === true) {
             return;
         }
@@ -215,6 +215,15 @@ final class SchemaSync
               PRIMARY KEY (`id`),
               KEY `idx_pcf_prod` (`product_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS `ticket_spam_filters` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `type` ENUM('sender','subject','phrase') NOT NULL DEFAULT 'sender',
+              `content` VARCHAR(255) NOT NULL,
+              `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              KEY `idx_tsf_type` (`type`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ];
 
         foreach ($queries as $sql) {
@@ -239,6 +248,28 @@ final class SchemaSync
         self::addColumnIfMissing($pdo, 'configurable_options', 'sort_order', 'INT NOT NULL DEFAULT 0');
         self::addColumnIfMissing($pdo, 'configurable_options', 'hidden', 'TINYINT(1) NOT NULL DEFAULT 0');
         self::addColumnIfMissing($pdo, 'configurable_options', 'sub_options', 'LONGTEXT NULL');
+        self::addColumnIfMissing($pdo, 'promotions', 'recur_for', 'INT UNSIGNED NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'promotions', 'applies_to', 'TEXT NULL');
+        self::addColumnIfMissing($pdo, 'promotions', 'requires', 'TEXT NULL');
+        self::addColumnIfMissing($pdo, 'promotions', 'existing_qualify', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'promotions', 'cycles', 'TEXT NULL');
+        self::addColumnIfMissing($pdo, 'promotions', 'start_date', 'DATE NULL');
+        self::addColumnIfMissing($pdo, 'promotions', 'lifetime', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'promotions', 'apply_once', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'promotions', 'new_signups', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'promotions', 'once_per_client', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'promotions', 'existing_client', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'promotions', 'upgrades', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'promotions', 'notes', 'TEXT NULL');
+        self::addColumnIfMissing($pdo, 'ticket_departments', 'description', "VARCHAR(255) NOT NULL DEFAULT ''");
+        self::addColumnIfMissing($pdo, 'ticket_departments', 'clients_only', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'ticket_departments', 'pipe_replies_only', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'ticket_departments', 'no_autoresponder', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'ticket_departments', 'feedback_request', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'ticket_departments', 'assigned_admins', 'TEXT NULL');
+        self::addColumnIfMissing($pdo, 'ticket_departments', 'mail_config', 'TEXT NULL');
+        self::addColumnIfMissing($pdo, 'ticket_departments', 'custom_fields', 'LONGTEXT NULL');
+        self::addColumnIfMissing($pdo, 'ticket_departments', 'sort_order', 'INT NOT NULL DEFAULT 0');
 
         $tplStmt = $pdo->prepare('INSERT IGNORE INTO `email_templates` (`type`, `name`, `subject`, `message`) VALUES (:t, :n, :s, :m)');
         foreach (\App\Services\MailerService::defaultTemplates() as $tplName => $tpl) {
@@ -250,7 +281,7 @@ final class SchemaSync
             ]);
         }
 
-        Cache::set('system:schema_sync:v10', true, 86400);
+        Cache::set('system:schema_sync:v11', true, 86400);
     }
 
     private static function addColumnIfMissing(\PDO $pdo, string $table, string $col, string $def): void

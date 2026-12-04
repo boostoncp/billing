@@ -30,6 +30,7 @@ foreach (($items ?? []) as $it) {
   <div class="d-flex flex-wrap gap-2 align-items-center">
     <input type="text" id="bb-tpl-search" class="form-control form-control-sm" style="width:200px;" placeholder="Filter templates...">
     <a href="<?= e(admin_url('setup/email-templates?action=new')) ?>" class="btn btn-sm btn-primary">+ Create New Email Template</a>
+    <a href="<?= e(admin_url('setup/email-signatures')) ?>" class="btn btn-sm btn-outline-primary"><i class="bi bi-pen me-1"></i>Email Signatures (10 Designs)</a>
     <form method="post" action="<?= e(admin_url('setup/email-templates')) ?>" class="m-0">
       <?= \App\Core\Csrf::field() ?>
       <button type="submit" name="action" value="sync_defaults" class="btn btn-sm btn-outline-secondary">Sync Defaults</button>

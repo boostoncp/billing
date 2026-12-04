@@ -125,6 +125,15 @@ final class SecurityCatalogController
     public function domainPricing(): void
     {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $act = (string) ($_POST['action'] ?? 'save');
+            if ($act === 'delete') {
+                $did = (int) ($_POST['id'] ?? 0);
+                if ($did > 0) {
+                    Database::execute('DELETE FROM domain_pricing WHERE id = :id', ['id' => $did]);
+                    flash('success', 'TLD pricing deleted.');
+                }
+                redirect(admin_url('setup/domain-pricing'));
+            }
             $tld = '.' . ltrim(strtolower(trim((string) ($_POST['tld'] ?? ''))), '.');
             if (strlen($tld) > 1) {
                 Database::execute(
@@ -133,7 +142,7 @@ final class SecurityCatalogController
                      ON DUPLICATE KEY UPDATE registrar=VALUES(registrar), register_price=VALUES(register_price), transfer_price=VALUES(transfer_price), renew_price=VALUES(renew_price)',
                     [
                         't'   => $tld,
-                        'reg' => trim((string) ($_POST['registrar'] ?? 'resellerclub')),
+                        'reg' => trim((string) ($_POST['registrar'] ?? 'manual')),
                         'rp'  => (float) ($_POST['register_price'] ?? 12.99),
                         'tp'  => (float) ($_POST['transfer_price'] ?? 12.99),
                         'np'  => (float) ($_POST['renew_price'] ?? 12.99),
@@ -143,8 +152,19 @@ final class SecurityCatalogController
             }
             redirect(admin_url('setup/domain-pricing'));
         }
+        $registrars = [];
+        foreach (\App\Services\ModuleLoader::listRegistrarModules() as $slug) {
+            $schema = \App\Services\ModuleLoader::getRegistrarSchema($slug);
+            $vals   = \App\Services\ModuleLoader::getRegistrarSettings($slug);
+            $active = ($slug === 'manual') || !empty(array_filter($vals, static fn($x) => $x !== ''));
+            $registrars[] = ['id' => $slug, 'name' => $schema['name'] ?? ucfirst($slug), 'active' => $active];
+        }
+        usort($registrars, static fn($a, $b) => ($b['active'] <=> $a['active']) ?: strcmp($a['id'], $b['id']));
         $items = Database::fetchAll('SELECT * FROM domain_pricing ORDER BY sort_order ASC, id ASC');
-        view('admin/setup/domain_pricing', $this->base('Domain Pricing') + ['items' => $items]);
+        view('admin/setup/domain_pricing', $this->base('Domain Pricing') + [
+            'items'      => $items,
+            'registrars' => $registrars,
+        ]);
     }
 
     public function configurableOptions(): void
