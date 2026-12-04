@@ -116,6 +116,11 @@ final class MailerService
                 'subject' => 'Welcome to {$company_name}!',
                 'message' => '<p>Dear {$client_name},</p><p>Thank you for creating an account with <strong>{$company_name}</strong>.</p><p>You can manage your hosting services, domains, invoices, and support tickets anytime from your Client Area:</p><p><a href="{$system_url}/client">{$system_url}/client</a></p>',
             ],
+            'Client Password Reset' => [
+                'type'    => 'general',
+                'subject' => 'Password Reset Request — {$company_name}',
+                'message' => '<p>Dear {$client_name},</p><p>We received a request to reset your Client Area password. Click the secure link below to choose a new password (valid for 60 minutes):</p><p><a href="{$reset_url}">{$reset_url}</a></p><p>If you did not request a password reset, you can safely ignore this email.</p>',
+            ],
             'Invoice Created' => [
                 'type'    => 'invoice',
                 'subject' => 'Invoice #{$invoice_num} Generated',

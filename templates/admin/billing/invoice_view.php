@@ -15,7 +15,7 @@ $iid = (int) $invoice['id'];
       <button type="submit" name="action" value="mark_cancelled" class="btn btn-sm btn-outline-danger">Mark Cancelled</button>
       <button type="submit" name="action" value="send_email" class="btn btn-sm btn-outline-primary">Send Email</button>
     </form>
-    <button type="button" onclick="window.print()" class="btn btn-sm btn-outline-secondary"><i class="bi bi-printer me-1"></i> Print</button>
+    <a href="<?= e(admin_url("billing/invoices/{$iid}/print")) ?>" target="_blank" class="btn btn-sm btn-outline-secondary"><i class="bi bi-printer me-1"></i> Print / PDF</a>
     <a href="<?= e(admin_url('billing/invoices')) ?>" class="btn btn-sm btn-outline-secondary">&larr; Invoices</a>
   </div>
 </div>

@@ -5,7 +5,10 @@ $iid = (int) $invoice['id'];
 ?>
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h1 class="h4 fw-semibold mb-0">Invoice #<?= e($invoice['invoice_num'] ?: (string) $iid) ?></h1>
-  <a href="<?= e(app_url('client/invoices')) ?>" class="btn btn-outline-secondary btn-sm">Back to Invoices</a>
+  <div class="d-flex gap-2">
+    <a href="<?= e(app_url("client/invoices/{$iid}/print")) ?>" target="_blank" class="btn btn-outline-primary btn-sm"><i class="bi bi-printer me-1"></i>Print / PDF</a>
+    <a href="<?= e(app_url('client/invoices')) ?>" class="btn btn-outline-secondary btn-sm">Back to Invoices</a>
+  </div>
 </div>
 
 <?php if (!empty($success)): ?><div class="alert alert-success"><?= e($success) ?></div><?php endif; ?>

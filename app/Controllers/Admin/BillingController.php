@@ -141,6 +141,27 @@ final class BillingController
         ]);
     }
 
+    public function printInvoice(array $params): void
+    {
+        Auth::requireAdmin();
+        $id = (int) ($params['id'] ?? 0);
+        $invoice = Database::fetchOne(
+            'SELECT i.*, c.first_name, c.last_name, c.company_name, c.email, c.address1, c.city, c.postcode, c.country
+             FROM invoices i LEFT JOIN clients c ON c.id = i.client_id
+             WHERE i.id = :id LIMIT 1',
+            ['id' => $id]
+        );
+        if (!$invoice) {
+            redirect(admin_url('billing/invoices'));
+        }
+        $items = Database::fetchAll('SELECT * FROM invoice_items WHERE invoice_id = :id ORDER BY id ASC', ['id' => $id]);
+        $transactions = Database::fetchAll('SELECT * FROM transactions WHERE invoice_id = :id ORDER BY id DESC', ['id' => $id]);
+        $companyName = Settings::get('company_name', 'Booston Billing');
+        $companyEmail = Settings::get('system_email', '');
+        $backUrl = admin_url("billing/invoices/{$id}");
+        require base_path('templates/shared/invoice_print.php');
+    }
+
     public function addPayment(array $params): void
     {
         $admin = Auth::requireAdmin();

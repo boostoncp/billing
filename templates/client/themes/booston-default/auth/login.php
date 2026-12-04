@@ -11,6 +11,7 @@ ob_start();
         <?= \App\Core\Csrf::field() ?>
         <div class="mb-3"><label class="form-label">Email Address</label><input type="email" name="email" class="form-control" required autofocus></div>
         <div class="mb-3"><label class="form-label">Password</label><input type="password" name="password" class="form-control" required></div>
+        <div class="d-flex justify-content-end mb-3"><a href="<?= e(app_url('password/reset')) ?>" class="small text-decoration-none">Forgot Password?</a></div>
         <button type="submit" class="btn btn-primary w-100">Sign In</button>
       </form>
       <div class="text-center mt-3 small">Don't have an account? <a href="<?= e(app_url('register')) ?>">Register</a></div>

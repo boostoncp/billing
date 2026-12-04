@@ -10,7 +10,7 @@ final class SchemaSync
 {
     public static function ensure(): void
     {
-        $done = Cache::get('system:schema_sync:v5', false);
+        $done = Cache::get('system:schema_sync:v6', false);
         if ($done === true) {
             return;
         }
@@ -178,6 +178,18 @@ final class SchemaSync
               PRIMARY KEY (`id`),
               UNIQUE KEY `uniq_banned_email` (`domain_or_email`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS `password_resets` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `email` VARCHAR(191) NOT NULL,
+              `token_hash` CHAR(64) NOT NULL,
+              `expires_at` DATETIME NOT NULL,
+              `used` TINYINT(1) NOT NULL DEFAULT 0,
+              `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              KEY `idx_pw_reset_email` (`email`),
+              KEY `idx_pw_reset_token` (`token_hash`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ];
 
         foreach ($queries as $sql) {
@@ -201,7 +213,7 @@ final class SchemaSync
             ]);
         }
 
-        Cache::set('system:schema_sync:v5', true, 86400);
+        Cache::set('system:schema_sync:v6', true, 86400);
     }
 
     private static function addColumnIfMissing(\PDO $pdo, string $table, string $col, string $def): void

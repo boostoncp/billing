@@ -249,6 +249,27 @@ final class ClientPortalController
         ]);
     }
 
+    public function printInvoice(array $params): void
+    {
+        $c = Auth::requireClient();
+        $id = (int) ($params['id'] ?? 0);
+        $invoice = Database::fetchOne(
+            'SELECT i.*, c.first_name, c.last_name, c.company_name, c.email, c.address1, c.city, c.postcode, c.country
+             FROM invoices i LEFT JOIN clients c ON c.id = i.client_id
+             WHERE i.id = :id AND i.client_id = :cid LIMIT 1',
+            ['id' => $id, 'cid' => (int) $c['id']]
+        );
+        if (!$invoice) {
+            redirect(app_url('client/invoices'));
+        }
+        $items = Database::fetchAll('SELECT * FROM invoice_items WHERE invoice_id = :id ORDER BY id ASC', ['id' => $id]);
+        $transactions = Database::fetchAll('SELECT * FROM transactions WHERE invoice_id = :id ORDER BY id DESC', ['id' => $id]);
+        $companyName = Settings::get('company_name', 'Booston Billing');
+        $companyEmail = Settings::get('system_email', '');
+        $backUrl = app_url("client/invoices/{$id}");
+        require base_path('templates/shared/invoice_print.php');
+    }
+
     public function addFunds(): void
     {
         $c = Auth::requireClient();

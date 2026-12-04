@@ -143,6 +143,87 @@ final class ClientAuthController
         redirect(app_url('client'));
     }
 
+    public function showForgot(): void
+    {
+        Theme::client('auth/forgot', [
+            'pageTitle'   => 'Forgot Password',
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'error'       => flash('error'),
+            'success'     => flash('success'),
+        ]);
+    }
+
+    public function sendResetLink(): void
+    {
+        $email = trim((string) ($_POST['email'] ?? ''));
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            flash('error', 'Please enter a valid email address.');
+            redirect(app_url('password/reset'));
+        }
+
+        $client = Database::fetchOne(
+            'SELECT id, status FROM clients WHERE email = :e LIMIT 1',
+            ['e' => $email]
+        );
+        if ($client && $client['status'] !== 'Closed') {
+            $rawToken = bin2hex(random_bytes(32));
+            $tokenHash = hash('sha256', $rawToken);
+            Database::execute('UPDATE password_resets SET used = 1 WHERE email = :e AND used = 0', ['e' => $email]);
+            Database::execute(
+                'INSERT INTO password_resets (email, token_hash, expires_at) VALUES (:e, :h, DATE_ADD(NOW(), INTERVAL 1 HOUR))',
+                ['e' => $email, 'h' => $tokenHash]
+            );
+            MailerService::sendTemplate('Client Password Reset', (int) $client['id'], [
+                'reset_url' => app_url("password/reset/{$rawToken}"),
+            ]);
+        }
+
+        flash('success', 'If an active account matches that email, a password reset link has been sent.');
+        redirect(app_url('password/reset'));
+    }
+
+    public function showResetForm(array $params): void
+    {
+        $token = trim((string) ($params['token'] ?? ''));
+        $row = $token !== ''
+            ? Database::fetchOne('SELECT id FROM password_resets WHERE token_hash = :h AND used = 0 AND expires_at > NOW() LIMIT 1', ['h' => hash('sha256', $token)])
+            : null;
+        if (!$row) {
+            flash('error', 'Password reset link is invalid or has expired.');
+            redirect(app_url('password/reset'));
+        }
+        Theme::client('auth/reset', [
+            'pageTitle'   => 'Reset Password',
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'token'       => $token,
+            'error'       => flash('error'),
+        ]);
+    }
+
+    public function resetPassword(array $params): void
+    {
+        $token = trim((string) ($params['token'] ?? ''));
+        $pass  = (string) ($_POST['password'] ?? '');
+        $conf  = (string) ($_POST['password_confirm'] ?? '');
+
+        $row = $token !== ''
+            ? Database::fetchOne('SELECT id, email FROM password_resets WHERE token_hash = :h AND used = 0 AND expires_at > NOW() LIMIT 1', ['h' => hash('sha256', $token)])
+            : null;
+        if (!$row) {
+            flash('error', 'Password reset link is invalid or has expired.');
+            redirect(app_url('password/reset'));
+        }
+        if (strlen($pass) < 8 || $pass !== $conf) {
+            flash('error', 'Password must be at least 8 characters and match confirmation.');
+            redirect(app_url("password/reset/{$token}"));
+        }
+
+        Database::execute('UPDATE clients SET password_hash = :pw WHERE email = :e', ['pw' => Auth::hashPassword($pass), 'e' => $row['email']]);
+        Database::execute('UPDATE password_resets SET used = 1 WHERE id = :id', ['id' => (int) $row['id']]);
+        flash('success', 'Your password has been updated. Please sign in.');
+        redirect(app_url('login'));
+    }
+
     public function logout(): void
     {
         Auth::logoutClient();
