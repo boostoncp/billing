@@ -190,6 +190,7 @@
             <a class="nav-link" href="#" data-bs-toggle="dropdown" title="Configuration"><i class="bi bi-wrench"></i></a>
             <ul class="dropdown-menu dropdown-menu-end">
               <li><a class="dropdown-item" href="<?= e(admin_url('setup')) ?>">System Settings</a></li>
+              <li><a class="dropdown-item" href="<?= e(admin_url('setup/menus')) ?>">Header &amp; Menu Manager</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('setup/apps')) ?>">Apps &amp; Integrations</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('setup/admins')) ?>">Manage Admins</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('setup/health')) ?>">System Health</a></li>

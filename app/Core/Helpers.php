@@ -206,6 +206,100 @@ if (!function_exists('gateway_fee_for')) {
     }
 }
 
+if (!function_exists('default_header_menu_items')) {
+    function default_header_menu_items(): array
+    {
+        return [
+            ['label' => 'Home', 'url' => '/', 'visibility' => 'all', 'new_tab' => false, 'enabled' => true, 'children' => []],
+            ['label' => 'Order Store', 'url' => 'cart', 'visibility' => 'all', 'new_tab' => false, 'enabled' => true, 'children' => []],
+            ['label' => 'Domains', 'url' => 'cart/domains', 'visibility' => 'all', 'new_tab' => false, 'enabled' => true, 'children' => []],
+            ['label' => 'Announcements', 'url' => 'announcements', 'visibility' => 'all', 'new_tab' => false, 'enabled' => true, 'children' => []],
+            ['label' => 'Knowledgebase', 'url' => 'kb', 'visibility' => 'all', 'new_tab' => false, 'enabled' => true, 'children' => []],
+            ['label' => 'Network Status', 'url' => 'network-issues', 'visibility' => 'all', 'new_tab' => false, 'enabled' => true, 'children' => []],
+        ];
+    }
+}
+
+if (!function_exists('resolve_menu_url')) {
+    function resolve_menu_url(string $rawUrl, bool $isClientLoggedIn = false): string
+    {
+        $u = trim($rawUrl);
+        if ($u === '#' || preg_match('#^(https?://|mailto:|tel:)#i', $u)) {
+            return $u;
+        }
+        if ($u === '' || $u === '/') {
+            return app_url($isClientLoggedIn ? 'client' : '');
+        }
+        return app_url(ltrim($u, '/'));
+    }
+}
+
+if (!function_exists('header_menu_items')) {
+    function header_menu_items(bool $onlyVisible = true): array
+    {
+        $raw = \App\Core\Settings::get('header_menu_json', '');
+        $decoded = $raw !== '' ? json_decode($raw, true) : null;
+        $items = (is_array($decoded) && !empty($decoded)) ? $decoded : default_header_menu_items();
+
+        $isClient = (bool) \App\Core\Auth::client();
+        $out = [];
+        foreach ($items as $it) {
+            if (!is_array($it)) {
+                continue;
+            }
+            $label = trim((string) ($it['label'] ?? ''));
+            if ($label === '') {
+                continue;
+            }
+            $vis = in_array($it['visibility'] ?? 'all', ['all', 'guest', 'client'], true) ? (string) $it['visibility'] : 'all';
+            $enabled = !array_key_exists('enabled', $it) || !empty($it['enabled']);
+            if ($onlyVisible) {
+                if (!$enabled) {
+                    continue;
+                }
+                if ($vis === 'client' && !$isClient) {
+                    continue;
+                }
+                if ($vis === 'guest' && $isClient) {
+                    continue;
+                }
+            }
+
+            $rawUrl = trim((string) ($it['url'] ?? '/'));
+            $children = [];
+            if (!empty($it['children']) && is_array($it['children'])) {
+                foreach ($it['children'] as $ch) {
+                    if (!is_array($ch)) {
+                        continue;
+                    }
+                    $cLabel = trim((string) ($ch['label'] ?? ''));
+                    if ($cLabel === '') {
+                        continue;
+                    }
+                    $cUrl = trim((string) ($ch['url'] ?? '#'));
+                    $children[] = [
+                        'label'   => $cLabel,
+                        'url'     => $cUrl,
+                        'href'    => resolve_menu_url($cUrl, $isClient),
+                        'new_tab' => !empty($ch['new_tab']),
+                    ];
+                }
+            }
+
+            $out[] = [
+                'label'      => $label,
+                'url'        => $rawUrl,
+                'href'       => resolve_menu_url($rawUrl, $isClient),
+                'visibility' => $vis,
+                'new_tab'    => !empty($it['new_tab']),
+                'enabled'    => $enabled,
+                'children'   => $children,
+            ];
+        }
+        return $out;
+    }
+}
+
 if (!function_exists('client_ip')) {
     function client_ip(): string
     {

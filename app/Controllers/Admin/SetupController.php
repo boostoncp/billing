@@ -23,6 +23,7 @@ final class SetupController
 
         $settingsItems = [
             ['title' => 'General Settings', 'cat' => 'System', 'url' => admin_url('setup/general'), 'desc' => 'Company name, system URL, email, and default theme.'],
+            ['title' => 'Header & Menu Manager', 'cat' => 'Look & Feel', 'url' => admin_url('setup/menus'), 'desc' => 'Customize navigation links, dropdowns, logo, and announcement bar.'],
             ['title' => 'Mail & SMTP Settings', 'cat' => 'System', 'url' => admin_url('setup/mail'), 'desc' => 'Configure PHP mail or SMTP TLS/SSL credentials and test delivery.'],
             ['title' => 'Products/Services', 'cat' => 'Products & Services', 'url' => admin_url('setup/products'), 'desc' => 'Create and manage product groups, plans, and pricing.'],
             ['title' => 'Configurable Options', 'cat' => 'Products & Services', 'url' => admin_url('setup/configurable-options'), 'desc' => 'Extra RAM, disk, IP, and custom product add-on choices.'],
@@ -173,6 +174,96 @@ final class SetupController
         $activeTab = preg_replace('/[^a-z]/', '', (string) ($_POST['_active_tab'] ?? 'general')) ?: 'general';
         flash('success', 'General settings saved successfully.');
         redirect(admin_url('setup/general?tab=' . $activeTab));
+    }
+
+    public function menus(): void
+    {
+        $admin = Auth::requireAdmin();
+        view('admin/setup/menus', [
+            'pageTitle'   => 'Header & Menu Manager',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'menuItems'   => header_menu_items(false),
+            'logoUrl'     => Settings::get('header_logo_url', ''),
+            'annEnabled'  => Settings::get('header_announcement_enabled', '0') === '1',
+            'annText'     => Settings::get('header_announcement_text', ''),
+            'annUrl'      => Settings::get('header_announcement_url', ''),
+            'success'     => flash('success'),
+            'error'       => flash('error'),
+        ]);
+    }
+
+    public function saveMenus(): void
+    {
+        Auth::requireAdmin();
+        if (!\App\Core\Csrf::verify()) {
+            flash('error', 'Invalid CSRF token.');
+            redirect(admin_url('setup/menus'));
+        }
+
+        if (($_POST['action'] ?? 'save') === 'reset') {
+            Settings::set('header_menu_json', '');
+            flash('success', 'Header navigation menu reset to default.');
+            redirect(admin_url('setup/menus'));
+        }
+
+        $logoUrl = trim((string) ($_POST['header_logo_url'] ?? ''));
+        if ($logoUrl !== '' && !preg_match('#^(https?://|/)#i', $logoUrl)) {
+            $logoUrl = '/' . ltrim($logoUrl, '/');
+        }
+        Settings::set('header_logo_url', $logoUrl);
+        Settings::set('header_announcement_enabled', !empty($_POST['header_announcement_enabled']) ? '1' : '0');
+        Settings::set('header_announcement_text', trim((string) ($_POST['header_announcement_text'] ?? '')));
+        Settings::set('header_announcement_url', trim((string) ($_POST['header_announcement_url'] ?? '')));
+
+        $labels = is_array($_POST['item_label'] ?? null) ? $_POST['item_label'] : [];
+        $urls   = is_array($_POST['item_url'] ?? null) ? $_POST['item_url'] : [];
+        $visArr = is_array($_POST['item_visibility'] ?? null) ? $_POST['item_visibility'] : [];
+        $newTab = is_array($_POST['item_new_tab'] ?? null) ? $_POST['item_new_tab'] : [];
+        $enArr  = is_array($_POST['item_enabled'] ?? null) ? $_POST['item_enabled'] : [];
+        $subArr = is_array($_POST['item_children'] ?? null) ? $_POST['item_children'] : [];
+
+        $parsed = [];
+        foreach ($labels as $idx => $rawLabel) {
+            $label = trim((string) $rawLabel);
+            if ($label === '') {
+                continue;
+            }
+            $url = trim((string) ($urls[$idx] ?? '/'));
+            $vis = in_array($visArr[$idx] ?? 'all', ['all', 'guest', 'client'], true) ? (string) $visArr[$idx] : 'all';
+
+            $children = [];
+            $subLines = preg_split('/\r\n|\r|\n/', trim((string) ($subArr[$idx] ?? ''))) ?: [];
+            foreach ($subLines as $line) {
+                $line = trim($line);
+                if ($line === '' || !str_contains($line, '|')) {
+                    continue;
+                }
+                [$cLabel, $cUrl] = array_map('trim', explode('|', $line, 2));
+                if ($cLabel !== '') {
+                    $children[] = [
+                        'label'   => $cLabel,
+                        'url'     => $cUrl !== '' ? $cUrl : '#',
+                        'new_tab' => false,
+                    ];
+                }
+            }
+
+            $parsed[] = [
+                'label'      => $label,
+                'url'        => $url !== '' ? $url : '/',
+                'visibility' => $vis,
+                'new_tab'    => !empty($newTab[$idx]),
+                'enabled'    => !empty($enArr[$idx]),
+                'children'   => $children,
+            ];
+        }
+
+        Settings::set('header_menu_json', json_encode($parsed, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        flash('success', 'Header & navigation menu saved (' . count($parsed) . ' items).');
+        redirect(admin_url('setup/menus'));
     }
 
     public function mail(): void

@@ -129,6 +129,8 @@ $router->get('/admin/billing/transactions', [BillingController::class, 'transact
 $router->get('/admin/setup', [SetupController::class, 'index']);
 $router->get('/admin/setup/general', [SetupController::class, 'general']);
 $router->post('/admin/setup/general', [SetupController::class, 'saveGeneral']);
+$router->get('/admin/setup/menus', [SetupController::class, 'menus']);
+$router->post('/admin/setup/menus', [SetupController::class, 'saveMenus']);
 $router->get('/admin/setup/mail', [SetupController::class, 'mail']);
 $router->post('/admin/setup/mail', [SetupController::class, 'saveMail']);
 $router->post('/admin/setup/mail/test', [SetupController::class, 'sendTestMail']);

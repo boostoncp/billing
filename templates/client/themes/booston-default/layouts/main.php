@@ -33,6 +33,25 @@ if ($showSidebar) {
   <script src="<?= e(app_url('public/assets/js/booston-admin.js')) ?>?v=<?= (int) @filemtime(base_path('public/assets/js/booston-admin.js')) ?>"></script>
 </head>
 <body class="d-flex flex-column min-vh-100">
+  <?php
+    $annEnabled = \App\Core\Settings::get('header_announcement_enabled', '0') === '1';
+    $annText    = trim(\App\Core\Settings::get('header_announcement_text', ''));
+    $annUrl     = trim(\App\Core\Settings::get('header_announcement_url', ''));
+    $customLogo = trim(\App\Core\Settings::get('header_logo_url', ''));
+    $logoSrc    = $customLogo !== ''
+        ? (preg_match('#^https?://#i', $customLogo) ? $customLogo : app_url(ltrim($customLogo, '/')))
+        : app_url('public/assets/img/brand/logo-white.svg');
+  ?>
+  <?php if ($annEnabled && $annText !== ''): ?>
+    <div class="bg-primary text-white text-center py-1 px-3 small">
+      <?php if ($annUrl !== ''): ?>
+        <a href="<?= e(resolve_menu_url($annUrl, (bool) $clientUser)) ?>" class="text-white text-decoration-none fw-medium"><?= e($annText) ?> &rarr;</a>
+      <?php else: ?>
+        <span><?= e($annText) ?></span>
+      <?php endif; ?>
+    </div>
+  <?php endif; ?>
+
   <!-- Top Bar -->
   <nav class="navbar navbar-expand-lg bb-topbar px-3">
     <div class="container-fluid px-0">
@@ -43,7 +62,7 @@ if ($showSidebar) {
           </button>
         <?php endif; ?>
         <a class="navbar-brand d-flex align-items-center me-3" href="<?= e(app_url($clientUser ? 'client' : '')) ?>">
-          <img src="<?= e(app_url('public/assets/img/brand/logo-white.svg')) ?>" alt="BoostonBilling" height="30" style="width:auto;display:block;">
+          <img src="<?= e($logoSrc) ?>" alt="<?= e($companyName ?? 'BoostonBilling') ?>" height="30" style="width:auto;display:block;max-height:34px;">
         </a>
       </div>
 
@@ -53,11 +72,28 @@ if ($showSidebar) {
 
       <div class="collapse navbar-collapse" id="bbClientNav">
         <ul class="navbar-nav me-auto gap-1">
-          <li class="nav-item"><a class="nav-link" href="<?= e(app_url($clientUser ? 'client' : '')) ?>">Home</a></li>
-          <li class="nav-item"><a class="nav-link" href="<?= e(app_url('cart')) ?>">Order Store</a></li>
-          <li class="nav-item"><a class="nav-link" href="<?= e(app_url('announcements')) ?>">Announcements</a></li>
-          <li class="nav-item"><a class="nav-link" href="<?= e(app_url('kb')) ?>">Knowledgebase</a></li>
-          <li class="nav-item"><a class="nav-link" href="<?= e(app_url('network-issues')) ?>">Network Status</a></li>
+          <?php foreach (header_menu_items(true) as $navItem): ?>
+            <?php if (!empty($navItem['children'])): ?>
+              <li class="nav-item dropdown">
+                <a class="nav-link dropdown-toggle" href="<?= e($navItem['href']) ?>" data-bs-toggle="dropdown"><?= e($navItem['label']) ?></a>
+                <ul class="dropdown-menu">
+                  <?php foreach ($navItem['children'] as $sub): ?>
+                    <li>
+                      <a class="dropdown-item" href="<?= e($sub['href']) ?>"<?= !empty($sub['new_tab']) ? ' target="_blank" rel="noopener"' : '' ?>>
+                        <?= e($sub['label']) ?>
+                      </a>
+                    </li>
+                  <?php endforeach; ?>
+                </ul>
+              </li>
+            <?php else: ?>
+              <li class="nav-item">
+                <a class="nav-link" href="<?= e($navItem['href']) ?>"<?= !empty($navItem['new_tab']) ? ' target="_blank" rel="noopener"' : '' ?>>
+                  <?= e($navItem['label']) ?>
+                </a>
+              </li>
+            <?php endif; ?>
+          <?php endforeach; ?>
         </ul>
 
         <ul class="navbar-nav flex-row flex-wrap align-items-center justify-content-start justify-content-lg-end gap-2 mt-2 mt-lg-0 pt-2 pt-lg-0 bb-nav-utility">
