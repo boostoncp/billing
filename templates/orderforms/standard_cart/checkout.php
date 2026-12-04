@@ -1,6 +1,10 @@
 <?php
 ob_start();
 $preDomain = trim((string) ($_GET['domain'] ?? ''));
+$monthlyPrice = max(0.0, (float) ($product['monthly'] ?? 0));
+$annuallyPrice = (float) ($product['annually'] ?? -1);
+$taxRate = (float) ($taxRule['rate'] ?? 0);
+$taxName = (string) ($taxRule['name'] ?? 'Tax');
 ?>
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h1 class="h5 fw-semibold mb-0">Configure &amp; Checkout — <?= e($product['name']) ?></h1>
@@ -8,7 +12,7 @@ $preDomain = trim((string) ($_GET['domain'] ?? ''));
 </div>
 <?php if (!empty($error)): ?><div class="alert alert-danger py-2 small"><?= e($error) ?></div><?php endif; ?>
 
-<form method="post" action="<?= e(app_url('cart/checkout')) ?>">
+<form method="post" action="<?= e(app_url('cart/checkout')) ?>" id="bb-checkout-form">
   <?= \App\Core\Csrf::field() ?>
   <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
   <div class="row g-3">
@@ -19,30 +23,82 @@ $preDomain = trim((string) ($_GET['domain'] ?? ''));
           <div class="col-md-6"><label class="form-label">Domain Name</label><input type="text" name="domain" class="form-control" value="<?= e($preDomain) ?>" placeholder="example.com"></div>
           <div class="col-md-6">
             <label class="form-label">Billing Cycle</label>
-            <select name="billing_cycle" class="form-select">
-              <option value="Monthly">Monthly — <?= e(format_currency($product['monthly'] ?? 0)) ?></option>
-              <?php if ((float) ($product['annually'] ?? -1) >= 0): ?>
-                <option value="Annually">Annually — <?= e(format_currency($product['annually'])) ?></option>
+            <select name="billing_cycle" id="bb-cycle" class="form-select">
+              <option value="Monthly" data-price="<?= $monthlyPrice ?>" data-mult="1">Monthly — <?= e(format_currency($monthlyPrice)) ?></option>
+              <?php if ($annuallyPrice >= 0): ?>
+                <option value="Annually" data-price="<?= $annuallyPrice ?>" data-mult="12">Annually — <?= e(format_currency($annuallyPrice)) ?></option>
               <?php endif; ?>
             </select>
           </div>
-          <div class="col-md-6"><label class="form-label">Promo Code (optional)</label><input type="text" name="promo_code" class="form-control" placeholder="SAVE20"></div>
+
+          <div class="col-md-6">
+            <label class="form-label">Promo Code (optional)</label>
+            <div class="input-group">
+              <input type="text" name="promo_code" id="bb-promo-input" class="form-control" placeholder="SAVE20">
+              <button type="button" id="bb-promo-btn" class="btn btn-outline-primary">Apply</button>
+            </div>
+            <div id="bb-promo-msg" class="small mt-1"></div>
+          </div>
+
           <div class="col-md-6">
             <label class="form-label">Payment Method</label>
             <select name="payment_method" class="form-select">
-              <option value="banktransfer">Bank Transfer</option>
-              <option value="bkash">bKash</option>
-              <option value="nagad">Nagad</option>
-              <option value="sslcommerz">SSLCommerz</option>
-              <option value="stripe">Stripe</option>
+              <?php foreach (($gateways ?? ['banktransfer']) as $gw): ?>
+                <option value="<?= e($gw) ?>"><?= e(ucfirst($gw)) ?></option>
+              <?php endforeach; ?>
             </select>
           </div>
         </div>
       </div>
 
+      <?php if (!empty($configOptions)): ?>
+        <div class="card mb-3">
+          <div class="card-header"><h3 class="card-title">2. Configurable Options</h3></div>
+          <div class="card-body row g-3">
+            <?php foreach ($configOptions as $opt): $oid = (int) $opt['id']; $price = (float) $opt['monthly_price']; ?>
+              <div class="col-md-6">
+                <label class="form-label small fw-medium"><?= e($opt['group_name'] . ' — ' . $opt['option_name']) ?> (<?= e(format_currency($price)) ?>/mo)</label>
+                <?php if ($opt['option_type'] === 'yesno'): ?>
+                  <div class="form-check">
+                    <input class="form-check-input bb-opt-input" type="checkbox" name="config_opt[<?= $oid ?>]" value="1" id="opt_<?= $oid ?>" data-price="<?= $price ?>">
+                    <label class="form-check-label small" for="opt_<?= $oid ?>">Include (+<?= e(format_currency($price)) ?>/mo)</label>
+                  </div>
+                <?php elseif ($opt['option_type'] === 'quantity'): ?>
+                  <input type="number" min="0" max="100" value="0" name="config_opt[<?= $oid ?>]" class="form-control form-control-sm bb-opt-qty" data-price="<?= $price ?>">
+                <?php else: ?>
+                  <select name="config_opt[<?= $oid ?>]" class="form-select form-select-sm bb-opt-select" data-price="<?= $price ?>">
+                    <option value="0">None ($0.00)</option>
+                    <option value="1">Enable (+<?= e(format_currency($price)) ?>/mo)</option>
+                  </select>
+                <?php endif; ?>
+              </div>
+            <?php endforeach; ?>
+          </div>
+        </div>
+      <?php endif; ?>
+
+      <?php if (!empty($addons)): ?>
+        <div class="card mb-3">
+          <div class="card-header"><h3 class="card-title">Available Product Addons</h3></div>
+          <div class="card-body row g-2">
+            <?php foreach ($addons as $ad): $aid = (int) $ad['id']; $ap = (float) $ad['price']; ?>
+              <div class="col-md-6">
+                <label class="border rounded p-2 d-flex align-items-start gap-2 w-100" style="cursor:pointer;">
+                  <input type="checkbox" name="addons[]" value="<?= $aid ?>" class="form-check-input mt-1 bb-addon-check" data-price="<?= $ap ?>">
+                  <span class="small">
+                    <span class="fw-semibold d-block"><?= e($ad['name']) ?> (+<?= e(format_currency($ap)) ?> / <?= e($ad['billing_cycle']) ?>)</span>
+                    <?php if (!empty($ad['description'])): ?><span class="text-secondary"><?= e($ad['description']) ?></span><?php endif; ?>
+                  </span>
+                </label>
+              </div>
+            <?php endforeach; ?>
+          </div>
+        </div>
+      <?php endif; ?>
+
       <?php if (empty($client)): ?>
         <div class="card">
-          <div class="card-header d-flex justify-content-between"><h3 class="card-title">2. Your Account Details</h3><a href="<?= e(app_url('login')) ?>" class="small">Already registered? Login</a></div>
+          <div class="card-header d-flex justify-content-between"><h3 class="card-title">Account Details</h3><a href="<?= e(app_url('login')) ?>" class="small">Already registered? Login</a></div>
           <div class="card-body row g-3">
             <div class="col-md-6"><label class="form-label">First Name *</label><input type="text" name="first_name" class="form-control" required></div>
             <div class="col-md-6"><label class="form-label">Last Name</label><input type="text" name="last_name" class="form-control"></div>
@@ -59,12 +115,98 @@ $preDomain = trim((string) ($_GET['domain'] ?? ''));
         <div class="card-body small">
           <div class="fw-semibold mb-1"><?= e($product['name']) ?></div>
           <div class="text-secondary mb-3"><?= e($product['group_name'] ?? 'Service') ?></div>
+
+          <div class="d-flex justify-content-between mb-1"><span>Base Plan</span><span id="sum-base">$0.00</span></div>
+          <div class="d-flex justify-content-between mb-1"><span>Options &amp; Addons</span><span id="sum-extras">$0.00</span></div>
+          <div class="d-flex justify-content-between mb-1 text-success" id="sum-disc-row" style="display:none !important;"><span>Discount</span><span id="sum-disc">-$0.00</span></div>
+          <?php if ($taxRate > 0): ?>
+            <div class="d-flex justify-content-between mb-1"><span><?= e($taxName) ?> (<?= e((string) $taxRate) ?>%)</span><span id="sum-tax">$0.00</span></div>
+          <?php endif; ?>
+          <hr class="my-2">
+          <div class="d-flex justify-content-between fw-semibold fs-6 mb-3"><span>Total Due Today</span><span id="sum-total">$0.00</span></div>
+
           <button type="submit" class="btn btn-primary w-100">Complete Order &rarr;</button>
         </div>
       </div>
     </div>
   </div>
 </form>
+
+<script>
+(function () {
+  const taxRate = <?= json_encode($taxRate) ?>;
+  let activePromo = null;
+
+  function calc() {
+    const cycleSel = document.getElementById('bb-cycle');
+    const opt = cycleSel.options[cycleSel.selectedIndex];
+    const base = parseFloat(opt.dataset.price || '0');
+    const mult = parseInt(opt.dataset.mult || '1', 10);
+
+    let extras = 0;
+    document.querySelectorAll('.bb-opt-input:checked').forEach(el => {
+      extras += parseFloat(el.dataset.price || '0') * mult;
+    });
+    document.querySelectorAll('.bb-opt-qty').forEach(el => {
+      const q = Math.max(0, parseInt(el.value || '0', 10));
+      extras += parseFloat(el.dataset.price || '0') * q * mult;
+    });
+    document.querySelectorAll('.bb-opt-select').forEach(el => {
+      const q = Math.max(0, parseInt(el.value || '0', 10));
+      extras += parseFloat(el.dataset.price || '0') * q * mult;
+    });
+    document.querySelectorAll('.bb-addon-check:checked').forEach(el => {
+      extras += parseFloat(el.dataset.price || '0');
+    });
+
+    let discount = 0;
+    if (activePromo) {
+      if (activePromo.type === 'Percentage') {
+        discount = +(base * (activePromo.value / 100)).toFixed(2);
+      } else if (activePromo.type === 'Fixed Amount') {
+        discount = Math.min(base, activePromo.value);
+      }
+    }
+
+    const subtotal = Math.max(0, base - discount) + extras;
+    const tax = taxRate > 0 ? +(subtotal * (taxRate / 100)).toFixed(2) : 0;
+    const total = +(subtotal + tax).toFixed(2);
+
+    document.getElementById('sum-base').textContent = '$' + base.toFixed(2);
+    document.getElementById('sum-extras').textContent = '$' + extras.toFixed(2);
+    const discRow = document.getElementById('sum-disc-row');
+    if (discount > 0) {
+      discRow.style.removeProperty('display');
+      document.getElementById('sum-disc').textContent = '-$' + discount.toFixed(2);
+    } else {
+      discRow.style.setProperty('display', 'none', 'important');
+    }
+    const taxEl = document.getElementById('sum-tax');
+    if (taxEl) taxEl.textContent = '$' + tax.toFixed(2);
+    document.getElementById('sum-total').textContent = '$' + total.toFixed(2);
+  }
+
+  document.getElementById('bb-promo-btn')?.addEventListener('click', function () {
+    const code = (document.getElementById('bb-promo-input').value || '').trim();
+    const msgEl = document.getElementById('bb-promo-msg');
+    fetch('<?= e(app_url('cart/promo-check')) ?>?code=' + encodeURIComponent(code))
+      .then(r => r.json())
+      .then(d => {
+        activePromo = d.ok ? d : null;
+        msgEl.className = 'small mt-1 ' + (d.ok ? 'text-success' : 'text-danger');
+        msgEl.textContent = d.message || '';
+        calc();
+      });
+  });
+
+  document.getElementById('bb-cycle')?.addEventListener('change', calc);
+  document.querySelectorAll('.bb-opt-input, .bb-opt-qty, .bb-opt-select, .bb-addon-check').forEach(el => {
+    el.addEventListener('change', calc);
+    el.addEventListener('input', calc);
+  });
+  calc();
+})();
+</script>
 <?php
 $content = ob_get_clean();
 require \App\Core\Theme::clientLayoutPath();

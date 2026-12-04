@@ -76,6 +76,7 @@ $router->get('/network-issues', [ClientPortalController::class, 'networkIssues']
 
 $router->get('/cart', [OrderCartController::class, 'index']);
 $router->get('/cart/domain-check', [OrderCartController::class, 'checkDomain']);
+$router->get('/cart/promo-check', [OrderCartController::class, 'checkPromo']);
 $router->get('/cart/configure/{id}', [OrderCartController::class, 'configure']);
 $router->post('/cart/checkout', [OrderCartController::class, 'checkout']);
 

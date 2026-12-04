@@ -11,6 +11,7 @@ use App\Core\HookEngine;
 use App\Core\Settings;
 use App\Core\Theme;
 use App\Services\MailerService;
+use App\Services\ModuleLoader;
 
 final class OrderCartController
 {
@@ -64,13 +65,79 @@ final class OrderCartController
             redirect(app_url('cart'));
         }
 
+        $configOptions = Database::fetchAll('SELECT * FROM configurable_options ORDER BY group_name ASC, id ASC');
+        $addons = Database::fetchAll('SELECT * FROM product_addons WHERE hidden = 0 ORDER BY id ASC');
+        $client = Auth::client();
+        $taxRule = $this->resolveTaxRule($client ? (int) $client['id'] : 0);
+        $activeGateways = $this->activeGateways();
+
         Theme::orderform('checkout', [
-            'pageTitle'   => 'Configure & Checkout — ' . $product['name'],
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'product'     => $product,
-            'client'      => Auth::client(),
-            'error'       => flash('error'),
+            'pageTitle'     => 'Configure & Checkout — ' . $product['name'],
+            'companyName'   => Settings::get('company_name', 'Booston Billing'),
+            'product'       => $product,
+            'client'        => $client,
+            'configOptions' => $configOptions,
+            'addons'        => $addons,
+            'taxRule'       => $taxRule,
+            'gateways'      => $activeGateways,
+            'error'         => flash('error'),
         ]);
+    }
+
+    public function checkPromo(): void
+    {
+        $code = strtoupper(trim((string) ($_GET['code'] ?? '')));
+        if ($code === '') {
+            json_response(['ok' => false, 'message' => 'Enter a promo code.']);
+        }
+        $pRow = Database::fetchOne('SELECT * FROM promotions WHERE code = :c LIMIT 1', ['c' => $code]);
+        if (!$pRow) {
+            json_response(['ok' => false, 'message' => 'Invalid promo code.']);
+        }
+        if ((int) $pRow['max_uses'] > 0 && (int) $pRow['uses'] >= (int) $pRow['max_uses']) {
+            json_response(['ok' => false, 'message' => 'Promo code usage limit reached.']);
+        }
+        if (!empty($pRow['expires_at']) && $pRow['expires_at'] < date('Y-m-d')) {
+            json_response(['ok' => false, 'message' => 'Promo code has expired.']);
+        }
+        json_response([
+            'ok'      => true,
+            'code'    => $pRow['code'],
+            'type'    => $pRow['type'],
+            'value'   => (float) $pRow['value'],
+            'message' => "Promo applied: {$pRow['code']} (" . ($pRow['type'] === 'Percentage' ? $pRow['value'] . '% off' : format_currency($pRow['value']) . ' off') . ')',
+        ]);
+    }
+
+    private function resolveTaxRule(int $clientId): array
+    {
+        $country = '';
+        if ($clientId > 0) {
+            $cl = Database::fetchOne('SELECT country, tax_exempt FROM clients WHERE id = :id LIMIT 1', ['id' => $clientId]);
+            if ($cl && !empty($cl['tax_exempt'])) {
+                return ['name' => 'Tax Exempt', 'rate' => 0.0];
+            }
+            $country = strtoupper(trim((string) ($cl['country'] ?? '')));
+        }
+        if ($country !== '') {
+            $rule = Database::fetchOne('SELECT name, rate FROM tax_rules WHERE UPPER(country) = :c ORDER BY level ASC, id ASC LIMIT 1', ['c' => $country]);
+            if ($rule) {
+                return ['name' => (string) $rule['name'], 'rate' => (float) $rule['rate']];
+            }
+        }
+        $fallback = Database::fetchOne("SELECT name, rate FROM tax_rules WHERE country = '' ORDER BY level ASC, id ASC LIMIT 1");
+        return $fallback
+            ? ['name' => (string) $fallback['name'], 'rate' => (float) $fallback['rate']]
+            : ['name' => 'Tax', 'rate' => 0.0];
+    }
+
+    private function activeGateways(): array
+    {
+        $rows = Database::fetchAll("SELECT module_name FROM module_configs WHERE module_type = 'gateway' AND setting_key = 'active' AND setting_value = '1'");
+        if (!empty($rows)) {
+            return array_column($rows, 'module_name');
+        }
+        return ModuleLoader::listGatewayModules() ?: ['banktransfer'];
     }
 
     public function checkout(): void
@@ -131,15 +198,58 @@ final class OrderCartController
             }
         }
 
-        $finalAmount = max(0.0, $baseAmount - $discount);
+        // Configurable options & product addons
+        $cycleMult = ($cycle === 'Annually') ? 12 : 1;
+        $extraItems = [];
+        $postedOpts = is_array($_POST['config_opt'] ?? null) ? $_POST['config_opt'] : [];
+        if (!empty($postedOpts)) {
+            $allOpts = Database::fetchAll('SELECT * FROM configurable_options');
+            foreach ($allOpts as $opt) {
+                $oid = (int) $opt['id'];
+                $qty = (int) ($postedOpts[$oid] ?? 0);
+                if ($qty > 0 && (float) $opt['monthly_price'] >= 0) {
+                    $lineAmt = round((float) $opt['monthly_price'] * $qty * $cycleMult, 2);
+                    $extraItems[] = [
+                        'rel_type' => 'ConfigOption',
+                        'rel_id'   => $oid,
+                        'desc'     => $opt['group_name'] . ': ' . $opt['option_name'] . ($qty > 1 ? " x{$qty}" : ''),
+                        'amount'   => $lineAmt,
+                    ];
+                }
+            }
+        }
+
+        $postedAddons = is_array($_POST['addons'] ?? null) ? array_map('intval', $_POST['addons']) : [];
+        if (!empty($postedAddons)) {
+            $allAddons = Database::fetchAll('SELECT * FROM product_addons WHERE hidden = 0');
+            foreach ($allAddons as $ad) {
+                if (in_array((int) $ad['id'], $postedAddons, true)) {
+                    $extraItems[] = [
+                        'rel_type' => 'Addon',
+                        'rel_id'   => (int) $ad['id'],
+                        'desc'     => 'Addon: ' . $ad['name'] . ' (' . $ad['billing_cycle'] . ')',
+                        'amount'   => (float) $ad['price'],
+                    ];
+                }
+            }
+        }
+
+        $extrasSum = array_sum(array_column($extraItems, 'amount'));
+        $discountedProduct = max(0.0, $baseAmount - $discount);
+        $subtotal = round($discountedProduct + $extrasSum, 2);
+        $taxRule  = $this->resolveTaxRule($clientId);
+        $taxRate  = (float) $taxRule['rate'];
+        $taxAmt   = $taxRate > 0 ? round($subtotal * ($taxRate / 100), 2) : 0.0;
+        $finalAmount = round($subtotal + $taxAmt, 2);
+
         $orderNum = (string) random_int(10000000, 99999999);
         $dueDate  = date('Y-m-d', strtotime($cycle === 'Annually' ? '+1 year' : '+1 month'));
 
-        $invoiceId = Database::transaction(static function () use ($clientId, $pid, $domain, $cycle, $gateway, $promo, $finalAmount, $orderNum, $dueDate, $product): int {
+        $invoiceId = Database::transaction(static function () use ($clientId, $pid, $domain, $cycle, $gateway, $promo, $discountedProduct, $subtotal, $taxAmt, $taxRate, $finalAmount, $orderNum, $dueDate, $product, $extraItems): int {
             Database::execute(
-                'INSERT INTO invoices (client_id, date_created, due_date, subtotal, total, payment_method, status)
-                 VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 7 DAY), :sub, :tot, :pm, :st)',
-                ['cid' => $clientId, 'sub' => $finalAmount, 'tot' => $finalAmount, 'pm' => $gateway, 'st' => $finalAmount <= 0 ? 'Paid' : 'Unpaid']
+                'INSERT INTO invoices (client_id, date_created, due_date, subtotal, tax, tax_rate, total, payment_method, status)
+                 VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 7 DAY), :sub, :tax, :tr, :tot, :pm, :st)',
+                ['cid' => $clientId, 'sub' => $subtotal, 'tax' => $taxAmt, 'tr' => $taxRate, 'tot' => $finalAmount, 'pm' => $gateway, 'st' => $finalAmount <= 0 ? 'Paid' : 'Unpaid']
             );
             $invId = (int) Database::lastInsertId();
             $invNum = 'INV-' . str_pad((string) $invId, 5, '0', STR_PAD_LEFT);
@@ -157,15 +267,21 @@ final class OrderCartController
             Database::execute(
                 'INSERT INTO hosting_services (client_id, order_id, product_id, domain, username, password_enc, billing_cycle, amount, next_due_date, status)
                  VALUES (:cid, :oid, :pid, :dom, :u, :p, :cyc, :amt, :due, "Pending")',
-                ['cid' => $clientId, 'oid' => $orderId, 'pid' => $pid, 'dom' => $domain, 'u' => $svcUser, 'p' => $svcPassEnc, 'cyc' => $cycle, 'amt' => $finalAmount, 'due' => $dueDate]
+                ['cid' => $clientId, 'oid' => $orderId, 'pid' => $pid, 'dom' => $domain, 'u' => $svcUser, 'p' => $svcPassEnc, 'cyc' => $cycle, 'amt' => $discountedProduct, 'due' => $dueDate]
             );
             $serviceId = (int) Database::lastInsertId();
 
             $desc = $product['name'] . ($domain !== '' ? " - {$domain}" : '') . " ({$cycle})";
             Database::execute(
-                'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount) VALUES (:iid, :cid, "Hosting", :sid, :d, :a)',
-                ['iid' => $invId, 'cid' => $clientId, 'sid' => $serviceId, 'd' => $desc, 'a' => $finalAmount]
+                'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed) VALUES (:iid, :cid, "Hosting", :sid, :d, :a, 1)',
+                ['iid' => $invId, 'cid' => $clientId, 'sid' => $serviceId, 'd' => $desc, 'a' => $discountedProduct]
             );
+            foreach ($extraItems as $ei) {
+                Database::execute(
+                    'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed) VALUES (:iid, :cid, :rt, :rid, :d, :a, 1)',
+                    ['iid' => $invId, 'cid' => $clientId, 'rt' => $ei['rel_type'], 'rid' => $ei['rel_id'], 'd' => $ei['desc'], 'a' => $ei['amount']]
+                );
+            }
             return $invId;
         });
 
