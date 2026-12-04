@@ -26,8 +26,12 @@ final class Csrf
         return '<input type="hidden" name="_token" value="' . e(self::token()) . '">';
     }
 
-    public static function verify(?string $submittedToken): bool
+    public static function verify(?string $submittedToken = null): bool
     {
+        if ($submittedToken === null) {
+            $token = $_POST['_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? null;
+            $submittedToken = is_string($token) ? $token : null;
+        }
         if ($submittedToken === null || $submittedToken === '') {
             return false;
         }
