@@ -218,47 +218,50 @@ final class SetupController
         Settings::set('header_announcement_text', trim((string) ($_POST['header_announcement_text'] ?? '')));
         Settings::set('header_announcement_url', trim((string) ($_POST['header_announcement_url'] ?? '')));
 
-        $labels = is_array($_POST['item_label'] ?? null) ? $_POST['item_label'] : [];
-        $urls   = is_array($_POST['item_url'] ?? null) ? $_POST['item_url'] : [];
-        $visArr = is_array($_POST['item_visibility'] ?? null) ? $_POST['item_visibility'] : [];
-        $newTab = is_array($_POST['item_new_tab'] ?? null) ? $_POST['item_new_tab'] : [];
-        $enArr  = is_array($_POST['item_enabled'] ?? null) ? $_POST['item_enabled'] : [];
-        $subArr = is_array($_POST['item_children'] ?? null) ? $_POST['item_children'] : [];
-
+        $rawTree = trim((string) ($_POST['menu_tree_json'] ?? ''));
+        $decoded = $rawTree !== '' ? json_decode($rawTree, true) : null;
         $parsed = [];
-        foreach ($labels as $idx => $rawLabel) {
-            $label = trim((string) $rawLabel);
-            if ($label === '') {
-                continue;
-            }
-            $url = trim((string) ($urls[$idx] ?? '/'));
-            $vis = in_array($visArr[$idx] ?? 'all', ['all', 'guest', 'client'], true) ? (string) $visArr[$idx] : 'all';
 
-            $children = [];
-            $subLines = preg_split('/\r\n|\r|\n/', trim((string) ($subArr[$idx] ?? ''))) ?: [];
-            foreach ($subLines as $line) {
-                $line = trim($line);
-                if ($line === '' || !str_contains($line, '|')) {
+        if (is_array($decoded)) {
+            foreach ($decoded as $it) {
+                if (!is_array($it)) {
                     continue;
                 }
-                [$cLabel, $cUrl] = array_map('trim', explode('|', $line, 2));
-                if ($cLabel !== '') {
-                    $children[] = [
-                        'label'   => $cLabel,
-                        'url'     => $cUrl !== '' ? $cUrl : '#',
-                        'new_tab' => false,
-                    ];
+                $label = trim((string) ($it['label'] ?? ''));
+                if ($label === '') {
+                    continue;
                 }
-            }
+                $url = trim((string) ($it['url'] ?? '/'));
+                $vis = in_array($it['visibility'] ?? 'all', ['all', 'guest', 'client'], true) ? (string) $it['visibility'] : 'all';
 
-            $parsed[] = [
-                'label'      => $label,
-                'url'        => $url !== '' ? $url : '/',
-                'visibility' => $vis,
-                'new_tab'    => !empty($newTab[$idx]),
-                'enabled'    => !empty($enArr[$idx]),
-                'children'   => $children,
-            ];
+                $children = [];
+                if (!empty($it['children']) && is_array($it['children'])) {
+                    foreach ($it['children'] as $ch) {
+                        if (!is_array($ch)) {
+                            continue;
+                        }
+                        $cLabel = trim((string) ($ch['label'] ?? ''));
+                        if ($cLabel === '') {
+                            continue;
+                        }
+                        $cUrl = trim((string) ($ch['url'] ?? '#'));
+                        $children[] = [
+                            'label'   => $cLabel,
+                            'url'     => $cUrl !== '' ? $cUrl : '#',
+                            'new_tab' => !empty($ch['new_tab']),
+                        ];
+                    }
+                }
+
+                $parsed[] = [
+                    'label'      => $label,
+                    'url'        => $url !== '' ? $url : ($children !== [] ? '#' : '/'),
+                    'visibility' => $vis,
+                    'new_tab'    => !empty($it['new_tab']),
+                    'enabled'    => !empty($it['enabled']),
+                    'children'   => $children,
+                ];
+            }
         }
 
         Settings::set('header_menu_json', json_encode($parsed, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
