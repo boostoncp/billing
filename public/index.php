@@ -83,6 +83,8 @@ $router->post('/cart/checkout', [OrderCartController::class, 'checkout']);
 $router->post('/gateway/pay/{id}', [GatewayController::class, 'pay']);
 $router->post('/gateway/callback/{gateway}', [GatewayController::class, 'callback']);
 $router->get('/gateway/callback/{gateway}', [GatewayController::class, 'callback']);
+$router->post('/modules/gateways/callback/{file}', [GatewayController::class, 'whmcsCallback']);
+$router->get('/modules/gateways/callback/{file}', [GatewayController::class, 'whmcsCallback']);
 
 // Admin Auth & Dashboard (Phase 1)
 $router->get('/admin/login', [AuthController::class, 'showLogin']);
@@ -144,6 +146,8 @@ $router->post('/admin/setup/servers/{id}/delete', [SetupController::class, 'dele
 $router->get('/admin/setup/gateways', [SetupController::class, 'gateways']);
 $router->post('/admin/setup/gateways/toggle', [SetupController::class, 'toggleGateway']);
 $router->post('/admin/setup/gateways/config', [SetupController::class, 'saveGatewayConfig']);
+$router->get('/admin/setup/registrars', [SetupController::class, 'registrars']);
+$router->post('/admin/setup/registrars/config', [SetupController::class, 'saveRegistrarConfig']);
 
 $router->get('/admin/search', [SearchController::class, 'index']);
 

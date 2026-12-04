@@ -9,6 +9,7 @@ use App\Core\Database;
 use App\Core\HookEngine;
 use App\Core\Settings;
 use App\Core\Theme;
+use App\Core\WhmcsBridge;
 use App\Services\GatewayConfig;
 use App\Services\MailerService;
 use App\Services\ProvisioningService;
@@ -31,19 +32,46 @@ final class GatewayController
 
         $gwFile = base_path("modules/gateways/{$gateway}.php");
         $gwCfg  = GatewayConfig::getAll($gateway);
+        $companyName = Settings::get('company_name', 'Booston Billing');
+        $systemUrl = rtrim(Settings::get('system_url', app_url()), '/') . '/';
+        $fullClient = Database::fetchOne('SELECT * FROM clients WHERE id = :id LIMIT 1', ['id' => (int) $client['id']]) ?: $client;
+        $invNum = $invoice['invoice_num'] ?: (string) $id;
         $instructions = 'Please complete payment using ' . ucfirst($gateway) . '.';
-        if (is_file($gwFile)) {
-            require_once $gwFile;
+
+        if (WhmcsBridge::includeModule($gwFile)) {
             $fn = $gateway . '_link';
             if (function_exists($fn)) {
-                $instructions = (string) $fn([
-                    'invoice_id'  => $id,
-                    'invoice_num' => $invoice['invoice_num'] ?: $id,
-                    'amount'      => (float) $invoice['total'],
-                    'client'      => $client,
-                    'config'      => $gwCfg,
-                    'callback'    => app_url("gateway/callback/{$gateway}"),
+                $paramsData = array_merge($gwCfg, [
+                    // Booston Native
+                    'invoice_id'    => $id,
+                    'invoice_num'   => $invNum,
+                    'amount'        => number_format((float) $invoice['total'], 2, '.', ''),
+                    'client'        => $fullClient,
+                    'config'        => $gwCfg,
+                    'callback'      => app_url("gateway/callback/{$gateway}"),
+                    // WHMCS Compat
+                    'invoiceid'     => $id,
+                    'description'   => "{$companyName} - Invoice #{$invNum}",
+                    'currency'      => 'USD',
+                    'companyname'   => $companyName,
+                    'systemurl'     => $systemUrl,
+                    'returnurl'     => app_url("client/invoices/{$id}"),
+                    'langpaynow'    => 'Pay Now',
+                    'paymentmethod' => $gateway,
+                    'clientdetails' => [
+                        'userid'      => (int) $fullClient['id'],
+                        'firstname'   => (string) ($fullClient['first_name'] ?? ''),
+                        'lastname'    => (string) ($fullClient['last_name'] ?? ''),
+                        'email'       => (string) ($fullClient['email'] ?? ''),
+                        'address1'    => (string) ($fullClient['address1'] ?? ''),
+                        'city'        => (string) ($fullClient['city'] ?? ''),
+                        'state'       => (string) ($fullClient['state'] ?? ''),
+                        'postcode'    => (string) ($fullClient['postcode'] ?? ''),
+                        'country'     => (string) ($fullClient['country'] ?? 'BD'),
+                        'phonenumber' => (string) ($fullClient['phone'] ?? ''),
+                    ],
                 ]);
+                $instructions = (string) $fn($paramsData);
             }
         }
 
@@ -71,31 +99,23 @@ final class GatewayController
 
         $gwFile = base_path("modules/gateways/{$gateway}.php");
         $gwCfg  = GatewayConfig::getAll($gateway);
-        if ($invoiceId > 0 && $transId !== '' && is_file($gwFile)) {
-            require_once $gwFile;
+        $cbFile = base_path("modules/gateways/callback/{$gateway}.php");
+
+        if (is_file($gwFile) && WhmcsBridge::includeModule($gwFile)) {
             $verifyFn = $gateway . '_verify';
-            if (function_exists($verifyFn) && $verifyFn($payload, $gwCfg)) {
-                $invoice = Database::fetchOne('SELECT * FROM invoices WHERE id = :id LIMIT 1', ['id' => $invoiceId]);
-                if ($invoice && $invoice['status'] !== 'Paid') {
-                    Database::transaction(static function () use ($invoice, $invoiceId, $gateway, $transId): void {
-                        Database::execute(
-                            'INSERT INTO transactions (client_id, invoice_id, gateway, trans_id, description, amount_in, date)
-                             VALUES (:cid, :iid, :gw, :tid, :desc, :amt, NOW())',
-                            ['cid' => (int) $invoice['client_id'], 'iid' => $invoiceId, 'gw' => $gateway, 'tid' => $transId, 'desc' => 'Gateway Payment #' . $invoiceId, 'amt' => (float) $invoice['total']]
-                        );
-                        Database::execute('UPDATE invoices SET status = "Paid", date_paid = NOW() WHERE id = :id', ['id' => $invoiceId]);
-                    });
-                    Cache::forget('admin:dashboard:stats');
-                    HookEngine::run('InvoicePaid', ['invoice_id' => $invoiceId]);
-                    ProvisioningService::provisionPaidInvoice($invoiceId);
-                    MailerService::sendTemplate('Invoice Payment Confirmation', (int) $invoice['client_id'], [
-                        'invoice_num' => $invoice['invoice_num'] ?: (string) $invoiceId,
-                        'amount'      => format_currency($invoice['total']),
-                        'gateway'     => ucfirst($gateway),
-                        'trans_id'    => $transId,
-                    ]);
+            if (function_exists($verifyFn)) {
+                if ($invoiceId > 0 && $transId !== '' && $verifyFn($payload, $gwCfg)) {
+                    addInvoicePayment($invoiceId, $transId, 0, 0, $gateway);
                 }
+            } elseif (is_file($cbFile)) {
+                WhmcsBridge::boot();
+                require $cbFile;
+                return;
             }
+        } elseif (is_file($cbFile)) {
+            WhmcsBridge::boot();
+            require $cbFile;
+            return;
         }
 
         if ($invoiceId > 0) {
@@ -103,5 +123,18 @@ final class GatewayController
             redirect(app_url("client/invoices/{$invoiceId}"));
         }
         redirect(app_url('client/invoices'));
+    }
+
+    public function whmcsCallback(array $params): void
+    {
+        $file = preg_replace('/[^a-z0-9_]/i', '', basename((string) ($params['file'] ?? ''), '.php'));
+        $cbFile = base_path("modules/gateways/callback/{$file}.php");
+        if ($file !== '' && is_file($cbFile)) {
+            WhmcsBridge::boot();
+            require $cbFile;
+            return;
+        }
+        http_response_code(404);
+        echo 'Callback handler not found.';
     }
 }

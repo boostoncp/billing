@@ -9,6 +9,7 @@ use App\Core\Crypto;
 use App\Core\Database;
 use App\Core\Settings;
 use App\Core\Theme;
+use App\Core\WhmcsBridge;
 use App\Services\GatewayConfig;
 use App\Services\MailerService;
 use App\Services\ModuleLoader;
@@ -27,6 +28,7 @@ final class SetupController
             ['title' => 'Configurable Options', 'cat' => 'Products & Services', 'url' => admin_url('setup/configurable-options'), 'desc' => 'Extra RAM, disk, IP, and custom product add-on choices.'],
             ['title' => 'Product Addons', 'cat' => 'Products & Services', 'url' => admin_url('setup/product-addons'), 'desc' => 'Standalone recurring or one-time service addons.'],
             ['title' => 'Domain Pricing', 'cat' => 'Products & Services', 'url' => admin_url('setup/domain-pricing'), 'desc' => 'Configure TLD registration, transfer, and renewal prices.'],
+            ['title' => 'Domain Registrars', 'cat' => 'Products & Services', 'url' => admin_url('setup/registrars'), 'desc' => 'Configure Namecheap, ResellerClub, NameSilo, Porkbun, GoDaddy, and eNom.'],
             ['title' => 'Promotions & Coupons', 'cat' => 'Products & Services', 'url' => admin_url('setup/promotions'), 'desc' => 'Create discount coupon codes and setup waivers.'],
             ['title' => 'Servers', 'cat' => 'Products & Services', 'url' => admin_url('setup/servers'), 'desc' => 'Configure BoostonCP, cPanel, DirectAdmin, and Virtualizor nodes.'],
             ['title' => 'Payment Gateways', 'cat' => 'System', 'url' => admin_url('setup/gateways'), 'desc' => 'Activate Bank Transfer, bKash, Nagad, SSLCommerz, Stripe.'],
@@ -355,10 +357,9 @@ final class SetupController
         }
 
         $file = base_path("modules/servers/{$module}/{$module}.php");
-        if (!is_file($file)) {
+        if (!WhmcsBridge::includeModule($file)) {
             json_response(['ok' => false, 'message' => "Module '{$module}' not found."]);
         }
-        require_once $file;
         $fn = $module . '_TestConnection';
         if (!function_exists($fn)) {
             json_response(['ok' => false, 'message' => "TestConnection not supported by {$module}."]);
@@ -371,6 +372,13 @@ final class SetupController
             'server_ssl'      => $useSsl,
             'server_user'     => $user,
             'server_token'    => $tok,
+            'serverhostname'  => $hostname,
+            'serverip'        => $ip,
+            'serverport'      => (string) $port,
+            'serversecure'    => $useSsl ? 'on' : '',
+            'serverusername'  => $user,
+            'serverpassword'  => $tok,
+            'serveraccesshash'=> $tok,
         ]);
         $ok = !empty($res['success']);
         json_response([
@@ -389,31 +397,16 @@ final class SetupController
         }
         $module = preg_replace('/[^a-z0-9_]/i', '', (string) $srv['module']);
         $file = base_path("modules/servers/{$module}/{$module}.php");
-        if (!is_file($file)) {
+        if (!WhmcsBridge::includeModule($file)) {
             flash('error', "Module '{$module}' not found.");
             redirect(admin_url('setup/servers'));
         }
-        require_once $file;
         $fn = $module . '_TestConnection';
         if (!function_exists($fn)) {
             flash('error', "TestConnection not supported by {$module}.");
             redirect(admin_url('setup/servers'));
         }
-        $tok = '';
-        if (!empty($srv['api_token_enc']) && defined('APP_KEY') && APP_KEY !== '') {
-            try {
-                $tok = Crypto::decrypt((string) $srv['api_token_enc'], APP_KEY);
-            } catch (\Throwable) {
-            }
-        }
-        $res = $fn([
-            'server_hostname' => $srv['hostname'],
-            'server_ip'       => (string) ($srv['ip_address'] ?? ''),
-            'server_port'     => (int) $srv['port'],
-            'server_ssl'      => (bool) $srv['use_ssl'],
-            'server_user'     => $srv['username'],
-            'server_token'    => $tok,
-        ]);
+        $res = $fn($this->serverParams($srv));
         flash(!empty($res['success']) ? 'success' : 'error', $res['message'] ?? $res['error'] ?? 'Unknown result');
         redirect(admin_url('setup/servers'));
     }
@@ -428,35 +421,21 @@ final class SetupController
         }
         $module = preg_replace('/[^a-z0-9_]/i', '', (string) $srv['module']);
         $file = base_path("modules/servers/{$module}/{$module}.php");
-        if (!is_file($file)) {
+        if (!WhmcsBridge::includeModule($file)) {
             flash('error', "Module '{$module}' not found.");
             redirect(admin_url('setup/servers'));
         }
-        require_once $file;
         $fn = $module . '_AdminSingleSignOn';
         if (!function_exists($fn)) {
             flash('error', "Admin Single Sign-On not supported by {$module}.");
             redirect(admin_url('setup/servers'));
         }
-        $tok = '';
-        if (!empty($srv['api_token_enc']) && defined('APP_KEY') && APP_KEY !== '') {
-            try {
-                $tok = Crypto::decrypt((string) $srv['api_token_enc'], APP_KEY);
-            } catch (\Throwable) {
-            }
+        $res = $fn($this->serverParams($srv));
+        $ssoUrl = (string) ($res['url'] ?? $res['redirectTo'] ?? '');
+        if (!empty($res['success']) && $ssoUrl !== '') {
+            redirect($ssoUrl);
         }
-        $res = $fn([
-            'server_hostname' => $srv['hostname'],
-            'server_ip'       => (string) ($srv['ip_address'] ?? ''),
-            'server_port'     => (int) $srv['port'],
-            'server_ssl'      => (bool) $srv['use_ssl'],
-            'server_user'     => $srv['username'],
-            'server_token'    => $tok,
-        ]);
-        if (!empty($res['success']) && !empty($res['url'])) {
-            redirect((string) $res['url']);
-        }
-        flash('error', (string) ($res['error'] ?? 'Admin SSO failed.'));
+        flash('error', (string) ($res['error'] ?? $res['errorMsg'] ?? 'Admin SSO failed.'));
         redirect(admin_url('setup/servers'));
     }
 
@@ -469,13 +448,28 @@ final class SetupController
             } catch (\Throwable) {
             }
         }
+        $pass = '';
+        if (!empty($srv['password_enc']) && defined('APP_KEY') && APP_KEY !== '') {
+            try {
+                $pass = Crypto::decrypt((string) $srv['password_enc'], APP_KEY);
+            } catch (\Throwable) {
+            }
+        }
+        $useSsl = (bool) $srv['use_ssl'];
         return [
             'server_hostname' => (string) $srv['hostname'],
             'server_ip'       => (string) ($srv['ip_address'] ?? ''),
             'server_port'     => (int) $srv['port'],
-            'server_ssl'      => (bool) $srv['use_ssl'],
+            'server_ssl'      => $useSsl,
             'server_user'     => (string) $srv['username'],
             'server_token'    => $tok,
+            'serverhostname'  => (string) $srv['hostname'],
+            'serverip'        => (string) ($srv['ip_address'] ?? ''),
+            'serverport'      => (string) $srv['port'],
+            'serversecure'    => $useSsl ? 'on' : '',
+            'serverusername'  => (string) $srv['username'],
+            'serverpassword'  => $pass ?: $tok,
+            'serveraccesshash'=> $tok,
         ];
     }
 
@@ -491,8 +485,7 @@ final class SetupController
 
         $module = preg_replace('/[^a-z0-9_]/i', '', (string) $srv['module']);
         $file = base_path("modules/servers/{$module}/{$module}.php");
-        if (is_file($file)) {
-            require_once $file;
+        if (WhmcsBridge::includeModule($file)) {
             $fn = $module . '_GetRemoteMetaData';
             if (function_exists($fn)) {
                 $meta = $fn($this->serverParams($srv));
@@ -520,11 +513,10 @@ final class SetupController
         }
         $module = preg_replace('/[^a-z0-9_]/i', '', (string) $srv['module']);
         $file = base_path("modules/servers/{$module}/{$module}.php");
-        if (!is_file($file)) {
+        if (!WhmcsBridge::includeModule($file)) {
             flash('error', "Server module '{$module}' not found.");
             redirect(admin_url('setup/servers'));
         }
-        require_once $file;
         $fn = $module . '_ListAccounts';
         if (!function_exists($fn)) {
             flash('error', "Account sync is not supported by {$module} yet.");
@@ -602,10 +594,9 @@ final class SetupController
         }
         $module = preg_replace('/[^a-z0-9_]/i', '', (string) $srv['module']);
         $file = base_path("modules/servers/{$module}/{$module}.php");
-        if (!is_file($file)) {
+        if (!WhmcsBridge::includeModule($file)) {
             redirect(admin_url('setup/servers'));
         }
-        require_once $file;
         $fn = $module . '_ListAccounts';
         $res = function_exists($fn) ? $fn($this->serverParams($srv)) : ['success' => false];
         if (empty($res['success'])) {
@@ -728,10 +719,9 @@ final class SetupController
             json_response(['ok' => false, 'message' => 'No active server found for module ' . $module]);
         }
         $file = base_path("modules/servers/{$module}/{$module}.php");
-        if (!is_file($file)) {
+        if (!WhmcsBridge::includeModule($file)) {
             json_response(['ok' => false, 'message' => 'Module missing.']);
         }
-        require_once $file;
         $fn = $module . '_ListPackages';
         if (!function_exists($fn)) {
             json_response(['ok' => false, 'message' => 'Remote package listing not supported by ' . $module]);
@@ -756,32 +746,45 @@ final class SetupController
     public function gateways(): void
     {
         $admin = Auth::requireAdmin();
-        $gateways = [
-            ['id' => 'banktransfer', 'name' => 'Bank Transfer / Manual', 'desc' => 'Accept bank deposits or manual payments.'],
-            ['id' => 'bkash', 'name' => 'bKash Merchant', 'desc' => 'Bangladesh mobile wallet checkout & callback.'],
-            ['id' => 'nagad', 'name' => 'Nagad Payment', 'desc' => 'Nagad merchant payment gateway.'],
-            ['id' => 'sslcommerz', 'name' => 'SSLCommerz', 'desc' => 'Cards, bKash, Nagad, Rocket via SSLCommerz.'],
-            ['id' => 'stripe', 'name' => 'Stripe', 'desc' => 'International credit/debit cards.'],
-        ];
-
         $configs = Database::fetchAll("SELECT module_name, setting_key, setting_value FROM module_configs WHERE module_type = 'gateway'");
         $activeMap = [];
         foreach ($configs as $c) {
             $activeMap[$c['module_name']][$c['setting_key']] = $c['setting_value'];
         }
 
+        $knownDesc = [
+            'banktransfer'     => 'Accept bank deposits or manual payments.',
+            'bkash'            => 'Bangladesh bKash merchant tokenized checkout.',
+            'bkashcheckoutUrl' => 'bKash Checkout URL gateway.',
+            'nagad'            => 'Nagad merchant payment gateway.',
+            'rocket'           => 'DBBL Rocket mobile banking instructions.',
+            'uddoktapay'       => 'UddoktaPay API v2 gateway (bKash/Nagad/Rocket/Cards).',
+            'sslcommerz'       => 'SSLCommerz multi-channel gateway.',
+            'stripe'           => 'International credit/debit cards via Stripe.',
+            'paypal'           => 'PayPal Standard checkout.',
+            'paypalcheckout'   => 'PayPal Express Checkout.',
+            'coinbasecommerce' => 'Coinbase Commerce Crypto Checkout.',
+            'blockonomics'     => 'Decentralized Bitcoin (BTC) payments.',
+            'payeer'           => 'Payeer multi-currency gateway.',
+        ];
+
+        $gateways     = [];
         $schemaFields = [];
         $decValues    = [];
-        foreach ($gateways as $gw) {
-            $id = $gw['id'];
-            $file = base_path("modules/gateways/{$id}.php");
-            if (is_file($file)) {
-                require_once $file;
-                $fn = $id . '_config_fields';
-                $schemaFields[$id] = function_exists($fn) ? $fn() : [];
-            }
-            $decValues[$id] = GatewayConfig::getAll($id);
+        foreach (ModuleLoader::listGatewayModules() as $slug) {
+            $schema = ModuleLoader::getGatewaySchema($slug);
+            $isActive = (($activeMap[$slug]['active'] ?? '0') === '1');
+            $gateways[] = [
+                'id'     => $slug,
+                'name'   => $schema['name'],
+                'desc'   => $knownDesc[$slug] ?? ($slug . '.php module'),
+                'active' => $isActive,
+            ];
+            $schemaFields[$slug] = $schema['fields'];
+            $decValues[$slug]    = GatewayConfig::getAll($slug);
         }
+
+        usort($gateways, static fn($a, $b) => ($b['active'] <=> $a['active']) ?: strcmp($a['id'], $b['id']));
 
         view('admin/setup/gateways', [
             'pageTitle'    => 'Payment Gateways',
@@ -795,6 +798,42 @@ final class SetupController
             'decValues'    => $decValues,
             'success'      => flash('success'),
         ]);
+    }
+
+    public function registrars(): void
+    {
+        $admin = Auth::requireAdmin();
+        $registrars = [];
+        foreach (ModuleLoader::listRegistrarModules() as $slug) {
+            $schema = ModuleLoader::getRegistrarSchema($slug);
+            $registrars[] = [
+                'id'     => $slug,
+                'name'   => $schema['name'],
+                'fields' => $schema['fields'],
+                'values' => ModuleLoader::getRegistrarSettings($slug),
+            ];
+        }
+        view('admin/setup/registrars', [
+            'pageTitle'   => 'Domain Registrars',
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'registrars'  => $registrars,
+            'success'     => flash('success'),
+        ]);
+    }
+
+    public function saveRegistrarConfig(): void
+    {
+        Auth::requireAdmin();
+        $module = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['module'] ?? ''));
+        $fields = $_POST['cfg'] ?? [];
+        if ($module !== '' && is_array($fields)) {
+            ModuleLoader::saveRegistrarSettings($module, $fields);
+            flash('success', ucfirst($module) . ' registrar configuration saved.');
+        }
+        redirect(admin_url('setup/registrars'));
     }
 
     public function saveGatewayConfig(): void

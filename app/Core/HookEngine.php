@@ -22,7 +22,7 @@ final class HookEngine
         foreach (\App\Services\ModuleLoader::activeAddonModules() as $addon) {
             $hookFile = base_path("modules/addons/{$addon}/hooks.php");
             if (is_file($hookFile)) {
-                require_once $hookFile;
+                WhmcsBridge::includeModule($hookFile);
             }
         }
     }

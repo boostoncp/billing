@@ -5,6 +5,7 @@ namespace App\Services;
 
 use App\Core\Crypto;
 use App\Core\Database;
+use App\Core\WhmcsBridge;
 
 /**
  * Dynamic discovery and execution for Server & Registrar modules.
@@ -45,16 +46,141 @@ final class ModuleLoader
         $slug = preg_replace('/[^a-z0-9_]/i', '', $slug);
         $file = base_path("modules/addons/{$slug}/{$slug}.php");
         $meta = ['name' => ucwords(str_replace('_', ' ', $slug)), 'description' => '', 'version' => '1.0', 'author' => '', 'fields' => []];
-        if (!is_file($file)) {
+        if (!WhmcsBridge::includeModule($file)) {
             return $meta;
         }
-        require_once $file;
         $fn = $slug . '_config';
         if (function_exists($fn)) {
             $res = (array) $fn();
             $meta = array_merge($meta, $res);
         }
         return $meta;
+    }
+
+    public static function getGatewaySchema(string $slug): array
+    {
+        $slug = preg_replace('/[^a-z0-9_]/i', '', $slug);
+        $file = base_path("modules/gateways/{$slug}.php");
+        $meta = ['name' => ucfirst($slug), 'fields' => []];
+        if (!WhmcsBridge::includeModule($file)) {
+            return $meta;
+        }
+        $nativeFn = $slug . '_config_fields';
+        if (function_exists($nativeFn)) {
+            $meta['fields'] = (array) $nativeFn();
+            return $meta;
+        }
+        $whmcsFn = $slug . '_config';
+        if (function_exists($whmcsFn)) {
+            $raw = (array) $whmcsFn();
+            foreach ($raw as $key => $def) {
+                if (!is_array($def)) {
+                    continue;
+                }
+                if ($key === 'FriendlyName') {
+                    $meta['name'] = (string) ($def['Value'] ?? $meta['name']);
+                    continue;
+                }
+                $type = strtolower((string) ($def['Type'] ?? 'text'));
+                if ($type === 'system') {
+                    continue;
+                }
+                $meta['fields'][] = [
+                    'key'     => (string) $key,
+                    'label'   => (string) ($def['FriendlyName'] ?? $key),
+                    'type'    => match ($type) {
+                        'password' => 'password',
+                        'yesno'    => 'yesno',
+                        'textarea' => 'textarea',
+                        'dropdown' => 'dropdown',
+                        default    => 'text',
+                    },
+                    'default' => (string) ($def['Default'] ?? $def['Value'] ?? ''),
+                    'options' => $def['Options'] ?? [],
+                    'desc'    => (string) ($def['Description'] ?? ''),
+                ];
+            }
+        }
+        return $meta;
+    }
+
+    public static function getRegistrarSchema(string $slug): array
+    {
+        $slug = preg_replace('/[^a-z0-9_]/i', '', $slug);
+        $file = base_path("modules/registrars/{$slug}/{$slug}.php");
+        $meta = ['name' => ucfirst($slug), 'fields' => []];
+        if (!WhmcsBridge::includeModule($file)) {
+            return $meta;
+        }
+        $metaFn = $slug . '_MetaData';
+        if (function_exists($metaFn)) {
+            $m = (array) $metaFn();
+            if (!empty($m['DisplayName'])) {
+                $meta['name'] = (string) $m['DisplayName'];
+            }
+        }
+        $cfgFn = $slug . '_getConfigArray';
+        if (function_exists($cfgFn)) {
+            $raw = (array) $cfgFn();
+            foreach ($raw as $key => $def) {
+                if (!is_array($def) || strtolower((string) ($def['Type'] ?? '')) === 'system') {
+                    continue;
+                }
+                if ($key === 'FriendlyName') {
+                    $meta['name'] = (string) ($def['Value'] ?? $meta['name']);
+                    continue;
+                }
+                $type = strtolower((string) ($def['Type'] ?? 'text'));
+                $meta['fields'][] = [
+                    'key'     => (string) $key,
+                    'label'   => (string) ($def['FriendlyName'] ?? $key),
+                    'type'    => $type === 'password' ? 'password' : ($type === 'yesno' ? 'yesno' : 'text'),
+                    'default' => (string) ($def['Default'] ?? $def['Value'] ?? ''),
+                    'desc'    => (string) ($def['Description'] ?? ''),
+                ];
+            }
+        }
+        return $meta;
+    }
+
+    public static function getRegistrarSettings(string $slug): array
+    {
+        $rows = Database::fetchAll(
+            "SELECT setting_key, setting_value, is_encrypted FROM module_configs WHERE module_type = 'registrar' AND module_name = :m",
+            ['m' => $slug]
+        );
+        $out = [];
+        foreach ($rows as $r) {
+            $val = (string) ($r['setting_value'] ?? '');
+            if (!empty($r['is_encrypted']) && $val !== '' && defined('APP_KEY') && APP_KEY !== '') {
+                try {
+                    $val = Crypto::decrypt($val, APP_KEY);
+                } catch (\Throwable) {
+                }
+            }
+            $out[(string) $r['setting_key']] = $val;
+        }
+        return $out;
+    }
+
+    public static function saveRegistrarSettings(string $slug, array $posted): void
+    {
+        $schema = self::getRegistrarSchema($slug);
+        foreach ($schema['fields'] as $f) {
+            $key = $f['key'];
+            $val = $f['type'] === 'yesno' ? (!empty($posted[$key]) ? 'on' : '') : trim((string) ($posted[$key] ?? ''));
+            $enc = ($f['type'] === 'password' || str_contains(strtolower($key), 'key') || str_contains(strtolower($key), 'secret') || str_contains(strtolower($key), 'pass')) ? 1 : 0;
+            if ($enc && $val === '') {
+                continue;
+            }
+            $storeVal = ($enc && $val !== '' && defined('APP_KEY') && APP_KEY !== '') ? Crypto::encrypt($val, APP_KEY) : $val;
+            Database::execute(
+                "INSERT INTO module_configs (module_type, module_name, setting_key, setting_value, is_encrypted)
+                 VALUES ('registrar', :m, :k, :v, :e)
+                 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), is_encrypted = VALUES(is_encrypted)",
+                ['m' => $slug, 'k' => $key, 'v' => $storeVal, 'e' => $enc]
+            );
+        }
     }
 
     public static function isAddonActive(string $slug): bool
@@ -166,7 +292,7 @@ final class ModuleLoader
     public static function runServerClientAction(int $serviceId, string $action, array $extra = []): array
     {
         $svc = Database::fetchOne(
-            'SELECT hs.*, p.server_module, p.module_config, s.hostname, s.ip_address AS server_ip, s.port, s.use_ssl, s.username AS server_user, s.api_token_enc, c.email AS client_email
+            'SELECT hs.*, p.server_module, p.module_config, s.hostname, s.ip_address AS server_ip, s.port, s.use_ssl, s.username AS server_user, s.password_enc AS server_pass_enc, s.api_token_enc, c.email AS client_email
              FROM hosting_services hs
              LEFT JOIN products p ON p.id = hs.product_id
              LEFT JOIN servers s ON s.id = hs.server_id
@@ -179,11 +305,13 @@ final class ModuleLoader
         }
         $module = preg_replace('/[^a-z0-9_]/i', '', (string) ($svc['server_module'] ?: 'boostoncp'));
         $file = base_path("modules/servers/{$module}/{$module}.php");
-        if (!is_file($file)) {
+        if (!WhmcsBridge::includeModule($file)) {
             return ['ok' => false, 'error' => "Server module '{$module}' missing."];
         }
-        require_once $file;
         $fn = $module . '_' . $action;
+        if (!function_exists($fn) && $action === 'ClientAreaLogin' && function_exists($module . '_ServiceSingleSignOn')) {
+            $fn = $module . '_ServiceSingleSignOn';
+        }
         if (!function_exists($fn)) {
             return ['ok' => false, 'unsupported' => true, 'error' => "Action '{$action}' not supported by {$module}."];
         }
@@ -195,25 +323,46 @@ final class ModuleLoader
             } catch (\Throwable) {
             }
         }
+        $serverPass = '';
+        if (!empty($svc['server_pass_enc']) && defined('APP_KEY') && APP_KEY !== '') {
+            try {
+                $serverPass = Crypto::decrypt((string) $svc['server_pass_enc'], APP_KEY);
+            } catch (\Throwable) {
+            }
+        }
         $modCfg = json_decode((string) ($svc['module_config'] ?? '{}'), true) ?: [];
+        $useSsl = (bool) ($svc['use_ssl'] ?? true);
+        $pkg = (string) ($modCfg['package'] ?? 'default');
 
         $params = array_merge([
             'service_id'      => $serviceId,
+            'serviceid'       => $serviceId,
             'domain'          => (string) $svc['domain'],
             'username'        => (string) $svc['username'],
             'client_email'    => (string) ($svc['client_email'] ?? ''),
-            'package'         => (string) ($modCfg['package'] ?? 'default'),
+            'package'         => $pkg,
+            'configoption1'   => $pkg,
             'server_hostname' => (string) ($svc['hostname'] ?? ''),
+            'serverhostname'  => (string) ($svc['hostname'] ?? ''),
             'server_ip'       => (string) ($svc['server_ip'] ?? ''),
+            'serverip'        => (string) ($svc['server_ip'] ?? ''),
             'server_port'     => (int) ($svc['port'] ?? 2087),
-            'server_ssl'      => (bool) ($svc['use_ssl'] ?? true),
+            'serverport'      => (string) ($svc['port'] ?? '2087'),
+            'server_ssl'      => $useSsl,
+            'serversecure'    => $useSsl ? 'on' : '',
             'server_user'     => (string) ($svc['server_user'] ?? 'root'),
+            'serverusername'  => (string) ($svc['server_user'] ?? 'root'),
+            'serverpassword'  => $serverPass,
             'server_token'    => $tok,
+            'serveraccesshash'=> $tok,
         ], $extra);
 
         $res = $fn($params);
         if (is_array($res)) {
-            return ['ok' => empty($res['error']), 'data' => $res, 'error' => $res['error'] ?? ''];
+            if (!empty($res['redirectTo']) && empty($res['url'])) {
+                $res['url'] = $res['redirectTo'];
+            }
+            return ['ok' => empty($res['error']) && empty($res['errorMsg']), 'data' => $res, 'error' => (string) ($res['error'] ?? $res['errorMsg'] ?? '')];
         }
         return ['ok' => $res === 'success', 'data' => $res, 'error' => $res === 'success' ? '' : (string) $res];
     }
@@ -226,28 +375,38 @@ final class ModuleLoader
             $file = base_path('modules/registrars/manual/manual.php');
             $reg  = 'manual';
         }
-        if (!is_file($file)) {
+        if (!WhmcsBridge::includeModule($file)) {
             return ['ok' => false, 'error' => 'Registrar module not found.'];
         }
-        require_once $file;
         $fn = $reg . '_' . $action;
         if (!function_exists($fn)) {
             return ['ok' => false, 'error' => "Action '{$action}' not supported by registrar {$reg}."];
         }
-        $params = array_merge([
-            'domain_id' => (int) $domainRow['id'],
-            'domain'    => (string) $domainRow['domain'],
-            'ns1'       => (string) ($domainRow['ns1'] ?? ''),
-            'ns2'       => (string) ($domainRow['ns2'] ?? ''),
-            'ns3'       => (string) ($domainRow['ns3'] ?? ''),
-            'ns4'       => (string) ($domainRow['ns4'] ?? ''),
-            'lock'      => !empty($domainRow['registrar_lock']),
+        $dom = (string) $domainRow['domain'];
+        [$sld, $tld] = str_contains($dom, '.') ? explode('.', $dom, 2) : [$dom, ''];
+        $regSettings = self::getRegistrarSettings($reg);
+        $locked = !empty($domainRow['registrar_lock']);
+
+        $params = array_merge($regSettings, [
+            'domain_id'   => (int) $domainRow['id'],
+            'domainid'    => (int) $domainRow['id'],
+            'domain'      => $dom,
+            'domainname'  => $dom,
+            'sld'         => $sld,
+            'tld'         => $tld,
+            'regperiod'   => (int) ($domainRow['registration_period'] ?? 1),
+            'ns1'         => (string) ($domainRow['ns1'] ?? ''),
+            'ns2'         => (string) ($domainRow['ns2'] ?? ''),
+            'ns3'         => (string) ($domainRow['ns3'] ?? ''),
+            'ns4'         => (string) ($domainRow['ns4'] ?? ''),
+            'lock'        => $locked,
+            'lockenabled' => $locked ? 'locked' : '',
         ], $extra);
 
         $res = $fn($params);
         return is_array($res)
             ? ['ok' => empty($res['error']), 'data' => $res, 'error' => (string) ($res['error'] ?? '')]
-            : ['ok' => $res === 'success', 'data' => $res, 'error' => $res === 'success' ? '' : (string) $res];
+            : ['ok' => $res === 'success' || $res === '', 'data' => $res, 'error' => (string) $res];
     }
 
     private static function scanModules(string $relDir): array

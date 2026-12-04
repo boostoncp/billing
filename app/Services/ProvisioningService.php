@@ -6,6 +6,7 @@ namespace App\Services;
 use App\Core\Crypto;
 use App\Core\Database;
 use App\Core\HookEngine;
+use App\Core\WhmcsBridge;
 
 /**
  * Executes WHMCS-style server provisioning lifecycle actions.
@@ -65,7 +66,7 @@ final class ProvisioningService
     public static function runAction(int $serviceId, string $action, ?int $adminId = null): array
     {
         $service = Database::fetchOne(
-            'SELECT hs.*, p.name AS product_name, p.server_module, p.server_group_id, p.module_config, s.hostname, s.ip_address AS server_ip, s.port, s.use_ssl, s.username AS server_user, s.password_enc AS server_pass_enc, s.api_token_enc, c.email AS client_email
+            'SELECT hs.*, p.name AS product_name, p.server_module, p.server_group_id, p.module_config, s.hostname, s.ip_address AS server_ip, s.port, s.use_ssl, s.username AS server_user, s.password_enc AS server_pass_enc, s.api_token_enc, c.email AS client_email, c.first_name AS client_first, c.last_name AS client_last, c.phone AS client_phone, c.address1 AS client_addr1, c.city AS client_city, c.country AS client_country
              FROM hosting_services hs
              LEFT JOIN products p ON p.id = hs.product_id
              LEFT JOIN servers s ON s.id = hs.server_id
@@ -93,11 +94,9 @@ final class ProvisioningService
             }
         }
         $moduleFile = base_path("modules/servers/{$module}/{$module}.php");
-        if (!is_file($moduleFile)) {
+        if (!is_file($moduleFile) || !WhmcsBridge::includeModule($moduleFile)) {
             return ['ok' => false, 'message' => "Server module '{$module}' not found."];
         }
-
-        require_once $moduleFile;
         $fn = $module . '_' . $action;
         if (!function_exists($fn)) {
             return ['ok' => false, 'message' => "Action '{$action}' is not supported by module '{$module}'."];
@@ -121,22 +120,57 @@ final class ProvisioningService
             }
         }
 
+        $serverPass = '';
+        if (!empty($service['server_pass_enc']) && defined('APP_KEY') && APP_KEY !== '') {
+            try {
+                $serverPass = Crypto::decrypt((string) $service['server_pass_enc'], APP_KEY);
+            } catch (\Throwable) {
+            }
+        }
+
         $modCfg = json_decode((string) ($service['module_config'] ?? '{}'), true) ?: [];
+        $useSsl = (bool) ($service['use_ssl'] ?? true);
+        $pkg = (string) ($modCfg['package'] ?? 'default');
 
         $params = [
+            // Booston Billing Native Params
             'service_id'      => $serviceId,
             'domain'          => (string) $service['domain'],
             'username'        => (string) $service['username'],
             'password'        => $servicePass,
             'client_email'    => (string) ($service['client_email'] ?? ''),
-            'package'         => (string) ($modCfg['package'] ?? 'default'),
+            'package'         => $pkg,
             'suspend_reason'  => (string) ($service['suspend_reason'] ?? ''),
             'server_hostname' => (string) ($service['hostname'] ?? ''),
             'server_ip'       => (string) ($service['server_ip'] ?? ''),
             'server_port'     => (int) ($service['port'] ?? 2087),
-            'server_ssl'      => (bool) ($service['use_ssl'] ?? true),
+            'server_ssl'      => $useSsl,
             'server_user'     => (string) ($service['server_user'] ?? 'root'),
             'server_token'    => $serverToken,
+            // WHMCS Compatibility Params
+            'serviceid'       => $serviceId,
+            'userid'          => (int) $service['client_id'],
+            'packageid'       => (int) $service['product_id'],
+            'server'          => true,
+            'serverhostname'  => (string) ($service['hostname'] ?? ''),
+            'serverip'        => (string) ($service['server_ip'] ?? ''),
+            'serverport'      => (string) ($service['port'] ?? '2087'),
+            'serversecure'    => $useSsl ? 'on' : '',
+            'serverusername'  => (string) ($service['server_user'] ?? 'root'),
+            'serverpassword'  => $serverPass,
+            'serveraccesshash'=> $serverToken,
+            'configoption1'   => $pkg,
+            'suspendreason'   => (string) ($service['suspend_reason'] ?? ''),
+            'clientsdetails'  => [
+                'userid'      => (int) $service['client_id'],
+                'firstname'   => (string) ($service['client_first'] ?? ''),
+                'lastname'    => (string) ($service['client_last'] ?? ''),
+                'email'       => (string) ($service['client_email'] ?? ''),
+                'phonenumber' => (string) ($service['client_phone'] ?? ''),
+                'address1'    => (string) ($service['client_addr1'] ?? ''),
+                'city'        => (string) ($service['client_city'] ?? ''),
+                'country'     => (string) ($service['client_country'] ?? 'BD'),
+            ],
         ];
 
         $result = (string) $fn($params);

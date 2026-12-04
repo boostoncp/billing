@@ -63,4 +63,5 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
 \App\Core\Cache::init($config['redis'] ?? [], base_path('storage/cache'));
 \App\Core\Database::connect($config['db'] ?? []);
 \App\Core\SchemaSync::ensure();
+\App\Core\WhmcsBridge::boot();
 \App\Core\HookEngine::loadAll();

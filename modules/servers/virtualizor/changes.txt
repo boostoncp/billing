@@ -1,0 +1,95 @@
+[3.3.1][03-11-2026]
+- The product's Module Settings page was not loading the Virtualizor plans. The server API password was being decoded with an outdated method and sent incorrectly to the server, so the API call failed. It is now decoded using the supported WHMCS DecryptPassword API. This is fixed.
+- The enduser panel (Login to Virtualizor / SSO) was not loading due to the same password decoding issue. It now decodes the server password the same supported way as the product page. This is fixed.
+
+[3.3.0][28-10-2026]
+- With use_sso_on_80 enabled, the SSO and Login to Virtualizor links used https:// on port 80. They now use the standard HTTPS port 443.
+- The SSO session is now created through the server IP, so SSO works when the panel hostname is behind a proxy like Cloudflare (port 4083 not reachable through the hostname). The browser still goes to the hostname.
+- Added $virtualizor_conf['sso_public_url'] to set the public address of the enduser panel used for the SSO and Login to Virtualizor links.
+- $virtualizor_conf['client_ui']['novnc'] = 0 was ignored by the new UI. It now hides noVNC in the WHMCS client area and blocks the noVNC launch.
+
+[2.9.9][17-08-2026]
+- virtualizor_conf.php was renamed as _virtualizor_conf.php, so on some servers it was giving issue as user did not create the virtualizor_conf.php. This is fixed.
+
+[2.9.8][03-07-2026]
+- API Password encryption was not working on some clients on WHMCS 9. This is fixed.
+
+[2.9.7][26-11-2025]
+- Added code for auto update (Not in use for the moment)
+- Removed virtualizor_conf.php so that after updating the module users changes are preserved.
+
+[2.9.6][26-11-2025]
+- Fix issue of apexchart for graphs.
+
+[2.9.5][14-11-2025]
+- If $params["serverhostname"] was set as non resolved domain, at that time it was failing to make API calls. Now if IP is not set and hostname is set then only it will use hostname, otherwise it will take IP for API calls.
+
+[2.9.4][16-10-2025]
+- Added virtualizor_validate_token() to validate the calls are coming from WHMCS session only.
+
+[2.9.3][09-10-2025]
+- Backups were not listed since 3.2.6+. This is fixed.
+
+[2.9.2][18-07-2025]
+- Edit firewall rule was not working. This is fixed.
+
+[2.9.1][16-06-2025]
+- Custom Control panel issue fixed
+- Firewall form issue fixed
+
+[2.9.0][09-05-2025]
+- VMs with only internal IP was not getting set as dedicated ip in whmcs and due to that it was not sent via email as well.
+
+[2.8.8][25-03-2025]
+- If all option of floating sidebar were disabled from admin side, at that time blank floating menu was shown to managvps. This is fixed.
+
+[2.8.7][04-03-2025]
+- From enduser panel, while clicking on the power option from left sidemenu, it was giving CSRF tiken error. This is fixed.
+
+[2.8.2][23-09-2024]
+- Disable firewall setting was not hiding firewall option from enduser.
+
+[2.8.0][09-09-2024]
+- Updated module with new UI.
+
+[2.7.2][05-03-2024]
+- Added serid field once the VM is created.
+
+[2.7.0][07-12-2023]
+- RDNS entries were not getting deleted. This is fixed.
+
+[2.6.8][09-10-2023]
+- Plan Upgrade was not updating the Plan. Issue is Fixed.
+
+[2.6.7][21-09-2023]
+- Additional ram issue fixed
+- Added sshkey as customfield
+- Side bar will be shown on client panel page
+
+[2.6.6][01-06-2023]
+- Changes related to PHP 8
+- Boot order option added
+
+[2.6.5][31-01-2023]
+- Additional RAM was not getting converted to MB if the "ram_in_gb" was enabled. This is fixed.
+
+[2.6.4][16-12-2022]
+- PHP 8 compatibility added
+
+[2.6.3][24-11-2022]
+- Added Backuply Support
+- Added missing images for control panel
+
+[2.6.2][25-05-2022]
+- Now from whmcs servers list page, user can login to admin panel if "enable_admin_sso" is enabled in virtualizor_conf.php.
+- Added default_language variable in virtualizor_conf file to set default language of enduser panel.
+- Added handling for iso custom fields.
+
+[2.6.1][23-02-2022]
+- Updated module with csrf checking while user operation for start/stop/poweroff/restart vps
+- Handled multiple coming from stackpath in callback
+
+[2.6.0][20-01-2022]
+- Updated enduser ui to new theme
+- If user set bandiwdth as -1 then we will set it as zero
+- When user changes hostname from admin panel of whmcs it was not getting updated in virtualizor on change package
