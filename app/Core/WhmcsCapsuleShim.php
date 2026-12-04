@@ -25,6 +25,201 @@ if (!class_exists(Manager::class)) {
         {
             return new self();
         }
+
+        public static function schema(): SchemaShim
+        {
+            return new SchemaShim();
+        }
+    }
+
+    final class SchemaShim
+    {
+        private function sanitizeIdent(string $name): string
+        {
+            return preg_replace('/[^a-z0-9_]/i', '', $name) ?: 'unknown';
+        }
+
+        public function hasTable(string $table): bool
+        {
+            $t = $this->sanitizeIdent($table);
+            try {
+                $row = Database::fetchOne('SHOW TABLES LIKE :t', ['t' => $t]);
+                return !empty($row);
+            } catch (\Throwable) {
+                return false;
+            }
+        }
+
+        public function hasColumn(string $table, string $column): bool
+        {
+            $t = $this->sanitizeIdent($table);
+            $c = $this->sanitizeIdent($column);
+            try {
+                $row = Database::fetchOne("SHOW COLUMNS FROM `{$t}` LIKE :c", ['c' => $c]);
+                return !empty($row);
+            } catch (\Throwable) {
+                return false;
+            }
+        }
+
+        public function create(string $table, callable $callback): void
+        {
+            $t = $this->sanitizeIdent($table);
+            $bp = new BlueprintShim();
+            $callback($bp);
+            $sql = $bp->toCreateSql($t);
+            if ($sql !== '') {
+                Database::execute($sql);
+            }
+        }
+
+        public function table(string $table, callable $callback): void
+        {
+            $t = $this->sanitizeIdent($table);
+            $bp = new BlueprintShim();
+            $callback($bp);
+            foreach ($bp->toAlterSqlList($t) as $sql) {
+                Database::execute($sql);
+            }
+        }
+
+        public function dropIfExists(string $table): void
+        {
+            $t = $this->sanitizeIdent($table);
+            Database::execute("DROP TABLE IF EXISTS `{$t}`");
+        }
+    }
+
+    final class BlueprintShim
+    {
+        /** @var array<int, array<string, mixed>> */
+        private array $columns = [];
+        /** @var array<int, string> */
+        private array $constraints = [];
+
+        private function addCol(string $name, string $sqlType): self
+        {
+            $clean = preg_replace('/[^a-z0-9_]/i', '', $name) ?: 'col';
+            $this->columns[] = ['name' => $clean, 'type' => $sqlType, 'nullable' => false, 'default' => null, 'hasDefault' => false];
+            return $this;
+        }
+
+        public function increments(string $col): self { return $this->addCol($col, 'INT UNSIGNED AUTO_INCREMENT PRIMARY KEY'); }
+        public function bigIncrements(string $col): self { return $this->addCol($col, 'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY'); }
+        public function integer(string $col): self { return $this->addCol($col, 'INT'); }
+        public function bigInteger(string $col): self { return $this->addCol($col, 'BIGINT'); }
+        public function tinyInteger(string $col): self { return $this->addCol($col, 'TINYINT'); }
+        public function boolean(string $col): self { return $this->addCol($col, 'TINYINT(1)'); }
+        public function string(string $col, int $length = 255): self { return $this->addCol($col, "VARCHAR({$length})"); }
+        public function text(string $col): self { return $this->addCol($col, 'TEXT'); }
+        public function longText(string $col): self { return $this->addCol($col, 'LONGTEXT'); }
+        public function decimal(string $col, int $precision = 10, int $scale = 2): self { return $this->addCol($col, "DECIMAL({$precision},{$scale})"); }
+        public function float(string $col): self { return $this->addCol($col, 'DOUBLE'); }
+        public function date(string $col): self { return $this->addCol($col, 'DATE'); }
+        public function dateTime(string $col): self { return $this->addCol($col, 'DATETIME'); }
+        public function timestamp(string $col): self { return $this->addCol($col, 'TIMESTAMP'); }
+        public function timestamps(): self
+        {
+            $this->addCol('created_at', 'TIMESTAMP NULL DEFAULT NULL');
+            $this->addCol('updated_at', 'TIMESTAMP NULL DEFAULT NULL');
+            return $this;
+        }
+
+        public function nullable(bool $val = true): self
+        {
+            if (!empty($this->columns)) {
+                $this->columns[array_key_last($this->columns)]['nullable'] = $val;
+            }
+            return $this;
+        }
+
+        public function default(mixed $val): self
+        {
+            if (!empty($this->columns)) {
+                $idx = array_key_last($this->columns);
+                $this->columns[$idx]['hasDefault'] = true;
+                $this->columns[$idx]['default'] = $val;
+            }
+            return $this;
+        }
+
+        public function unsigned(): self { return $this; }
+
+        public function primary(string|array $cols): self
+        {
+            $list = is_array($cols) ? $cols : [$cols];
+            $quoted = implode(', ', array_map(static fn($c) => '`' . preg_replace('/[^a-z0-9_]/i', '', (string) $c) . '`', $list));
+            if ($quoted !== '') {
+                $this->constraints[] = "PRIMARY KEY ({$quoted})";
+            }
+            return $this;
+        }
+
+        public function index(string|array $cols, ?string $name = null): self
+        {
+            $list = is_array($cols) ? $cols : [$cols];
+            $clean = array_map(static fn($c) => preg_replace('/[^a-z0-9_]/i', '', (string) $c), $list);
+            $idxName = $name ? preg_replace('/[^a-z0-9_]/i', '', $name) : ('idx_' . implode('_', $clean));
+            $quoted = implode(', ', array_map(static fn($c) => "`{$c}`", $clean));
+            if ($quoted !== '') {
+                $this->constraints[] = "INDEX `{$idxName}` ({$quoted})";
+            }
+            return $this;
+        }
+
+        public function unique(string|array $cols, ?string $name = null): self
+        {
+            $list = is_array($cols) ? $cols : [$cols];
+            $clean = array_map(static fn($c) => preg_replace('/[^a-z0-9_]/i', '', (string) $c), $list);
+            $idxName = $name ? preg_replace('/[^a-z0-9_]/i', '', $name) : ('uniq_' . implode('_', $clean));
+            $quoted = implode(', ', array_map(static fn($c) => "`{$c}`", $clean));
+            if ($quoted !== '') {
+                $this->constraints[] = "UNIQUE KEY `{$idxName}` ({$quoted})";
+            }
+            return $this;
+        }
+
+        private function colDefSql(array $c): string
+        {
+            $sql = "`{$c['name']}` {$c['type']}";
+            if (!str_contains($c['type'], 'PRIMARY KEY') && !str_contains($c['type'], 'NULL')) {
+                $sql .= $c['nullable'] ? ' NULL' : ' NOT NULL';
+            }
+            if (!empty($c['hasDefault'])) {
+                $d = $c['default'];
+                if ($d === null) {
+                    $sql .= ' DEFAULT NULL';
+                } elseif (is_bool($d)) {
+                    $sql .= ' DEFAULT ' . ($d ? '1' : '0');
+                } elseif (is_int($d) || is_float($d)) {
+                    $sql .= ' DEFAULT ' . $d;
+                } else {
+                    $sql .= " DEFAULT '" . str_replace("'", "''", (string) $d) . "'";
+                }
+            }
+            return $sql;
+        }
+
+        public function toCreateSql(string $table): string
+        {
+            if (empty($this->columns)) {
+                return '';
+            }
+            $defs = array_map([$this, 'colDefSql'], $this->columns);
+            foreach ($this->constraints as $con) {
+                $defs[] = $con;
+            }
+            return "CREATE TABLE IF NOT EXISTS `{$table}` (" . implode(', ', $defs) . ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
+        }
+
+        public function toAlterSqlList(string $table): array
+        {
+            $out = [];
+            foreach ($this->columns as $c) {
+                $out[] = "ALTER TABLE `{$table}` ADD COLUMN " . $this->colDefSql($c);
+            }
+            return $out;
+        }
     }
 
     final class RawExpr
