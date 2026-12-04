@@ -1,0 +1,19 @@
+# Secrets & Environment
+/config/config.php
+/storage/install.lock
+
+# Cache & Logs (keep .htaccess)
+/storage/cache/*
+!/storage/cache/.htaccess
+!/storage/cache/.gitkeep
+/storage/logs/*
+!/storage/logs/.htaccess
+!/storage/logs/.gitkeep
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.zip

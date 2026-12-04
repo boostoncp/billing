@@ -1,0 +1,114 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Core;
+
+/**
+ * Authentication manager for Admin Staff and Client accounts.
+ */
+final class Auth
+{
+    private const ADMIN_SESSION_KEY = '_booston_admin';
+    private const CLIENT_SESSION_KEY = '_booston_client';
+
+    public static function hashPassword(string $password): string
+    {
+        $algo = defined('PASSWORD_ARGON2ID') ? PASSWORD_ARGON2ID : PASSWORD_BCRYPT;
+        return password_hash($password, $algo);
+    }
+
+    public static function verifyPassword(string $password, string $hash): bool
+    {
+        return password_verify($password, $hash);
+    }
+
+    public static function attemptAdmin(string $usernameOrEmail, string $password): bool
+    {
+        $admin = Database::fetchOne(
+            'SELECT a.id, a.role_id, a.username, a.email, a.password_hash, a.first_name, a.last_name, a.status, r.name AS role_name, r.permissions
+             FROM admins a
+             LEFT JOIN admin_roles r ON r.id = a.role_id
+             WHERE (a.username = :u1 OR a.email = :u2) LIMIT 1',
+            ['u1' => $usernameOrEmail, 'u2' => $usernameOrEmail]
+        );
+
+        if (!$admin || $admin['status'] !== 'active') {
+            return false;
+        }
+
+        if (!self::verifyPassword($password, (string) $admin['password_hash'])) {
+            return false;
+        }
+
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_regenerate_id(true);
+        }
+
+        $_SESSION[self::ADMIN_SESSION_KEY] = [
+            'id'         => (int) $admin['id'],
+            'role_id'    => (int) $admin['role_id'],
+            'role_name'  => (string) ($admin['role_name'] ?? 'Administrator'),
+            'username'   => (string) $admin['username'],
+            'email'      => (string) $admin['email'],
+            'first_name' => (string) $admin['first_name'],
+            'last_name'  => (string) $admin['last_name'],
+            'login_at'   => time(),
+        ];
+
+        Database::execute(
+            'UPDATE admins SET last_login_at = NOW(), last_login_ip = :ip WHERE id = :id',
+            ['ip' => client_ip(), 'id' => (int) $admin['id']]
+        );
+
+        Database::execute(
+            'INSERT INTO activity_logs (admin_id, description, ip_address, created_at) VALUES (:aid, :desc, :ip, NOW())',
+            ['aid' => (int) $admin['id'], 'desc' => 'Admin logged in: ' . $admin['username'], 'ip' => client_ip()]
+        );
+
+        return true;
+    }
+
+    public static function admin(): ?array
+    {
+        $data = $_SESSION[self::ADMIN_SESSION_KEY] ?? null;
+        return is_array($data) ? $data : null;
+    }
+
+    public static function checkAdmin(): bool
+    {
+        return self::admin() !== null;
+    }
+
+    public static function requireAdmin(): array
+    {
+        $admin = self::admin();
+        if ($admin === null) {
+            redirect(admin_url('login'));
+        }
+        return $admin;
+    }
+
+    public static function logoutAdmin(): void
+    {
+        unset($_SESSION[self::ADMIN_SESSION_KEY]);
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_regenerate_id(true);
+        }
+    }
+
+    public static function client(): ?array
+    {
+        $data = $_SESSION[self::CLIENT_SESSION_KEY] ?? null;
+        return is_array($data) ? $data : null;
+    }
+
+    public static function checkClient(): bool
+    {
+        return self::client() !== null;
+    }
+
+    public static function logoutClient(): void
+    {
+        unset($_SESSION[self::CLIENT_SESSION_KEY]);
+    }
+}

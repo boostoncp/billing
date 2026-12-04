@@ -1,0 +1,275 @@
+/* Booston Billing — Clean Professional WHMCS-Parity Theme (#1858a8) */
+:root {
+  --bb-primary: #1858a8;
+  --bb-primary-hover: #134688;
+  --bb-primary-soft: rgba(24, 88, 168, 0.10);
+  --bb-bg: #f4f6fa;
+  --bb-surface: #ffffff;
+  --bb-surface-muted: #f8fafc;
+  --bb-border: #e2e8f0;
+  --bb-text: #0f172a;
+  --bb-text-muted: #64748b;
+  --bb-header-bg: #1858a8;
+  --bb-header-text: #ffffff;
+  --bb-sidebar-bg: #ffffff;
+  --bb-sidebar-width: 268px;
+}
+
+[data-bs-theme="dark"] {
+  --bb-primary: #3b82f6;
+  --bb-primary-hover: #2563eb;
+  --bb-primary-soft: rgba(59, 130, 246, 0.15);
+  --bb-bg: #0b1120;
+  --bb-surface: #111827;
+  --bb-surface-muted: #1e293b;
+  --bb-border: #1f2937;
+  --bb-text: #f1f5f9;
+  --bb-text-muted: #94a3b8;
+  --bb-header-bg: #0f172a;
+  --bb-header-text: #f8fafc;
+  --bb-sidebar-bg: #111827;
+}
+
+body {
+  background-color: var(--bb-bg);
+  color: var(--bb-text);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13.5px;
+  font-weight: 400;
+}
+
+/* Top Navigation Bar (WHMCS 1:1 Layout with #1858a8 Royal Sapphire Blue) */
+.bb-topbar {
+  background-color: var(--bb-header-bg);
+  color: var(--bb-header-text);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  min-height: 52px;
+  position: sticky;
+  top: 0;
+  z-index: 1030;
+}
+
+.bb-topbar .navbar-brand {
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+
+.bb-topbar .nav-link {
+  color: rgba(255, 255, 255, 0.88);
+  font-weight: 500;
+  font-size: 13px;
+  padding: 0.45rem 0.7rem;
+  border-radius: 6px;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.bb-topbar .nav-link:hover,
+.bb-topbar .nav-link.show,
+.bb-topbar .nav-link.active {
+  background-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.bb-topbar .dropdown-menu {
+  background-color: var(--bb-surface);
+  border: 1px solid var(--bb-border);
+  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.12);
+  border-radius: 8px;
+  padding: 0.35rem;
+  min-width: 220px;
+}
+
+.bb-topbar .dropdown-item {
+  color: var(--bb-text);
+  font-size: 13px;
+  font-weight: 400;
+  border-radius: 5px;
+  padding: 0.42rem 0.75rem;
+}
+
+.bb-topbar .dropdown-item:hover {
+  background-color: var(--bb-primary-soft);
+  color: var(--bb-primary);
+}
+
+/* Layout Shell */
+.bb-shell {
+  display: flex;
+  min-height: calc(100vh - 52px);
+}
+
+/* Left Sidebar (WHMCS 1:1 Contextual + Search Sidebar) */
+.bb-sidebar {
+  width: var(--bb-sidebar-width);
+  flex-shrink: 0;
+  background-color: var(--bb-sidebar-bg);
+  border-right: 1px solid var(--bb-border);
+  padding: 1rem;
+  transition: width 0.2s ease, transform 0.2s ease;
+}
+
+.bb-sidebar.collapsed {
+  width: 0;
+  padding: 0;
+  overflow: hidden;
+  border-right: none;
+}
+
+.bb-sidebar-section {
+  margin-bottom: 1.15rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--bb-border);
+}
+
+.bb-sidebar-section:last-child {
+  border-bottom: none;
+  margin-bottom: 0;
+}
+
+.bb-sidebar-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--bb-text-muted);
+  margin-bottom: 0.55rem;
+}
+
+.bb-sidebar-link {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 6px;
+  color: var(--bb-text);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.bb-sidebar-link:hover,
+.bb-sidebar-link.active {
+  background-color: var(--bb-primary-soft);
+  color: var(--bb-primary);
+  font-weight: 500;
+}
+
+/* Main Content */
+.bb-main {
+  flex: 1;
+  min-width: 0;
+  padding: 1.25rem 1.5rem;
+}
+
+/* Clean Cards & Micro-borders */
+.bb-card,
+.card {
+  background-color: var(--bb-surface);
+  border: 1px solid var(--bb-border);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.card-header {
+  background-color: transparent;
+  border-bottom: 1px solid var(--bb-border);
+  padding: 0.75rem 1rem;
+}
+
+.card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bb-text);
+  margin: 0;
+}
+
+/* Top 4 Status KPI Cards */
+.bb-stat-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.95rem 1.1rem;
+  border-radius: 8px;
+  background-color: var(--bb-surface);
+  border: 1px solid var(--bb-border);
+  text-decoration: none;
+  color: var(--bb-text);
+  transition: border-color 0.15s ease;
+}
+
+.bb-stat-card:hover {
+  border-color: var(--bb-primary);
+}
+
+.bb-stat-value {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.bb-stat-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--bb-text-muted);
+  margin-top: 0.25rem;
+}
+
+.bb-stat-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--bb-primary-soft);
+  color: var(--bb-primary);
+  font-size: 18px;
+}
+
+.btn-primary {
+  background-color: var(--bb-primary);
+  border-color: var(--bb-primary);
+  font-weight: 500;
+}
+
+.btn-primary:hover {
+  background-color: var(--bb-primary-hover);
+  border-color: var(--bb-primary-hover);
+}
+
+.form-control,
+.form-select {
+  background-color: var(--bb-surface);
+  border-color: var(--bb-border);
+  color: var(--bb-text);
+  font-size: 13px;
+}
+
+.form-control:focus,
+.form-select:focus {
+  border-color: var(--bb-primary);
+  box-shadow: 0 0 0 2px var(--bb-primary-soft);
+}
+
+/* Responsive Mobile Drawer */
+@media (max-width: 991.98px) {
+  .bb-sidebar {
+    position: fixed;
+    top: 52px;
+    left: 0;
+    bottom: 0;
+    z-index: 1025;
+    transform: translateX(-100%);
+    box-shadow: 4px 0 20px rgba(0, 0, 0, 0.15);
+  }
+  .bb-sidebar.mobile-open {
+    transform: translateX(0);
+    width: var(--bb-sidebar-width);
+    padding: 1rem;
+  }
+  .bb-main {
+    padding: 1rem;
+  }
+}
