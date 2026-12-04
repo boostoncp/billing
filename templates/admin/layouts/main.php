@@ -216,38 +216,54 @@
 
   <!-- Shell: Left Sidebar + Main Content -->
   <div class="bb-shell">
-    <!-- WHMCS 1:1 Left Sidebar -->
+    <?php $currentPath = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: ''; ?>
+    <?php $isClientsSection = str_contains($currentPath, '/admin/clients') || str_contains($currentPath, '/admin/services'); ?>
+    <!-- WHMCS 1:1 Compact Contextual Sidebar -->
     <aside id="bb-sidebar" class="bb-sidebar">
-      <div class="bb-sidebar-section">
-        <a href="<?= e(admin_url()) ?>" class="bb-sidebar-link active mb-2">
-          <i class="bi bi-house-door"></i> Home
-        </a>
-        <form method="get" action="<?= e(admin_url('search')) ?>">
-          <div class="input-group input-group-sm">
-            <input type="text" name="q" class="form-control" placeholder="Enter search term...">
-            <button class="btn btn-outline-secondary" type="submit"><i class="bi bi-search"></i></button>
-          </div>
-        </form>
-      </div>
-
-      <div class="bb-sidebar-section">
-        <div class="bb-sidebar-title">Shortcuts</div>
-        <a href="<?= e(admin_url('clients/add')) ?>" class="bb-sidebar-link"><i class="bi bi-person-plus"></i> Add New Client</a>
-        <a href="<?= e(admin_url('orders/add')) ?>" class="bb-sidebar-link"><i class="bi bi-cart-plus"></i> Add New Order</a>
-        <a href="<?= e(admin_url('billing/quotes/new')) ?>" class="bb-sidebar-link"><i class="bi bi-file-earmark-text"></i> Create New Quote</a>
-        <a href="<?= e(admin_url('utilities/todolist')) ?>" class="bb-sidebar-link"><i class="bi bi-check2-square"></i> Create New To-Do Entry</a>
-        <a href="<?= e(admin_url('support/tickets/open')) ?>" class="bb-sidebar-link"><i class="bi bi-life-preserver"></i> Open New Ticket</a>
-        <a href="<?= e(admin_url('utilities/whois')) ?>" class="bb-sidebar-link"><i class="bi bi-globe"></i> WHOIS Lookup</a>
-      </div>
-
-      <div class="bb-sidebar-section">
-        <div class="bb-sidebar-title">System Information</div>
-        <div class="small text-secondary d-flex flex-column gap-1">
-          <div><span class="fw-medium text-body">Edition:</span> Booston Billing MIT</div>
-          <div><span class="fw-medium text-body">Version:</span> <?= e($version ?? '1.0.0') ?></div>
-          <div><span class="fw-medium text-body">Cache:</span> <?= e(strtoupper($cacheDriver ?? 'file')) ?></div>
+      <?php if ($isClientsSection): ?>
+        <div class="bb-sidebar-section">
+          <div class="bb-sidebar-title">Clients</div>
+          <a href="<?= e(admin_url('clients')) ?>" class="bb-sidebar-link"><i class="bi bi-people"></i> View/Search Clients</a>
+          <a href="<?= e(admin_url('clients/add')) ?>" class="bb-sidebar-link"><i class="bi bi-person-plus"></i> Add New Client</a>
         </div>
-      </div>
+        <div class="bb-sidebar-section">
+          <div class="bb-sidebar-title">Products/Services</div>
+          <a href="<?= e(admin_url('services')) ?>" class="bb-sidebar-link"><i class="bi bi-box-seam"></i> List All Products/Services</a>
+          <a href="<?= e(admin_url('domains')) ?>" class="bb-sidebar-link"><i class="bi bi-globe"></i> Domain Registrations</a>
+          <a href="<?= e(admin_url('cancellations')) ?>" class="bb-sidebar-link"><i class="bi bi-x-circle"></i> Cancellation Requests</a>
+        </div>
+      <?php else: ?>
+        <div class="bb-sidebar-section">
+          <a href="<?= e(admin_url()) ?>" class="bb-sidebar-link active mb-2">
+            <i class="bi bi-house-door"></i> Home
+          </a>
+          <form method="get" action="<?= e(admin_url('search')) ?>">
+            <div class="input-group input-group-sm">
+              <input type="text" name="q" class="form-control" placeholder="Search...">
+              <button class="btn btn-outline-secondary" type="submit"><i class="bi bi-search"></i></button>
+            </div>
+          </form>
+        </div>
+
+        <div class="bb-sidebar-section">
+          <div class="bb-sidebar-title">Shortcuts</div>
+          <a href="<?= e(admin_url('clients/add')) ?>" class="bb-sidebar-link"><i class="bi bi-person-plus"></i> Add New Client</a>
+          <a href="<?= e(admin_url('orders/add')) ?>" class="bb-sidebar-link"><i class="bi bi-cart-plus"></i> Add New Order</a>
+          <a href="<?= e(admin_url('billing/quotes/new')) ?>" class="bb-sidebar-link"><i class="bi bi-file-earmark-text"></i> Create New Quote</a>
+          <a href="<?= e(admin_url('utilities/todolist')) ?>" class="bb-sidebar-link"><i class="bi bi-check2-square"></i> Create New To-Do</a>
+          <a href="<?= e(admin_url('support/tickets/open')) ?>" class="bb-sidebar-link"><i class="bi bi-life-preserver"></i> Open New Ticket</a>
+          <a href="<?= e(admin_url('utilities/whois')) ?>" class="bb-sidebar-link"><i class="bi bi-globe"></i> WHOIS Lookup</a>
+        </div>
+
+        <div class="bb-sidebar-section">
+          <div class="bb-sidebar-title">System Information</div>
+          <div class="small text-secondary d-flex flex-column gap-1">
+            <div><span class="fw-medium text-body">Edition:</span> Booston Billing MIT</div>
+            <div><span class="fw-medium text-body">Version:</span> <?= e($version ?? '1.0.0') ?></div>
+            <div><span class="fw-medium text-body">Cache:</span> <?= e(strtoupper($cacheDriver ?? 'file')) ?></div>
+          </div>
+        </div>
+      <?php endif; ?>
 
       <div class="bb-sidebar-section">
         <div class="bb-sidebar-title">Advanced Search</div>

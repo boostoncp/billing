@@ -57,6 +57,62 @@
       mobileBtn.addEventListener('click', function () {
         sidebar.classList.toggle('mobile-open');
       });
+      document.addEventListener('click', function (e) {
+        if (window.innerWidth < 992 && sidebar.classList.contains('mobile-open')) {
+          if (!sidebar.contains(e.target) && !mobileBtn.contains(e.target)) {
+            sidebar.classList.remove('mobile-open');
+          }
+        }
+      });
     }
+
+    // WHMCS-style Priority-Plus Tabs (overflow tabs move into dropdown, zero scrollbar)
+    function layoutPriorityTabs() {
+      document.querySelectorAll('.bb-tabs-wrap').forEach(function (wrap) {
+        const nav = wrap.querySelector('.nav-tabs');
+        const moreWrap = wrap.querySelector('.bb-tabs-more');
+        const moreMenu = wrap.querySelector('.bb-tabs-more-menu');
+        if (!nav || !moreWrap || !moreMenu) return;
+
+        // Restore all items back to nav first
+        Array.from(moreMenu.querySelectorAll('li')).forEach(function (li) {
+          const a = li.querySelector('a');
+          if (a) {
+            a.className = a.dataset.origClass || 'nav-link';
+          }
+          nav.appendChild(li);
+        });
+        moreWrap.classList.add('d-none');
+
+        const items = Array.from(nav.children);
+        const maxWidth = wrap.clientWidth - 48;
+        let used = 0;
+        let overflowed = false;
+
+        items.forEach(function (li) {
+          const w = li.offsetWidth;
+          if (!overflowed && used + w <= maxWidth) {
+            used += w;
+          } else {
+            overflowed = true;
+            const a = li.querySelector('a');
+            if (a) {
+              if (!a.dataset.origClass) a.dataset.origClass = a.className;
+              a.className = 'dropdown-item' + (a.classList.contains('active') ? ' active' : '');
+            }
+            moreMenu.appendChild(li);
+          }
+        });
+
+        if (moreMenu.children.length > 0) {
+          moreWrap.classList.remove('d-none');
+        }
+      });
+    }
+
+    layoutPriorityTabs();
+    window.addEventListener('resize', layoutPriorityTabs);
+    if (openerBtn) openerBtn.addEventListener('click', function () { setTimeout(layoutPriorityTabs, 220); });
+    if (collapseBtn) collapseBtn.addEventListener('click', function () { setTimeout(layoutPriorityTabs, 220); });
   });
 })();

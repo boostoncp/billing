@@ -5,30 +5,36 @@ $cid = (int) $client['id'];
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
   <h1 class="h5 fw-semibold mb-0">Client Profile</h1>
   <div class="d-flex align-items-center gap-2">
-    <select class="form-select form-select-sm" style="min-width:240px;" onchange="if(this.value) location.href=this.value;">
+    <select class="form-select form-select-sm" style="min-width:220px;" onchange="if(this.value) location.href=this.value;">
       <?php foreach (($allClients ?? []) as $ac): ?>
         <option value="<?= e(admin_url('clients/' . $ac['id'] . '?tab=' . $activeTab)) ?>" <?= (int) $ac['id'] === $cid ? 'selected' : '' ?>>
           <?= e($ac['first_name'] . ' ' . $ac['last_name'] . ' - #' . $ac['id']) ?>
         </option>
       <?php endforeach; ?>
     </select>
-    <a href="<?= e(admin_url('orders/add?client_id=' . $cid)) ?>" class="btn btn-primary btn-sm">+ New Order</a>
+    <a href="<?= e(admin_url('orders/add?client_id=' . $cid)) ?>" class="btn btn-primary btn-sm text-nowrap">+ New Order</a>
   </div>
 </div>
 
 <?php if (!empty($success)): ?><div class="alert alert-success py-2 small"><?= e($success) ?></div><?php endif; ?>
 <?php if (!empty($error)): ?><div class="alert alert-danger py-2 small"><?= e($error) ?></div><?php endif; ?>
 
-<!-- WHMCS 1:1 14 Client Profile Tabs -->
-<ul class="nav nav-tabs mb-3 flex-nowrap overflow-auto">
-  <?php foreach ($tabs as $key => $label): ?>
-    <li class="nav-item">
-      <a class="nav-link text-nowrap <?= $activeTab === $key ? 'active fw-medium' : '' ?>" href="<?= e(admin_url("clients/{$cid}?tab={$key}")) ?>">
-        <?= e($label) ?>
-      </a>
-    </li>
-  <?php endforeach; ?>
-</ul>
+<!-- WHMCS 1:1 14 Client Profile Tabs (Priority-Plus, Zero Scrollbar) -->
+<div class="bb-tabs-wrap">
+  <ul class="nav nav-tabs">
+    <?php foreach ($tabs as $key => $label): ?>
+      <li class="nav-item">
+        <a class="nav-link <?= $activeTab === $key ? 'active fw-medium' : '' ?>" href="<?= e(admin_url("clients/{$cid}?tab={$key}")) ?>">
+          <?= e($label) ?>
+        </a>
+      </li>
+    <?php endforeach; ?>
+  </ul>
+  <div class="dropdown bb-tabs-more d-none pb-1">
+    <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-label="More Tabs"></button>
+    <ul class="dropdown-menu dropdown-menu-end bb-tabs-more-menu"></ul>
+  </div>
+</div>
 
 <?php if ($activeTab === 'summary'): ?>
   <div class="row g-3">
