@@ -81,7 +81,7 @@ final class ClientPortalController
         $c = Auth::requireClient();
         $id = (int) ($params['id'] ?? 0);
         $service = Database::fetchOne(
-            'SELECT hs.*, p.name AS product_name, p.server_module, s.hostname, s.nameserver1, s.nameserver2
+            'SELECT hs.*, p.name AS product_name, p.server_module, p.module_config, s.hostname, s.nameserver1, s.nameserver2
              FROM hosting_services hs
              LEFT JOIN products p ON p.id = hs.product_id
              LEFT JOIN servers s ON s.id = hs.server_id
@@ -92,17 +92,102 @@ final class ClientPortalController
             redirect(app_url('client/services'));
         }
 
+        $modCfg = json_decode((string) ($service['module_config'] ?? '{}'), true) ?: [];
+        $upgIds = array_values(array_unique(array_filter(array_map('intval', (array) ($modCfg['upgrade_packages'] ?? [])))));
+        $upgradeOptions = [];
+        if (!empty($upgIds) && $service['status'] === 'Active') {
+            $inSql = implode(',', $upgIds);
+            $cycleCol = match ((string) ($service['billing_cycle'] ?? 'Monthly')) {
+                'Quarterly'     => 'quarterly',
+                'Semi-Annually' => 'semiannually',
+                'Annually'      => 'annually',
+                'Biennially'    => 'biennially',
+                'Triennially'   => 'triennially',
+                default         => 'monthly',
+            };
+            $upgradeOptions = Database::fetchAll(
+                "SELECT p.id, p.name, pp.{$cycleCol} AS cycle_price
+                 FROM products p
+                 LEFT JOIN product_pricing pp ON pp.product_id = p.id AND pp.currency_id = 1
+                 WHERE p.id IN ({$inSql}) AND p.hidden = 0 ORDER BY pp.{$cycleCol} ASC, p.id ASC"
+            );
+        }
+
         // Module-driven Panel SSO / Login Link
         $sso = ModuleLoader::runServerClientAction($id, 'ClientAreaLogin');
 
         Theme::client('service_view', [
-            'pageTitle'   => $service['product_name'] ?? 'Service Details',
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'service'     => $service,
-            'sso'         => $sso,
-            'success'     => flash('success'),
-            'error'       => flash('error'),
+            'pageTitle'      => $service['product_name'] ?? 'Service Details',
+            'companyName'    => Settings::get('company_name', 'Booston Billing'),
+            'service'        => $service,
+            'sso'            => $sso,
+            'upgradeOptions' => $upgradeOptions,
+            'success'        => flash('success'),
+            'error'          => flash('error'),
         ]);
+    }
+
+    public function upgradeService(array $params): void
+    {
+        $c = Auth::requireClient();
+        $id = (int) ($params['id'] ?? 0);
+        $newPid = (int) ($_POST['target_product_id'] ?? 0);
+        $service = Database::fetchOne(
+            'SELECT hs.*, p.name AS product_name, p.module_config FROM hosting_services hs LEFT JOIN products p ON p.id = hs.product_id WHERE hs.id = :id AND hs.client_id = :cid LIMIT 1',
+            ['id' => $id, 'cid' => (int) $c['id']]
+        );
+        if (!$service || $service['status'] !== 'Active' || $newPid <= 0) {
+            flash('error', 'Service is not eligible for upgrade.');
+            redirect(app_url("client/services/{$id}"));
+        }
+        $modCfg = json_decode((string) ($service['module_config'] ?? '{}'), true) ?: [];
+        $allowed = array_map('intval', (array) ($modCfg['upgrade_packages'] ?? []));
+        if (!in_array($newPid, $allowed, true)) {
+            flash('error', 'Selected upgrade package is not permitted for this service.');
+            redirect(app_url("client/services/{$id}"));
+        }
+        $cycleCol = match ((string) ($service['billing_cycle'] ?? 'Monthly')) {
+            'Quarterly'     => 'quarterly',
+            'Semi-Annually' => 'semiannually',
+            'Annually'      => 'annually',
+            'Biennially'    => 'biennially',
+            'Triennially'   => 'triennially',
+            default         => 'monthly',
+        };
+        $target = Database::fetchOne(
+            "SELECT p.id, p.name, pp.{$cycleCol} AS cycle_price FROM products p LEFT JOIN product_pricing pp ON pp.product_id = p.id AND pp.currency_id = 1 WHERE p.id = :pid LIMIT 1",
+            ['pid' => $newPid]
+        );
+        if (!$target) {
+            flash('error', 'Target product not found.');
+            redirect(app_url("client/services/{$id}"));
+        }
+        $newAmt = max(0.0, (float) ($target['cycle_price'] ?? 0));
+        $diff = round(max(0.0, $newAmt - (float) $service['amount']), 2);
+        if ($diff <= 0) {
+            Database::execute('UPDATE hosting_services SET product_id = :pid, amount = :amt WHERE id = :id', ['pid' => $newPid, 'amt' => $newAmt, 'id' => $id]);
+            Database::execute('INSERT INTO activity_logs (client_id, description, ip_address, created_at) VALUES (:cid, :d, :ip, NOW())', ['cid' => (int) $c['id'], 'd' => "Service #{$id} switched to {$target['name']}", 'ip' => client_ip()]);
+            flash('success', "Service plan updated to {$target['name']}.");
+            redirect(app_url("client/services/{$id}"));
+        }
+
+        $invId = Database::transaction(static function () use ($c, $id, $service, $target, $newPid, $diff): int {
+            Database::execute(
+                'INSERT INTO invoices (client_id, date_created, due_date, subtotal, tax, tax_rate, total, payment_method, status) VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 7 DAY), :sub, 0, 0, :tot, "bkash", "Unpaid")',
+                ['cid' => (int) $c['id'], 'sub' => $diff, 'tot' => $diff]
+            );
+            $iid = (int) Database::lastInsertId();
+            $invNum = 'INV-' . str_pad((string) $iid, 5, '0', STR_PAD_LEFT);
+            Database::execute('UPDATE invoices SET invoice_num = :n WHERE id = :id', ['n' => $invNum, 'id' => $iid]);
+            $desc = "Plan Upgrade: {$service['product_name']} -> {$target['name']} [pid:{$newPid}]";
+            Database::execute(
+                'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed) VALUES (:iid, :cid, "Upgrade", :rid, :d, :a, 1)',
+                ['iid' => $iid, 'cid' => (int) $c['id'], 'rid' => $id, 'd' => $desc, 'a' => $diff]
+            );
+            return $iid;
+        });
+        flash('success', 'Upgrade invoice generated. Complete payment to apply the new plan automatically.');
+        redirect(app_url("client/invoices/{$invId}"));
     }
 
     public function serviceModuleAction(array $params): void
@@ -711,6 +796,23 @@ final class ClientPortalController
         if ($subject === '' || $message === '') {
             flash('error', 'Subject and message are required.');
             redirect(app_url('client/tickets/open'));
+        }
+
+        $spamRules = Database::fetchAll('SELECT type, content FROM ticket_spam_filters');
+        foreach ($spamRules as $sr) {
+            $needle = strtolower(trim((string) $sr['content']));
+            if ($needle === '') continue;
+            $hit = match ($sr['type']) {
+                'sender'  => str_contains(strtolower((string) $c['email']), $needle),
+                'subject' => str_contains(strtolower($subject), $needle),
+                'phrase'  => str_contains(strtolower($subject . ' ' . $message), $needle),
+                default   => false,
+            };
+            if ($hit) {
+                Database::execute('INSERT INTO activity_logs (client_id, description, ip_address, created_at) VALUES (:cid, :d, :ip, NOW())', ['cid' => (int) $c['id'], 'd' => "Ticket blocked by spam filter ({$sr['type']})", 'ip' => client_ip()]);
+                flash('error', 'Your ticket submission was blocked by spam protection.');
+                redirect(app_url('client/tickets/open'));
+            }
         }
 
         $tid = generate_ticket_tid();

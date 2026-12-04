@@ -22,7 +22,15 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
       <div class="card mb-3">
         <div class="card-header"><h3 class="card-title">1. Product Configuration</h3></div>
         <div class="card-body row g-3">
-          <div class="col-md-6"><label class="form-label">Domain Name</label><input type="text" name="domain" class="form-control" value="<?= e($preDomain) ?>" placeholder="example.com"></div>
+          <div class="col-md-6"><label class="form-label">Domain Name</label><input type="text" name="domain" class="form-control" value="<?= e($preDomain) ?>" placeholder="example.com">
+            <?php if (!empty($freeDomainCfg['mode'])): ?>
+              <div class="form-text text-success fw-medium">
+                <i class="bi bi-gift me-1"></i>Free Domain (<?= e($freeDomainCfg['mode'] === 'recurring' ? 'Recurring' : 'One-Time') ?>) included
+                <?= !empty($freeDomainCfg['terms']) ? 'on ' . e(implode(', ', $freeDomainCfg['terms'])) : '' ?>
+                <?= !empty($freeDomainCfg['tlds']) ? ' (' . e($freeDomainCfg['tlds']) . ')' : '' ?>
+              </div>
+            <?php endif; ?>
+          </div>
           <div class="col-md-6">
             <label class="form-label">Billing Cycle</label>
             <select name="billing_cycle" id="bb-cycle" class="form-select">
@@ -265,15 +273,18 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
     });
 
     let discount = 0;
+    let effSetupFee = setupFee;
     if (activePromo) {
       if (activePromo.type === 'Percentage') {
         discount = +(base * (activePromo.value / 100)).toFixed(2);
       } else if (activePromo.type === 'Fixed Amount') {
         discount = Math.min(base, +(activePromo.value * curRate).toFixed(2));
+      } else if (activePromo.type === 'Free Setup') {
+        effSetupFee = 0;
       }
     }
 
-    const subtotal = Math.max(0, base - discount) + setupFee + extras;
+    const subtotal = Math.max(0, base - discount) + effSetupFee + extras;
     const tax = taxRate > 0 ? +(subtotal * (taxRate / 100)).toFixed(2) : 0;
     const total = +(subtotal + tax).toFixed(2);
 
@@ -294,7 +305,9 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
   document.getElementById('bb-promo-btn')?.addEventListener('click', function () {
     const code = (document.getElementById('bb-promo-input').value || '').trim();
     const msgEl = document.getElementById('bb-promo-msg');
-    fetch('<?= e(app_url('cart/promo-check')) ?>?code=' + encodeURIComponent(code))
+    const cycleSel = document.getElementById('bb-cycle');
+    const cycleVal = cycleSel ? cycleSel.value : '';
+    fetch('<?= e(app_url('cart/promo-check')) ?>?code=' + encodeURIComponent(code) + '&pid=<?= (int) $product['id'] ?>&cycle=' + encodeURIComponent(cycleVal))
       .then(r => r.json())
       .then(d => {
         activePromo = d.ok ? d : null;

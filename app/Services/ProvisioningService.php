@@ -54,6 +54,28 @@ final class ProvisioningService
             Settings::set('sequential_paid_next', (string) ($seq + 1));
         }
 
+        // Apply any paid Upgrade items
+        $upgItems = Database::fetchAll("SELECT rel_id, description, client_id FROM invoice_items WHERE invoice_id = :iid AND rel_type = 'Upgrade' AND rel_id > 0", ['iid' => $invoiceId]);
+        foreach ($upgItems as $ui) {
+            if (preg_match('/\[pid:(\d+)\]/', (string) $ui['description'], $m)) {
+                $newPid = (int) $m[1];
+                $svc = Database::fetchOne('SELECT id, billing_cycle FROM hosting_services WHERE id = :id LIMIT 1', ['id' => (int) $ui['rel_id']]);
+                if ($svc && $newPid > 0) {
+                    $cycleCol = match ((string) $svc['billing_cycle']) {
+                        'Quarterly'     => 'quarterly',
+                        'Semi-Annually' => 'semiannually',
+                        'Annually'      => 'annually',
+                        'Biennially'    => 'biennially',
+                        'Triennially'   => 'triennially',
+                        default         => 'monthly',
+                    };
+                    $newPrice = (float) Database::fetchColumn("SELECT {$cycleCol} FROM product_pricing WHERE product_id = :pid AND currency_id = 1 LIMIT 1", ['pid' => $newPid]);
+                    Database::execute('UPDATE hosting_services SET product_id = :pid, amount = :amt WHERE id = :id', ['pid' => $newPid, 'amt' => max(0.0, $newPrice), 'id' => (int) $svc['id']]);
+                    Database::execute('INSERT INTO activity_logs (client_id, description, ip_address, created_at) VALUES (:cid, :d, "127.0.0.1", NOW())', ['cid' => (int) $ui['client_id'], 'd' => "Service #{$svc['id']} upgraded to product #{$newPid} via Invoice #{$invoiceId}",]);
+                }
+            }
+        }
+
         $items = Database::fetchAll(
             "SELECT ii.rel_id, ii.description, hs.status AS svc_status, hs.order_id, hs.billing_cycle, hs.next_due_date, p.auto_setup
              FROM invoice_items ii

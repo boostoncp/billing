@@ -64,6 +64,26 @@ $id = (int) $service['id'];
   </div>
 
   <div class="col-lg-5">
+    <?php if (!empty($upgradeOptions)): ?>
+      <div class="card mb-3">
+        <div class="card-header fw-semibold">Upgrade / Downgrade Plan</div>
+        <div class="card-body">
+          <form method="post" action="<?= e(app_url("client/services/{$id}/upgrade")) ?>">
+            <?= \App\Core\Csrf::field() ?>
+            <div class="mb-2">
+              <label class="form-label small">Select Target Package</label>
+              <select name="target_product_id" class="form-select form-select-sm">
+                <?php foreach ($upgradeOptions as $uo): ?>
+                  <option value="<?= (int) $uo['id'] ?>"><?= e($uo['name']) ?> — <?= e(format_currency((float) ($uo['cycle_price'] ?? 0))) ?>/<?= e($service['billing_cycle']) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm w-100">Continue Upgrade / Switch</button>
+          </form>
+        </div>
+      </div>
+    <?php endif; ?>
+
     <div class="card">
       <div class="card-header fw-semibold">Request Cancellation</div>
       <div class="card-body">

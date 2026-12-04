@@ -327,32 +327,82 @@ final class OrderCartController
             'addons'        => $addonsList,
             'taxRule'       => $taxRule,
             'gateways'      => $activeGateways,
+            'freeDomainCfg' => [
+                'mode'  => (string) ($modCfg['free_domain'] ?? ''),
+                'terms' => (array) ($modCfg['free_domain_terms'] ?? []),
+                'tlds'  => (string) ($modCfg['free_domain_tlds'] ?? ''),
+            ],
             'error'         => flash('error'),
         ]);
     }
 
-    public function checkPromo(): void
+    private function validatePromoRow(string $code, int $pid, string $cycle, int $clientId): array
     {
-        $code = strtoupper(trim((string) ($_GET['code'] ?? '')));
         if ($code === '') {
-            json_response(['ok' => false, 'message' => 'Enter a promo code.']);
+            return ['ok' => false, 'message' => 'Enter a promo code.', 'row' => null];
         }
         $pRow = Database::fetchOne('SELECT * FROM promotions WHERE code = :c LIMIT 1', ['c' => $code]);
         if (!$pRow) {
-            json_response(['ok' => false, 'message' => 'Invalid promo code.']);
+            return ['ok' => false, 'message' => 'Invalid promo code.', 'row' => null];
+        }
+        $today = date('Y-m-d');
+        if (!empty($pRow['start_date']) && $pRow['start_date'] > $today) {
+            return ['ok' => false, 'message' => 'Promo code is not active yet.', 'row' => null];
+        }
+        if (!empty($pRow['expires_at']) && $pRow['expires_at'] < $today) {
+            return ['ok' => false, 'message' => 'Promo code has expired.', 'row' => null];
         }
         if ((int) $pRow['max_uses'] > 0 && (int) $pRow['uses'] >= (int) $pRow['max_uses']) {
-            json_response(['ok' => false, 'message' => 'Promo code usage limit reached.']);
+            return ['ok' => false, 'message' => 'Promo code usage limit reached.', 'row' => null];
         }
-        if (!empty($pRow['expires_at']) && $pRow['expires_at'] < date('Y-m-d')) {
-            json_response(['ok' => false, 'message' => 'Promo code has expired.']);
+        $applies = json_decode((string) ($pRow['applies_to'] ?? '[]'), true);
+        if (is_array($applies) && !empty($applies) && $pid > 0 && !in_array($pid, array_map('intval', $applies), true)) {
+            return ['ok' => false, 'message' => 'Promo code does not apply to this product.', 'row' => null];
         }
+        $cycles = json_decode((string) ($pRow['cycles'] ?? '[]'), true);
+        if (is_array($cycles) && !empty($cycles) && $cycle !== '' && !in_array($cycle, $cycles, true)) {
+            return ['ok' => false, 'message' => "Promo code does not apply to {$cycle} billing cycle.", 'row' => null];
+        }
+        if (!empty($pRow['existing_client'])) {
+            if ($clientId <= 0 || (int) Database::fetchColumn("SELECT COUNT(*) FROM orders WHERE client_id = :cid AND status = 'Active'", ['cid' => $clientId]) === 0) {
+                return ['ok' => false, 'message' => 'Promo code is valid for existing active clients only.', 'row' => null];
+            }
+        }
+        if (!empty($pRow['new_signups']) && $clientId > 0) {
+            if ((int) Database::fetchColumn("SELECT COUNT(*) FROM orders WHERE client_id = :cid AND status != 'Cancelled'", ['cid' => $clientId]) > 0) {
+                return ['ok' => false, 'message' => 'Promo code is valid for new signups only.', 'row' => null];
+            }
+        }
+        if (!empty($pRow['once_per_client']) && $clientId > 0) {
+            if ((int) Database::fetchColumn('SELECT COUNT(*) FROM orders WHERE client_id = :cid AND promo_code = :pc', ['cid' => $clientId, 'pc' => $code]) > 0) {
+                return ['ok' => false, 'message' => 'You have already used this promo code.', 'row' => null];
+            }
+        }
+        return ['ok' => true, 'message' => '', 'row' => $pRow];
+    }
+
+    public function checkPromo(): void
+    {
+        $code  = strtoupper(trim((string) ($_GET['code'] ?? '')));
+        $pid   = (int) ($_GET['pid'] ?? 0);
+        $cycle = trim((string) ($_GET['cycle'] ?? ''));
+        $client = Auth::client();
+        $cid   = $client ? (int) $client['id'] : 0;
+
+        $check = $this->validatePromoRow($code, $pid, $cycle, $cid);
+        if (!$check['ok']) {
+            json_response(['ok' => false, 'message' => $check['message']]);
+        }
+        $pRow = $check['row'];
+        $desc = $pRow['type'] === 'Percentage'
+            ? ($pRow['value'] . '% off')
+            : ($pRow['type'] === 'Free Setup' ? 'Free Setup' : format_currency($pRow['value']) . ' off');
         json_response([
             'ok'      => true,
             'code'    => $pRow['code'],
             'type'    => $pRow['type'],
             'value'   => (float) $pRow['value'],
-            'message' => "Promo applied: {$pRow['code']} (" . ($pRow['type'] === 'Percentage' ? $pRow['value'] . '% off' : format_currency($pRow['value']) . ' off') . ')',
+            'message' => "Promo applied: {$pRow['code']} ({$desc})",
         ]);
     }
 
@@ -485,12 +535,15 @@ final class OrderCartController
 
         $discount = 0.0;
         if ($promo !== '') {
-            $pRow = Database::fetchOne('SELECT * FROM promotions WHERE code = :c LIMIT 1', ['c' => $promo]);
-            if ($pRow && ((int) $pRow['max_uses'] === 0 || (int) $pRow['uses'] < (int) $pRow['max_uses']) && (empty($pRow['expires_at']) || $pRow['expires_at'] >= date('Y-m-d'))) {
+            $pCheck = $this->validatePromoRow($promo, $pid, $cycle, $clientId);
+            if ($pCheck['ok'] && !empty($pCheck['row'])) {
+                $pRow = $pCheck['row'];
                 if ($pRow['type'] === 'Percentage') {
                     $discount = round($baseAmount * ((float) $pRow['value'] / 100), 2);
                 } elseif ($pRow['type'] === 'Fixed Amount') {
                     $discount = min($baseAmount, convert_currency((float) $pRow['value']));
+                } elseif ($pRow['type'] === 'Free Setup') {
+                    $setupFee = 0.0;
                 }
                 Database::execute('UPDATE promotions SET uses = uses + 1 WHERE id = :id', ['id' => (int) $pRow['id']]);
             }

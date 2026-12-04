@@ -44,6 +44,7 @@ $router->get('/client', [ClientPortalController::class, 'dashboard']);
 $router->get('/client/services', [ClientPortalController::class, 'services']);
 $router->get('/client/services/{id}', [ClientPortalController::class, 'showService']);
 $router->post('/client/services/{id}/action', [ClientPortalController::class, 'serviceModuleAction']);
+$router->post('/client/services/{id}/upgrade', [ClientPortalController::class, 'upgradeService']);
 $router->post('/client/services/{id}/cancel', [ClientPortalController::class, 'requestCancellation']);
 $router->get('/client/domains', [ClientPortalController::class, 'domains']);
 $router->get('/client/domains/{id}', [ClientPortalController::class, 'showDomain']);
