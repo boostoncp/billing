@@ -103,10 +103,18 @@ body {
   background-color: var(--bb-header-bg);
   color: var(--bb-header-text);
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-  min-height: 52px;
+  min-height: 56px;
   position: sticky;
   top: 0;
   z-index: 1030;
+}
+
+@media (min-width: 992px) {
+  .bb-brand-slot {
+    width: 224px;
+    justify-content: center;
+    flex-shrink: 0;
+  }
 }
 
 .bb-topbar .navbar-brand {

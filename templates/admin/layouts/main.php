@@ -26,12 +26,12 @@
   <!-- WHMCS 1:1 Top Header Navigation -->
   <nav class="navbar navbar-expand-lg bb-topbar px-3">
     <div class="container-fluid px-0">
-      <div class="d-flex align-items-center gap-2">
+      <div class="d-flex align-items-center gap-2 bb-brand-slot">
         <button type="button" id="bb-mobile-sidebar-toggle" class="btn btn-sm text-white d-lg-none border-0 p-1" aria-label="Toggle Sidebar">
           <i class="bi bi-list fs-4"></i>
         </button>
-        <a class="navbar-brand d-flex align-items-center me-3" href="<?= e(admin_url()) ?>">
-          <img src="<?= e(app_url('public/assets/img/brand/logo-white.svg')) ?>?v=<?= (int) @filemtime(base_path('public/assets/img/brand/logo-white.svg')) ?>" alt="Boost On Billing" height="34" style="height:34px;width:auto;display:block;">
+        <a class="navbar-brand d-flex align-items-center justify-content-lg-center m-0" href="<?= e(admin_url()) ?>">
+          <img src="<?= e(app_url('public/assets/img/brand/logo-white.svg')) ?>?v=<?= (int) @filemtime(base_path('public/assets/img/brand/logo-white.svg')) ?>" alt="Boost On Billing" height="40" style="height:40px;width:auto;display:block;">
         </a>
       </div>
 
