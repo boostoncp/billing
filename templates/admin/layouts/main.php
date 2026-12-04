@@ -15,8 +15,8 @@
   <title><?= e($pageTitle ?? 'Dashboard') ?> — <?= e($companyName ?? 'Booston Billing') ?></title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-  <link rel="stylesheet" href="<?= e(app_url('public/assets/css/booston-admin.css')) ?>">
-  <script src="<?= e(app_url('public/assets/js/booston-admin.js')) ?>"></script>
+  <link rel="stylesheet" href="<?= e(app_url('public/assets/css/booston-admin.css')) ?>?v=<?= (int) @filemtime(base_path('public/assets/css/booston-admin.css')) ?>">
+  <script src="<?= e(app_url('public/assets/js/booston-admin.js')) ?>?v=<?= (int) @filemtime(base_path('public/assets/js/booston-admin.js')) ?>"></script>
 </head>
 <body>
   <!-- WHMCS 1:1 Top Header Navigation -->
