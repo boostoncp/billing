@@ -149,20 +149,187 @@ final class SecurityCatalogController
 
     public function configurableOptions(): void
     {
+        $baseData = $this->base('Configurable Option Groups');
+        $action   = (string) ($_GET['action'] ?? '');
+
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $g = trim((string) ($_POST['group_name'] ?? ''));
-            $n = trim((string) ($_POST['option_name'] ?? ''));
-            if ($g !== '' && $n !== '') {
-                Database::execute(
-                    'INSERT INTO configurable_options (group_name, option_name, option_type, monthly_price) VALUES (:g, :n, :t, :p)',
-                    ['g' => $g, 'n' => $n, 't' => in_array($_POST['option_type'] ?? 'dropdown', ['dropdown', 'quantity', 'yesno'], true) ? $_POST['option_type'] : 'dropdown', 'p' => (float) ($_POST['monthly_price'] ?? 0)]
-                );
-                flash('success', 'Configurable option added.');
+            if (!\App\Core\Csrf::verify()) {
+                flash('error', 'Invalid CSRF token.');
+                redirect(admin_url('setup/configurable-options'));
             }
-            redirect(admin_url('setup/configurable-options'));
+            $act = (string) ($_POST['act'] ?? '');
+
+            if ($act === 'save_group') {
+                $gid  = (int) ($_POST['group_id'] ?? 0);
+                $name = trim((string) ($_POST['name'] ?? ''));
+                $desc = trim((string) ($_POST['description'] ?? ''));
+                $prods = array_values(array_map('intval', (array) ($_POST['assigned_products'] ?? [])));
+                if ($name === '') {
+                    flash('error', 'Group name is required.');
+                    redirect(admin_url('setup/configurable-options?action=newgroup'));
+                }
+                if ($gid > 0) {
+                    Database::execute(
+                        'UPDATE configurable_option_groups SET name = :n, description = :d, assigned_products = :ap WHERE id = :id',
+                        ['n' => $name, 'd' => $desc, 'ap' => json_encode($prods), 'id' => $gid]
+                    );
+                    flash('success', "Group '{$name}' updated.");
+                } else {
+                    Database::execute(
+                        'INSERT INTO configurable_option_groups (name, description, assigned_products) VALUES (:n, :d, :ap)',
+                        ['n' => $name, 'd' => $desc, 'ap' => json_encode($prods)]
+                    );
+                    $gid = (int) Database::lastInsertId();
+                    flash('success', "Group '{$name}' created.");
+                }
+                // Save sort_order / hidden flags on child options if posted
+                foreach ((array) ($_POST['opt_sort'] ?? []) as $oid => $sv) {
+                    Database::execute(
+                        'UPDATE configurable_options SET sort_order = :so, hidden = :hd WHERE id = :id AND group_id = :gid',
+                        ['so' => (int) $sv, 'hd' => !empty($_POST['opt_hidden'][(int) $oid]) ? 1 : 0, 'id' => (int) $oid, 'gid' => $gid]
+                    );
+                }
+                redirect(admin_url("setup/configurable-options?action=managegroup&id={$gid}"));
+            } elseif ($act === 'duplicate_group') {
+                $srcGid = (int) ($_POST['source_group_id'] ?? 0);
+                $newName = trim((string) ($_POST['new_name'] ?? ''));
+                $src = Database::fetchOne('SELECT * FROM configurable_option_groups WHERE id = :id LIMIT 1', ['id' => $srcGid]);
+                if ($src) {
+                    $gName = $newName !== '' ? $newName : ($src['name'] . ' (Copy)');
+                    Database::execute(
+                        'INSERT INTO configurable_option_groups (name, description, assigned_products) VALUES (:n, :d, :ap)',
+                        ['n' => $gName, 'd' => $src['description'], 'ap' => $src['assigned_products']]
+                    );
+                    $newGid = (int) Database::lastInsertId();
+                    foreach (Database::fetchAll('SELECT * FROM configurable_options WHERE group_id = :gid', ['gid' => $srcGid]) as $op) {
+                        Database::execute(
+                            'INSERT INTO configurable_options (group_id, group_name, option_name, option_type, monthly_price, sort_order, hidden, sub_options)
+                             VALUES (:gid, :gn, :on, :ot, :mp, :so, :hd, :sub)',
+                            ['gid' => $newGid, 'gn' => $gName, 'on' => $op['option_name'], 'ot' => $op['option_type'], 'mp' => $op['monthly_price'], 'so' => (int) $op['sort_order'], 'hd' => (int) $op['hidden'], 'sub' => $op['sub_options']]
+                        );
+                    }
+                    flash('success', "Group duplicated as '{$gName}'.");
+                    redirect(admin_url("setup/configurable-options?action=managegroup&id={$newGid}"));
+                }
+            } elseif ($act === 'delete_group') {
+                $gid = (int) ($_POST['group_id'] ?? 0);
+                if ($gid > 0) {
+                    Database::execute('DELETE FROM configurable_options WHERE group_id = :gid', ['gid' => $gid]);
+                    Database::execute('DELETE FROM configurable_option_groups WHERE id = :id', ['id' => $gid]);
+                    flash('success', 'Configurable option group deleted.');
+                }
+                redirect(admin_url('setup/configurable-options'));
+            } elseif ($act === 'save_option') {
+                $gid   = (int) ($_POST['group_id'] ?? 0);
+                $oid   = (int) ($_POST['option_id'] ?? 0);
+                $oName = trim((string) ($_POST['option_name'] ?? ''));
+                $oType = in_array($_POST['option_type'] ?? 'dropdown', ['dropdown', 'quantity', 'yesno'], true) ? (string) $_POST['option_type'] : 'dropdown';
+                $grp   = Database::fetchOne('SELECT name FROM configurable_option_groups WHERE id = :id LIMIT 1', ['id' => $gid]);
+                $gName = $grp ? (string) $grp['name'] : 'Default';
+
+                $subNames = is_array($_POST['sub_name'] ?? null) ? $_POST['sub_name'] : [];
+                $subs = [];
+                $firstMonthly = 0.0;
+                foreach ($subNames as $idx => $sn) {
+                    $sn = trim((string) $sn);
+                    if ($sn === '') continue;
+                    $mPrice = (float) ($_POST['sub_monthly'][$idx] ?? 0);
+                    if (empty($subs)) $firstMonthly = $mPrice;
+                    $subs[] = [
+                        'name'         => $sn,
+                        'monthly'      => $mPrice,
+                        'quarterly'    => (float) ($_POST['sub_quarterly'][$idx] ?? 0),
+                        'semiannually' => (float) ($_POST['sub_semiannually'][$idx] ?? 0),
+                        'annually'     => (float) ($_POST['sub_annually'][$idx] ?? 0),
+                        'biennially'   => (float) ($_POST['sub_biennially'][$idx] ?? 0),
+                        'triennially'  => (float) ($_POST['sub_triennially'][$idx] ?? 0),
+                        'sort_order'   => (int) ($_POST['sub_order'][$idx] ?? 0),
+                        'hidden'       => !empty($_POST['sub_hidden'][$idx]) ? 1 : 0,
+                    ];
+                }
+
+                $newSub = trim((string) ($_POST['new_sub_name'] ?? ''));
+                if ($newSub !== '') {
+                    $mPrice = (float) ($_POST['new_sub_monthly'] ?? 0);
+                    if (empty($subs)) $firstMonthly = $mPrice;
+                    $subs[] = [
+                        'name'         => $newSub,
+                        'monthly'      => $mPrice,
+                        'quarterly'    => (float) ($_POST['new_sub_quarterly'] ?? 0),
+                        'semiannually' => (float) ($_POST['new_sub_semiannually'] ?? 0),
+                        'annually'     => (float) ($_POST['new_sub_annually'] ?? 0),
+                        'biennially'   => (float) ($_POST['new_sub_biennially'] ?? 0),
+                        'triennially'  => (float) ($_POST['new_sub_triennially'] ?? 0),
+                        'sort_order'   => (int) ($_POST['new_sub_order'] ?? 0),
+                        'hidden'       => !empty($_POST['new_sub_hidden']) ? 1 : 0,
+                    ];
+                }
+
+                if ($oName !== '' && $gid > 0) {
+                    if ($oid > 0) {
+                        Database::execute(
+                            'UPDATE configurable_options SET group_id=:gid, group_name=:gn, option_name=:on, option_type=:ot, monthly_price=:mp, sub_options=:sub WHERE id=:id',
+                            ['gid' => $gid, 'gn' => $gName, 'on' => $oName, 'ot' => $oType, 'mp' => $firstMonthly, 'sub' => json_encode($subs), 'id' => $oid]
+                        );
+                    } else {
+                        Database::execute(
+                            'INSERT INTO configurable_options (group_id, group_name, option_name, option_type, monthly_price, sub_options)
+                             VALUES (:gid, :gn, :on, :ot, :mp, :sub)',
+                            ['gid' => $gid, 'gn' => $gName, 'on' => $oName, 'ot' => $oType, 'mp' => $firstMonthly, 'sub' => json_encode($subs)]
+                        );
+                        $oid = (int) Database::lastInsertId();
+                    }
+                    flash('success', "Configurable option '{$oName}' saved.");
+                    redirect(admin_url("setup/configurable-options?action=manageoptions&gid={$gid}&oid={$oid}"));
+                }
+                redirect(admin_url("setup/configurable-options?action=managegroup&id={$gid}"));
+            } elseif ($act === 'delete_option') {
+                $oid = (int) ($_POST['option_id'] ?? 0);
+                $gid = (int) ($_POST['group_id'] ?? 0);
+                if ($oid > 0) {
+                    Database::execute('DELETE FROM configurable_options WHERE id = :id', ['id' => $oid]);
+                    flash('success', 'Option deleted.');
+                }
+                redirect(admin_url($gid > 0 ? "setup/configurable-options?action=managegroup&id={$gid}" : 'setup/configurable-options'));
+            }
         }
-        $items = Database::fetchAll('SELECT * FROM configurable_options ORDER BY id DESC');
-        view('admin/setup/configurable_options', $this->base('Configurable Options') + ['items' => $items]);
+
+        $allProducts = Database::fetchAll(
+            'SELECT p.id, p.name, pg.name AS group_name FROM products p LEFT JOIN product_groups pg ON pg.id = p.group_id ORDER BY pg.sort_order ASC, p.name ASC'
+        );
+
+        if ($action === 'manageoptions') {
+            $gid = (int) ($_GET['gid'] ?? 0);
+            $oid = (int) ($_GET['oid'] ?? 0);
+            $group = Database::fetchOne('SELECT * FROM configurable_option_groups WHERE id = :id LIMIT 1', ['id' => $gid]);
+            $opt   = $oid > 0 ? Database::fetchOne('SELECT * FROM configurable_options WHERE id = :id LIMIT 1', ['id' => $oid]) : null;
+            view('admin/setup/configurable_options', $baseData + [
+                'mode'    => 'manageoptions',
+                'group'   => $group,
+                'option'  => $opt,
+                'subs'    => $opt ? (json_decode((string) ($opt['sub_options'] ?? '[]'), true) ?: []) : [],
+            ]);
+            return;
+        }
+
+        if ($action === 'managegroup' || $action === 'newgroup') {
+            $gid = (int) ($_GET['id'] ?? 0);
+            $group = $gid > 0 ? Database::fetchOne('SELECT * FROM configurable_option_groups WHERE id = :id LIMIT 1', ['id' => $gid]) : null;
+            $opts = $gid > 0 ? Database::fetchAll('SELECT * FROM configurable_options WHERE group_id = :gid ORDER BY sort_order ASC, id ASC', ['gid' => $gid]) : [];
+            view('admin/setup/configurable_options', $baseData + [
+                'mode'        => 'managegroup',
+                'group'       => $group,
+                'options'     => $opts,
+                'allProducts' => $allProducts,
+            ]);
+            return;
+        }
+
+        $groups = Database::fetchAll('SELECT * FROM configurable_option_groups ORDER BY id DESC');
+        view('admin/setup/configurable_options', $baseData + [
+            'mode'   => 'list',
+            'groups' => $groups,
+        ]);
     }
 
     public function productAddons(): void

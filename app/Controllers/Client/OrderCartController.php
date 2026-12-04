@@ -291,7 +291,23 @@ final class OrderCartController
         }
         $setupFee = max(0.0, $resolveCycle('setup_fee'));
 
-        $configOptions = Database::fetchAll('SELECT * FROM configurable_options ORDER BY group_name ASC, id ASC');
+        $modCfg = json_decode((string) ($product['module_config'] ?? '{}'), true) ?: [];
+        $assignedCogIds = array_map('intval', (array) ($modCfg['config_option_groups'] ?? []));
+        // Also scan configurable_option_groups where assigned_products includes $id
+        foreach (Database::fetchAll('SELECT id, assigned_products FROM configurable_option_groups') as $cgRow) {
+            $ap = json_decode((string) ($cgRow['assigned_products'] ?? '[]'), true);
+            if (is_array($ap) && in_array($id, array_map('intval', $ap), true)) {
+                $assignedCogIds[] = (int) $cgRow['id'];
+            }
+        }
+        $assignedCogIds = array_values(array_unique(array_filter($assignedCogIds)));
+        if (!empty($assignedCogIds)) {
+            $inSql = implode(',', $assignedCogIds);
+            $configOptions = Database::fetchAll("SELECT * FROM configurable_options WHERE group_id IN ({$inSql}) AND hidden = 0 ORDER BY sort_order ASC, id ASC");
+        } else {
+            $configOptions = [];
+        }
+        $customFields = Database::fetchAll('SELECT * FROM product_custom_fields WHERE product_id = :pid AND admin_only = 0 AND show_order = 1 ORDER BY sort_order ASC, id ASC', ['pid' => $id]);
         $addons = Database::fetchAll('SELECT * FROM product_addons WHERE hidden = 0 ORDER BY id ASC');
         $client = Auth::client();
         $taxRule = $this->resolveTaxRule($client ? (int) $client['id'] : 0);
@@ -307,6 +323,7 @@ final class OrderCartController
             'currency'      => $cur,
             'client'        => $client,
             'configOptions' => $configOptions,
+            'customFields'  => $customFields,
             'addons'        => $addonsList,
             'taxRule'       => $taxRule,
             'gateways'      => $activeGateways,
@@ -493,17 +510,36 @@ final class OrderCartController
         $postedOpts = is_array($_POST['config_opt'] ?? null) ? $_POST['config_opt'] : [];
         if (!empty($postedOpts)) {
             $allOpts = Database::fetchAll('SELECT * FROM configurable_options');
+            $cycleCol = $meta['col'];
             foreach ($allOpts as $opt) {
                 $oid = (int) $opt['id'];
-                $qty = (int) ($postedOpts[$oid] ?? 0);
-                if ($qty > 0 && (float) $opt['monthly_price'] >= 0) {
-                    $lineAmt = round(convert_currency((float) $opt['monthly_price']) * $qty * $cycleMult, 2);
-                    $extraItems[] = [
-                        'rel_type' => 'ConfigOption',
-                        'rel_id'   => $oid,
-                        'desc'     => $opt['group_name'] . ': ' . $opt['option_name'] . ($qty > 1 ? " x{$qty}" : ''),
-                        'amount'   => $lineAmt,
-                    ];
+                if (!isset($postedOpts[$oid])) continue;
+                $rawVal = $postedOpts[$oid];
+                $subs = json_decode((string) ($opt['sub_options'] ?? '[]'), true);
+                if (is_array($subs) && !empty($subs) && $opt['option_type'] === 'dropdown') {
+                    $idx = (int) $rawVal - 1; // 1-based sub-option index from select (0 = None)
+                    if ($idx >= 0 && isset($subs[$idx])) {
+                        $sub = $subs[$idx];
+                        $subPrice = (float) ($sub[$cycleCol] ?? ($sub['monthly'] ?? 0) * $cycleMult);
+                        if ($subPrice < 0) $subPrice = 0.0;
+                        $extraItems[] = [
+                            'rel_type' => 'ConfigOption',
+                            'rel_id'   => $oid,
+                            'desc'     => $opt['option_name'] . ': ' . ($sub['name'] ?? 'Selected'),
+                            'amount'   => round(convert_currency($subPrice), 2),
+                        ];
+                    }
+                } else {
+                    $qty = (int) $rawVal;
+                    if ($qty > 0 && (float) $opt['monthly_price'] >= 0) {
+                        $lineAmt = round(convert_currency((float) $opt['monthly_price']) * $qty * $cycleMult, 2);
+                        $extraItems[] = [
+                            'rel_type' => 'ConfigOption',
+                            'rel_id'   => $oid,
+                            'desc'     => $opt['group_name'] . ': ' . $opt['option_name'] . ($qty > 1 ? " x{$qty}" : ''),
+                            'amount'   => $lineAmt,
+                        ];
+                    }
                 }
             }
         }
@@ -584,10 +620,25 @@ final class OrderCartController
             ProvisioningService::provisionPaidInvoice($invoiceId);
         }
         $invNum = 'INV-' . str_pad((string) $invoiceId, 5, '0', STR_PAD_LEFT);
-        if ($orderNotes !== '') {
+        $postedCustom = is_array($_POST['custom_field'] ?? null) ? $_POST['custom_field'] : [];
+        $cfPairs = [];
+        if (!empty($postedCustom)) {
+            $pCustomDefs = Database::fetchAll('SELECT id, field_name, field_type FROM product_custom_fields WHERE product_id = :pid', ['pid' => $pid]);
+            foreach ($pCustomDefs as $cfDef) {
+                $cfKey = (int) $cfDef['id'];
+                if (isset($postedCustom[$cfKey]) && trim((string) $postedCustom[$cfKey]) !== '') {
+                    $cfVal = $cfDef['field_type'] === 'password' ? '***' : trim((string) $postedCustom[$cfKey]);
+                    $cfPairs[] = $cfDef['field_name'] . ': ' . substr($cfVal, 0, 100);
+                }
+            }
+        }
+        if ($orderNotes !== '' || !empty($cfPairs)) {
+            $noteParts = [];
+            if ($orderNotes !== '') $noteParts[] = 'Notes: ' . substr($orderNotes, 0, 300);
+            if (!empty($cfPairs)) $noteParts[] = 'Fields [' . implode('; ', $cfPairs) . ']';
             Database::execute(
                 'INSERT INTO activity_logs (client_id, description, ip_address, created_at) VALUES (:cid, :d, :ip, NOW())',
-                ['cid' => $clientId, 'd' => "Order #{$orderNum} notes: " . substr($orderNotes, 0, 420), 'ip' => client_ip()]
+                ['cid' => $clientId, 'd' => "Order #{$orderNum} " . substr(implode(' | ', $noteParts), 0, 450), 'ip' => client_ip()]
             );
         }
         $ordDesc = $product['name'] . ($domain !== '' ? " - {$domain}" : '') . " ({$cycle})";

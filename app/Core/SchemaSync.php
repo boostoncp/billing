@@ -10,7 +10,7 @@ final class SchemaSync
 {
     public static function ensure(): void
     {
-        $done = Cache::get('system:schema_sync:v8', false);
+        $done = Cache::get('system:schema_sync:v10', false);
         if ($done === true) {
             return;
         }
@@ -190,6 +190,31 @@ final class SchemaSync
               KEY `idx_pw_reset_email` (`email`),
               KEY `idx_pw_reset_token` (`token_hash`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS `configurable_option_groups` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `name` VARCHAR(120) NOT NULL,
+              `description` VARCHAR(255) NOT NULL DEFAULT '',
+              `assigned_products` TEXT NULL,
+              `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS `product_custom_fields` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `product_id` INT UNSIGNED NOT NULL,
+              `field_name` VARCHAR(120) NOT NULL,
+              `field_type` ENUM('text','dropdown','tickbox','textarea','password') NOT NULL DEFAULT 'text',
+              `description` VARCHAR(255) NOT NULL DEFAULT '',
+              `field_options` TEXT NULL,
+              `reg_expr` VARCHAR(255) NOT NULL DEFAULT '',
+              `admin_only` TINYINT(1) NOT NULL DEFAULT 0,
+              `required` TINYINT(1) NOT NULL DEFAULT 0,
+              `show_order` TINYINT(1) NOT NULL DEFAULT 1,
+              `show_invoice` TINYINT(1) NOT NULL DEFAULT 0,
+              `sort_order` INT NOT NULL DEFAULT 0,
+              PRIMARY KEY (`id`),
+              KEY `idx_pcf_prod` (`product_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ];
 
         foreach ($queries as $sql) {
@@ -206,6 +231,14 @@ final class SchemaSync
         self::addColumnIfMissing($pdo, 'clients', 'overdue_notices', 'TINYINT(1) NOT NULL DEFAULT 1');
         self::addColumnIfMissing($pdo, 'clients', 'late_fee_override', 'TINYINT(1) NOT NULL DEFAULT 0');
         self::addColumnIfMissing($pdo, 'clients', 'separate_invoices', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'email_templates', 'from_name', "VARCHAR(120) NOT NULL DEFAULT ''");
+        self::addColumnIfMissing($pdo, 'email_templates', 'from_email', "VARCHAR(191) NOT NULL DEFAULT ''");
+        self::addColumnIfMissing($pdo, 'email_templates', 'copy_to', "VARCHAR(255) NOT NULL DEFAULT ''");
+        self::addColumnIfMissing($pdo, 'email_templates', 'plain_text', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'configurable_options', 'group_id', 'INT UNSIGNED NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'configurable_options', 'sort_order', 'INT NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'configurable_options', 'hidden', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'configurable_options', 'sub_options', 'LONGTEXT NULL');
 
         $tplStmt = $pdo->prepare('INSERT IGNORE INTO `email_templates` (`type`, `name`, `subject`, `message`) VALUES (:t, :n, :s, :m)');
         foreach (\App\Services\MailerService::defaultTemplates() as $tplName => $tpl) {
@@ -217,7 +250,7 @@ final class SchemaSync
             ]);
         }
 
-        Cache::set('system:schema_sync:v8', true, 86400);
+        Cache::set('system:schema_sync:v10', true, 86400);
     }
 
     private static function addColumnIfMissing(\PDO $pdo, string $table, string $col, string $def): void

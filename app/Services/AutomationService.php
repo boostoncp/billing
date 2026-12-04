@@ -55,7 +55,7 @@ final class AutomationService
         $autoSuspend       = Settings::get('cron_auto_suspend', '1') === '1';
         $autoTerminate     = Settings::get('cron_auto_terminate', '0') === '1';
         $terminateDays     = max(7, (int) Settings::get('cron_terminate_days', '30'));
-        $closeTicketDays   = max(0, (int) Settings::get('cron_close_tickets_days', '7'));
+        $closeTicketHours  = (int) Settings::get('cron_close_tickets_hours', (string) ((int) Settings::get('cron_close_tickets_days', '7') * 24));
         $continuousGen     = Settings::get('continuous_invoice_gen', '0') === '1';
         $sendEmails        = Settings::get('cron_send_emails', '1') === '1';
         $autoApplyCredit   = Settings::get('cron_auto_apply_credit', '1') === '1';
@@ -344,6 +344,8 @@ final class AutomationService
 
         // 4. Registrar Domain Expiry & Status Sync
         $syncNextDue = Settings::get('domain_sync_next_due', '1') === '1';
+        $syncAdvDays = max(0, (int) Settings::get('domain_sync_advance_days', '0'));
+        $syncNotify  = Settings::get('domain_sync_notify_only', '0') === '1';
         if (Settings::get('domain_sync_enabled', '1') === '1') {
             $syncDomains = Database::fetchAll(
                 "SELECT * FROM domains
@@ -369,20 +371,23 @@ final class AutomationService
                         $d = $res['data'];
                         $exp = trim((string) ($d['expirydate'] ?? ''));
                         $newStatus = !empty($d['expired']) ? 'Expired' : (string) $dom['status'];
-                        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $exp)) {
-                            if ($syncNextDue) {
-                                Database::execute(
-                                    'UPDATE domains SET expiry_date = :exp, next_due_date = :due, status = :st WHERE id = :id',
-                                    ['exp' => $exp, 'due' => $exp, 'st' => $newStatus, 'id' => (int) $dom['id']]
-                                );
+                        if (!$syncNotify) {
+                            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $exp)) {
+                                $dueCalc = $syncAdvDays > 0 ? date('Y-m-d', strtotime($exp . " -{$syncAdvDays} days")) : $exp;
+                                if ($syncNextDue) {
+                                    Database::execute(
+                                        'UPDATE domains SET expiry_date = :exp, next_due_date = :due, status = :st WHERE id = :id',
+                                        ['exp' => $exp, 'due' => $dueCalc, 'st' => $newStatus, 'id' => (int) $dom['id']]
+                                    );
+                                } else {
+                                    Database::execute(
+                                        'UPDATE domains SET expiry_date = :exp, status = :st WHERE id = :id',
+                                        ['exp' => $exp, 'st' => $newStatus, 'id' => (int) $dom['id']]
+                                    );
+                                }
                             } else {
-                                Database::execute(
-                                    'UPDATE domains SET expiry_date = :exp, status = :st WHERE id = :id',
-                                    ['exp' => $exp, 'st' => $newStatus, 'id' => (int) $dom['id']]
-                                );
+                                Database::execute('UPDATE domains SET status = :st WHERE id = :id', ['st' => $newStatus, 'id' => (int) $dom['id']]);
                             }
-                        } else {
-                            Database::execute('UPDATE domains SET status = :st WHERE id = :id', ['st' => $newStatus, 'id' => (int) $dom['id']]);
                         }
                         $stats['domains_synced']++;
                     }
@@ -391,55 +396,68 @@ final class AutomationService
             }
         }
 
-        // 4b. Domain Upcoming Renewal & Expired Notices
+        // 4b. Domain Upcoming Renewal & Expired Notices (Configurable 1st-5th Reminders)
         if ($sendEmails) {
+            $freeDomRem = Settings::get('dom_rem_free', '0') === '1';
+            $remRules = [
+                ['days' => (int) Settings::get('dom_rem_1_days', '30'), 'when' => Settings::get('dom_rem_1_when', 'before')],
+                ['days' => (int) Settings::get('dom_rem_2_days', '7'),  'when' => Settings::get('dom_rem_2_when', 'before')],
+                ['days' => (int) Settings::get('dom_rem_3_days', '3'),  'when' => Settings::get('dom_rem_3_when', 'after')],
+                ['days' => (int) Settings::get('dom_rem_4_days', '0'),  'when' => Settings::get('dom_rem_4_when', 'before')],
+                ['days' => (int) Settings::get('dom_rem_5_days', '0'),  'when' => Settings::get('dom_rem_5_when', 'before')],
+            ];
+            $freeFilter = $freeDomRem ? '' : 'AND recurring_amount > 0';
             $domAlerts = Database::fetchAll(
                 "SELECT id, client_id, domain, expiry_date, DATEDIFF(expiry_date, CURDATE()) AS days_left
                  FROM domains
                  WHERE status IN ('Active','Expired')
                    AND expiry_date IS NOT NULL
                    AND (do_not_renew IS NULL OR do_not_renew = 0)
-                   AND expiry_date <= DATE_ADD(CURDATE(), INTERVAL 30 DAY)
-                 ORDER BY id ASC LIMIT 25"
+                   {$freeFilter}
+                 ORDER BY id ASC LIMIT 50"
             );
             foreach ($domAlerts as $da) {
                 $daysLeft = (int) ($da['days_left'] ?? 0);
-                $isExpired = $daysLeft < 0;
-                $tplName = $isExpired ? 'Expired Domain Notice' : 'Upcoming Domain Renewal Notice';
-                if (!$isExpired && $daysLeft > 7 && $daysLeft !== 30) {
-                    // Send at <=30d once, and <=7d once
-                    if ($daysLeft > 7) {
-                        $tag = '%Upcoming Domain Renewal Notice%' . $da['domain'] . '%';
+                foreach ($remRules as $rule) {
+                    if ($rule['days'] <= 0) {
+                        continue;
                     }
-                }
-                $window = $isExpired ? 14 : ($daysLeft <= 7 ? 6 : 20);
-                $sent = Database::fetchColumn(
-                    "SELECT id FROM email_logs
-                     WHERE client_id = :cid AND subject LIKE :dom AND created_at >= DATE_SUB(NOW(), INTERVAL :w DAY)
-                     LIMIT 1",
-                    ['cid' => (int) $da['client_id'], 'dom' => '%' . $da['domain'] . '%', 'w' => $window]
-                );
-                if (!$sent) {
-                    if (MailerService::sendTemplate($tplName, (int) $da['client_id'], [
-                        'domain'      => (string) $da['domain'],
-                        'expiry_date' => (string) $da['expiry_date'],
-                        'days_until'  => (string) max(0, $daysLeft),
-                        'domain_url'  => app_url('client/domains/' . (int) $da['id']),
-                    ])) {
-                        $stats['emails_sent']++;
+                    $targetLeft = ($rule['when'] === 'after') ? -$rule['days'] : $rule['days'];
+                    $matched = ($rule['when'] === 'after')
+                        ? ($daysLeft <= $targetLeft && $daysLeft >= ($targetLeft - 2))
+                        : ($daysLeft <= $targetLeft && $daysLeft >= max(0, $targetLeft - 2));
+                    if (!$matched) {
+                        continue;
                     }
+                    $isExpired = $daysLeft < 0;
+                    $tplName = $isExpired ? 'Expired Domain Notice' : 'Upcoming Domain Renewal Notice';
+                    $sent = Database::fetchColumn(
+                        "SELECT id FROM email_logs WHERE client_id = :cid AND subject LIKE :dom AND created_at >= DATE_SUB(NOW(), INTERVAL 4 DAY) LIMIT 1",
+                        ['cid' => (int) $da['client_id'], 'dom' => '%' . $da['domain'] . '%']
+                    );
+                    if (!$sent) {
+                        if (MailerService::sendTemplate($tplName, (int) $da['client_id'], [
+                            'domain'      => (string) $da['domain'],
+                            'expiry_date' => (string) $da['expiry_date'],
+                            'days_until'  => (string) max(0, $daysLeft),
+                            'domain_url'  => app_url('client/domains/' . (int) $da['id']),
+                        ])) {
+                            $stats['emails_sent']++;
+                        }
+                    }
+                    break;
                 }
             }
         }
 
-        // 5. Auto-close inactive answered support tickets + notify client
-        if ($closeTicketDays > 0) {
+        // 5. Auto-close inactive answered support tickets + notify client (hours)
+        if ($closeTicketHours > 0) {
             $closingTickets = Database::fetchAll(
                 "SELECT id, tid, client_id, subject FROM tickets
                  WHERE status = 'Answered'
-                   AND COALESCE(last_reply_at, created_at) <= DATE_SUB(NOW(), INTERVAL :days DAY)
+                   AND COALESCE(last_reply_at, created_at) <= DATE_SUB(NOW(), INTERVAL :hrs HOUR)
                  LIMIT 50",
-                ['days' => $closeTicketDays]
+                ['hrs' => $closeTicketHours]
             );
             foreach ($closingTickets as $ct) {
                 Database::execute("UPDATE tickets SET status = 'Closed' WHERE id = :id", ['id' => (int) $ct['id']]);
@@ -456,10 +474,11 @@ final class AutomationService
             }
         }
 
-        // 6. Daily Currency Exchange Rate Auto-Sync (once per 24h)
+        // 6. Daily Currency Exchange Rate Auto-Sync & Optional Product Pricing Recalc
         if (Settings::get('cron_sync_exchange_rates', '1') === '1' && Settings::get('cron_fx_last_sync', '') < date('Y-m-d')) {
             try {
-                $defCur = Database::fetchOne('SELECT code FROM currencies WHERE is_default = 1 LIMIT 1');
+                $defCur = Database::fetchOne('SELECT id, code FROM currencies WHERE is_default = 1 LIMIT 1');
+                $defId = (int) ($defCur['id'] ?? 1);
                 $baseCode = strtoupper(trim((string) ($defCur['code'] ?? 'USD'))) ?: 'USD';
                 $nonDef = Database::fetchAll('SELECT id, code FROM currencies WHERE is_default = 0');
                 if (!empty($nonDef)) {
@@ -469,10 +488,33 @@ final class AutomationService
                         $raw = curl_exec($ch);
                         $fx = is_string($raw) ? json_decode($raw, true) : null;
                         if (is_array($fx) && ($fx['result'] ?? '') === 'success' && is_array($fx['rates'] ?? null)) {
+                            $syncProdPrices = Settings::get('cron_sync_product_prices', '0') === '1';
                             foreach ($nonDef as $nc) {
                                 $cCode = strtoupper(trim((string) $nc['code']));
                                 if (isset($fx['rates'][$cCode]) && (float) $fx['rates'][$cCode] > 0) {
-                                    Database::execute('UPDATE currencies SET rate = :r WHERE id = :id', ['r' => round((float) $fx['rates'][$cCode], 6), 'id' => (int) $nc['id']]);
+                                    $newRate = round((float) $fx['rates'][$cCode], 6);
+                                    Database::execute('UPDATE currencies SET rate = :r WHERE id = :id', ['r' => $newRate, 'id' => (int) $nc['id']]);
+                                    if ($syncProdPrices) {
+                                        $baseRows = Database::fetchAll('SELECT * FROM product_pricing WHERE currency_id = :did', ['did' => $defId]);
+                                        foreach ($baseRows as $br) {
+                                            Database::execute(
+                                                'INSERT INTO product_pricing (product_id, currency_id, setup_fee, monthly, quarterly, semiannually, annually, biennially, triennially)
+                                                 VALUES (:pid, :cid, :sf, :m, :q, :s, :a, :b, :t)
+                                                 ON DUPLICATE KEY UPDATE setup_fee=VALUES(setup_fee), monthly=VALUES(monthly), quarterly=VALUES(quarterly), semiannually=VALUES(semiannually), annually=VALUES(annually), biennially=VALUES(biennially), triennially=VALUES(triennially)',
+                                                [
+                                                    'pid' => (int) $br['product_id'],
+                                                    'cid' => (int) $nc['id'],
+                                                    'sf'  => (float) $br['setup_fee'] > 0 ? round((float) $br['setup_fee'] * $newRate, 2) : (float) $br['setup_fee'],
+                                                    'm'   => (float) $br['monthly'] > 0 ? round((float) $br['monthly'] * $newRate, 2) : (float) $br['monthly'],
+                                                    'q'   => (float) $br['quarterly'] > 0 ? round((float) $br['quarterly'] * $newRate, 2) : (float) $br['quarterly'],
+                                                    's'   => (float) $br['semiannually'] > 0 ? round((float) $br['semiannually'] * $newRate, 2) : (float) $br['semiannually'],
+                                                    'a'   => (float) $br['annually'] > 0 ? round((float) $br['annually'] * $newRate, 2) : (float) $br['annually'],
+                                                    'b'   => (float) $br['biennially'] > 0 ? round((float) $br['biennially'] * $newRate, 2) : (float) $br['biennially'],
+                                                    't'   => (float) $br['triennially'] > 0 ? round((float) $br['triennially'] * $newRate, 2) : (float) $br['triennially'],
+                                                ]
+                                            );
+                                        }
+                                    }
                                 }
                             }
                             Cache::forget('system:currencies:all');
@@ -484,21 +526,30 @@ final class AutomationService
             }
         }
 
-        // 7. Client Status Auto-Update (Active vs Inactive based on active services/domains)
-        if (Settings::get('cron_update_client_status', '1') === '1') {
+        // 7. Client Status Auto-Update
+        $clientMode = Settings::get('cron_client_status_mode', Settings::get('cron_update_client_status', '1') === '1' ? 'active_products' : 'disabled');
+        if ($clientMode !== 'disabled') {
             Database::execute(
                 "UPDATE clients c SET c.status = 'Active'
                  WHERE c.status = 'Inactive'
                    AND (EXISTS (SELECT 1 FROM hosting_services hs WHERE hs.client_id = c.id AND hs.status = 'Active')
                         OR EXISTS (SELECT 1 FROM domains d WHERE d.client_id = c.id AND d.status = 'Active'))"
             );
+            $extraInactiveSql = ($clientMode === 'active_and_login') ? 'AND (c.last_login IS NULL OR c.last_login < DATE_SUB(NOW(), INTERVAL 3 MONTH))' : '';
             Database::execute(
                 "UPDATE clients c SET c.status = 'Inactive'
                  WHERE c.status = 'Active'
                    AND c.created_at < DATE_SUB(NOW(), INTERVAL 7 DAY)
+                   {$extraInactiveSql}
                    AND NOT EXISTS (SELECT 1 FROM hosting_services hs WHERE hs.client_id = c.id AND hs.status = 'Active')
                    AND NOT EXISTS (SELECT 1 FROM domains d WHERE d.client_id = c.id AND d.status = 'Active')"
             );
+        }
+
+        // 8. Log Pruning (if enabled)
+        if (Settings::get('cron_log_prune_mode', 'never') === 'prune') {
+            $pruneDays = max(7, (int) Settings::get('cron_log_prune_days', '30'));
+            Database::execute('DELETE FROM gateway_logs WHERE created_at < DATE_SUB(NOW(), INTERVAL :d DAY)', ['d' => $pruneDays]);
         }
 
         Settings::set('cron_last_run', date('Y-m-d H:i:s'));

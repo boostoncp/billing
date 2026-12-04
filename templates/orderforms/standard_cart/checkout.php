@@ -58,9 +58,14 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
         <div class="card mb-3">
           <div class="card-header"><h3 class="card-title">2. Configurable Options</h3></div>
           <div class="card-body row g-3">
-            <?php foreach ($configOptions as $opt): $oid = (int) $opt['id']; $price = (float) $opt['monthly_price']; ?>
+            <?php foreach ($configOptions as $opt):
+              $oid = (int) $opt['id'];
+              $price = convert_currency((float) $opt['monthly_price']);
+              $subs = json_decode((string) ($opt['sub_options'] ?? '[]'), true);
+              $hasSubs = is_array($subs) && !empty($subs) && $opt['option_type'] === 'dropdown';
+            ?>
               <div class="col-md-6">
-                <label class="form-label small fw-medium"><?= e($opt['group_name'] . ' — ' . $opt['option_name']) ?> (<?= e(format_currency($price)) ?>/mo)</label>
+                <label class="form-label small fw-medium"><?= e($opt['option_name']) ?><?= !$hasSubs ? ' (' . e(format_currency($price)) . '/mo)' : '' ?></label>
                 <?php if ($opt['option_type'] === 'yesno'): ?>
                   <div class="form-check">
                     <input class="form-check-input bb-opt-input" type="checkbox" name="config_opt[<?= $oid ?>]" value="1" id="opt_<?= $oid ?>" data-price="<?= $price ?>">
@@ -68,12 +73,61 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
                   </div>
                 <?php elseif ($opt['option_type'] === 'quantity'): ?>
                   <input type="number" min="0" max="100" value="0" name="config_opt[<?= $oid ?>]" class="form-control form-control-sm bb-opt-qty" data-price="<?= $price ?>">
+                <?php elseif ($hasSubs): ?>
+                  <select name="config_opt[<?= $oid ?>]" class="form-select form-select-sm bb-opt-select" data-has-subs="1" data-price="0">
+                    <option value="0" data-monthly="0" data-quarterly="0" data-semiannually="0" data-annually="0" data-biennially="0" data-triennially="0">None</option>
+                    <?php foreach ($subs as $sIdx => $sv):
+                      if (!empty($sv['hidden'])) continue;
+                      $sm = convert_currency((float) ($sv['monthly'] ?? 0));
+                      $sq = convert_currency((float) ($sv['quarterly'] ?? ($sv['monthly'] ?? 0) * 3));
+                      $ss = convert_currency((float) ($sv['semiannually'] ?? ($sv['monthly'] ?? 0) * 6));
+                      $sa = convert_currency((float) ($sv['annually'] ?? ($sv['monthly'] ?? 0) * 12));
+                      $sb = convert_currency((float) ($sv['biennially'] ?? ($sv['monthly'] ?? 0) * 24));
+                      $st = convert_currency((float) ($sv['triennially'] ?? ($sv['monthly'] ?? 0) * 36));
+                    ?>
+                      <option value="<?= $sIdx + 1 ?>"
+                        data-price="<?= $sm ?>"
+                        data-monthly="<?= $sm ?>"
+                        data-quarterly="<?= $sq ?>"
+                        data-semiannually="<?= $ss ?>"
+                        data-annually="<?= $sa ?>"
+                        data-biennially="<?= $sb ?>"
+                        data-triennially="<?= $st ?>"><?= e($sv['name']) ?> (+<?= e(format_currency($sm)) ?>/mo)</option>
+                    <?php endforeach; ?>
+                  </select>
                 <?php else: ?>
-                  <select name="config_opt[<?= $oid ?>]" class="form-select form-select-sm bb-opt-select" data-price="<?= $price ?>">
+                  <select name="config_opt[<?= $oid ?>]" class="form-select form-select-sm bb-opt-select" data-has-subs="0" data-price="<?= $price ?>">
                     <option value="0">None ($0.00)</option>
                     <option value="1">Enable (+<?= e(format_currency($price)) ?>/mo)</option>
                   </select>
                 <?php endif; ?>
+              </div>
+            <?php endforeach; ?>
+          </div>
+        </div>
+      <?php endif; ?>
+
+      <?php if (!empty($customFields)): ?>
+        <div class="card mb-3">
+          <div class="card-header"><h3 class="card-title">Additional Product Configuration</h3></div>
+          <div class="card-body row g-3">
+            <?php foreach ($customFields as $cf): $cfId = (int) $cf['id']; ?>
+              <div class="col-md-6">
+                <label class="form-label small fw-medium"><?= e($cf['field_name']) ?><?= !empty($cf['required']) ? ' *' : '' ?></label>
+                <?php if ($cf['field_type'] === 'dropdown'):
+                  $opts = array_filter(array_map('trim', explode(',', (string) ($cf['field_options'] ?? ''))));
+                ?>
+                  <select name="custom_field[<?= $cfId ?>]" class="form-select form-select-sm" <?= !empty($cf['required']) ? 'required' : '' ?>>
+                    <?php foreach ($opts as $ov): ?><option value="<?= e($ov) ?>"><?= e($ov) ?></option><?php endforeach; ?>
+                  </select>
+                <?php elseif ($cf['field_type'] === 'tickbox'): ?>
+                  <label class="form-check small"><input type="checkbox" name="custom_field[<?= $cfId ?>]" value="1" class="form-check-input"> <?= e($cf['description'] ?: $cf['field_name']) ?></label>
+                <?php elseif ($cf['field_type'] === 'textarea'): ?>
+                  <textarea name="custom_field[<?= $cfId ?>]" rows="2" class="form-control form-control-sm" <?= !empty($cf['required']) ? 'required' : '' ?>></textarea>
+                <?php else: ?>
+                  <input type="<?= $cf['field_type'] === 'password' ? 'password' : 'text' ?>" name="custom_field[<?= $cfId ?>]" class="form-control form-control-sm" <?= !empty($cf['required']) ? 'required' : '' ?>>
+                <?php endif; ?>
+                <?php if (!empty($cf['description']) && $cf['field_type'] !== 'tickbox'): ?><div class="form-text"><?= e($cf['description']) ?></div><?php endif; ?>
               </div>
             <?php endforeach; ?>
           </div>
@@ -176,17 +230,35 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
     const base = parseFloat(opt.dataset.price || '0');
     const mult = parseInt(opt.dataset.mult || '1', 10);
 
+    const cycleColMap = {
+      'Monthly': 'monthly',
+      'Quarterly': 'quarterly',
+      'Semi-Annually': 'semiannually',
+      'Annually': 'annually',
+      'Biennially': 'biennially',
+      'Triennially': 'triennially',
+      'One Time': 'monthly'
+    };
+    const cycleKey = cycleColMap[opt.value] || 'monthly';
+
     let extras = 0;
     document.querySelectorAll('.bb-opt-input:checked').forEach(el => {
-      extras += parseFloat(el.dataset.price || '0') * curRate * mult;
+      extras += parseFloat(el.dataset.price || '0') * mult;
     });
     document.querySelectorAll('.bb-opt-qty').forEach(el => {
       const q = Math.max(0, parseInt(el.value || '0', 10));
-      extras += parseFloat(el.dataset.price || '0') * curRate * q * mult;
+      extras += parseFloat(el.dataset.price || '0') * q * mult;
     });
     document.querySelectorAll('.bb-opt-select').forEach(el => {
-      const q = Math.max(0, parseInt(el.value || '0', 10));
-      extras += parseFloat(el.dataset.price || '0') * curRate * q * mult;
+      if (el.dataset.hasSubs === '1') {
+        const selOpt = el.options[el.selectedIndex];
+        if (selOpt && el.value !== '0') {
+          extras += parseFloat(selOpt.dataset[cycleKey] || selOpt.dataset.monthly || '0');
+        }
+      } else {
+        const q = Math.max(0, parseInt(el.value || '0', 10));
+        extras += parseFloat(el.dataset.price || '0') * q * mult;
+      }
     });
     document.querySelectorAll('.bb-addon-check:checked').forEach(el => {
       extras += parseFloat(el.dataset.price || '0') * curRate;

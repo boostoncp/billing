@@ -138,6 +138,7 @@ $router->post('/admin/setup/mail/test', [SetupController::class, 'sendTestMail']
 $router->get('/admin/setup/products', [SetupController::class, 'products']);
 $router->post('/admin/setup/products/group', [SetupController::class, 'storeProductGroup']);
 $router->post('/admin/setup/products/create', [SetupController::class, 'storeProduct']);
+$router->post('/admin/setup/products/duplicate', [SetupController::class, 'duplicateProduct']);
 $router->get('/admin/setup/products/remote-packages', [SetupController::class, 'remotePackages']);
 $router->get('/admin/setup/products/{id}', [SetupController::class, 'editProduct']);
 $router->post('/admin/setup/products/{id}', [SetupController::class, 'updateProduct']);

@@ -660,23 +660,29 @@ final class ExtrasController
                 redirect(admin_url('setup/email-templates'));
             }
 
-            $editId = (int) ($_POST['id'] ?? 0);
-            $type   = preg_replace('/[^a-z]/', '', strtolower(trim((string) ($_POST['type'] ?? 'general')))) ?: 'general';
-            $name   = trim((string) ($_POST['name'] ?? ''));
-            $sub    = trim((string) ($_POST['subject'] ?? ''));
-            $msg    = trim((string) ($_POST['message'] ?? ''));
-            $dis    = !empty($_POST['disabled']) ? 1 : 0;
+            $editId    = (int) ($_POST['id'] ?? 0);
+            $type      = preg_replace('/[^a-z]/', '', strtolower(trim((string) ($_POST['type'] ?? 'general')))) ?: 'general';
+            $name      = trim((string) ($_POST['name'] ?? ''));
+            $sub       = trim((string) ($_POST['subject'] ?? ''));
+            $msg       = trim((string) ($_POST['message'] ?? ''));
+            $dis       = !empty($_POST['disabled']) ? 1 : 0;
+            $fromName  = trim((string) ($_POST['from_name'] ?? ''));
+            $fromEmail = trim((string) ($_POST['from_email'] ?? ''));
+            $copyTo    = trim((string) ($_POST['copy_to'] ?? ''));
+            $plainText = !empty($_POST['plain_text']) ? 1 : 0;
+
             if ($name !== '' && $sub !== '') {
                 if ($editId > 0) {
                     Database::execute(
-                        'UPDATE email_templates SET type = :t, name = :n, subject = :s, message = :m, disabled = :d WHERE id = :id',
-                        ['t' => $type, 'n' => $name, 's' => $sub, 'm' => $msg, 'd' => $dis, 'id' => $editId]
+                        'UPDATE email_templates SET type = :t, name = :n, subject = :s, message = :m, disabled = :d, from_name = :fn, from_email = :fe, copy_to = :ct, plain_text = :pt WHERE id = :id',
+                        ['t' => $type, 'n' => $name, 's' => $sub, 'm' => $msg, 'd' => $dis, 'fn' => $fromName, 'fe' => $fromEmail, 'ct' => $copyTo, 'pt' => $plainText, 'id' => $editId]
                     );
                 } else {
                     Database::execute(
-                        'INSERT INTO email_templates (type, name, subject, message, disabled) VALUES (:t, :n, :s, :m, :d)
-                         ON DUPLICATE KEY UPDATE type = VALUES(type), subject = VALUES(subject), message = VALUES(message), disabled = VALUES(disabled)',
-                        ['t' => $type, 'n' => $name, 's' => $sub, 'm' => $msg, 'd' => $dis]
+                        'INSERT INTO email_templates (type, name, subject, message, disabled, from_name, from_email, copy_to, plain_text)
+                         VALUES (:t, :n, :s, :m, :d, :fn, :fe, :ct, :pt)
+                         ON DUPLICATE KEY UPDATE type = VALUES(type), subject = VALUES(subject), message = VALUES(message), disabled = VALUES(disabled), from_name = VALUES(from_name), from_email = VALUES(from_email), copy_to = VALUES(copy_to), plain_text = VALUES(plain_text)',
+                        ['t' => $type, 'n' => $name, 's' => $sub, 'm' => $msg, 'd' => $dis, 'fn' => $fromName, 'fe' => $fromEmail, 'ct' => $copyTo, 'pt' => $plainText]
                     );
                 }
                 flash('success', "Email template '{$name}' saved.");
@@ -684,12 +690,27 @@ final class ExtrasController
             redirect(admin_url('setup/email-templates'));
         }
 
-        $editId  = (int) ($_GET['edit'] ?? 0);
-        $editing = $editId > 0 ? Database::fetchOne('SELECT * FROM email_templates WHERE id = :id LIMIT 1', ['id' => $editId]) : null;
-        $items   = Database::fetchAll('SELECT * FROM email_templates ORDER BY type ASC, name ASC');
+        // Ensure default templates exist if table still sparse
+        foreach (\App\Services\MailerService::defaultTemplates() as $tplName => $tpl) {
+            Database::execute(
+                'INSERT IGNORE INTO email_templates (type, name, subject, message) VALUES (:t, :n, :s, :m)',
+                ['t' => $tpl['type'], 'n' => $tplName, 's' => $tpl['subject'], 'm' => $tpl['message']]
+            );
+        }
+
+        $action = (string) ($_GET['action'] ?? '');
+        $editId = (int) ($_GET['edit'] ?? ($_GET['id'] ?? 0));
+        if ($action === 'new' || ($action === 'edit' && $editId > 0) || $editId > 0) {
+            $editing = $editId > 0 ? Database::fetchOne('SELECT * FROM email_templates WHERE id = :id LIMIT 1', ['id' => $editId]) : null;
+            view('admin/extras/email_template_edit', $this->baseData($editing ? 'Edit Email Template — ' . $editing['name'] : 'Create New Email Template') + [
+                'editing' => $editing,
+            ]);
+            return;
+        }
+
+        $items = Database::fetchAll('SELECT * FROM email_templates ORDER BY type ASC, name ASC');
         view('admin/extras/email_templates', $this->baseData('Email Templates') + [
-            'items'   => $items,
-            'editing' => $editing,
+            'items' => $items,
         ]);
     }
 

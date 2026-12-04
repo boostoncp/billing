@@ -79,7 +79,7 @@ final class ProvisioningService
                     Database::execute("UPDATE orders SET status = 'Active' WHERE id = :oid", ['oid' => (int) $it['order_id']]);
                 }
             } elseif ($svcStatus === 'Suspended' || $svcStatus === 'Active') {
-                if ($svcStatus === 'Suspended') {
+                if ($svcStatus === 'Suspended' && Settings::get('cron_auto_unsuspend', '1') === '1') {
                     self::runAction($svcId, 'UnsuspendAccount');
                 }
                 // Advance next_due_date on renewal payment

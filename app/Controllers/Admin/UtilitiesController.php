@@ -75,12 +75,18 @@ final class UtilitiesController
             flash('success', 'Web cron secret key regenerated.');
             redirect(admin_url('utilities/automation'));
         }
+        Settings::set('cron_time_of_day', (string) max(0, min(23, (int) ($_POST['cron_time_of_day'] ?? 18))));
         Settings::set('cron_invoice_days', (string) max(1, (int) ($_POST['cron_invoice_days'] ?? 7)));
         Settings::set('cron_unpaid_reminder_days', (string) max(0, (int) ($_POST['cron_unpaid_reminder_days'] ?? 7)));
+        Settings::set('cron_overdue_1_days', (string) max(0, (int) ($_POST['cron_overdue_1_days'] ?? 1)));
+        Settings::set('cron_overdue_2_days', (string) max(0, (int) ($_POST['cron_overdue_2_days'] ?? 2)));
+        Settings::set('cron_overdue_3_days', (string) max(0, (int) ($_POST['cron_overdue_3_days'] ?? 3)));
+        Settings::set('late_fee_days', (string) max(0, (int) ($_POST['late_fee_days'] ?? 5)));
         Settings::set('cron_suspend_days', (string) max(1, (int) ($_POST['cron_suspend_days'] ?? 5)));
         Settings::set('cron_terminate_days', (string) max(7, (int) ($_POST['cron_terminate_days'] ?? 30)));
-        Settings::set('cron_close_tickets_days', (string) max(0, (int) ($_POST['cron_close_tickets_days'] ?? 7)));
+        Settings::set('cron_close_tickets_hours', (string) max(0, (int) ($_POST['cron_close_tickets_hours'] ?? 0)));
         Settings::set('cron_auto_suspend', isset($_POST['cron_auto_suspend']) ? '1' : '0');
+        Settings::set('cron_auto_unsuspend', isset($_POST['cron_auto_unsuspend']) ? '1' : '0');
         Settings::set('cron_auto_terminate', isset($_POST['cron_auto_terminate']) ? '1' : '0');
         Settings::set('cron_process_cancellations', isset($_POST['cron_process_cancellations']) ? '1' : '0');
         Settings::set('cron_send_emails', isset($_POST['cron_send_emails']) ? '1' : '0');
@@ -88,7 +94,21 @@ final class UtilitiesController
         Settings::set('cron_send_unsuspend_email', isset($_POST['cron_send_unsuspend_email']) ? '1' : '0');
         Settings::set('cron_auto_apply_credit', isset($_POST['cron_auto_apply_credit']) ? '1' : '0');
         Settings::set('cron_sync_exchange_rates', isset($_POST['cron_sync_exchange_rates']) ? '1' : '0');
-        Settings::set('cron_update_client_status', isset($_POST['cron_update_client_status']) ? '1' : '0');
+        Settings::set('cron_sync_product_prices', isset($_POST['cron_sync_product_prices']) ? '1' : '0');
+        Settings::set('domain_sync_enabled', isset($_POST['domain_sync_enabled']) ? '1' : '0');
+        Settings::set('domain_sync_next_due', isset($_POST['domain_sync_next_due']) ? '1' : '0');
+        Settings::set('domain_sync_advance_days', (string) max(0, (int) ($_POST['domain_sync_advance_days'] ?? 0)));
+        Settings::set('domain_sync_notify_only', isset($_POST['domain_sync_notify_only']) ? '1' : '0');
+        Settings::set('dom_rem_free', isset($_POST['dom_rem_free']) ? '1' : '0');
+        for ($i = 1; $i <= 5; $i++) {
+            Settings::set("dom_rem_{$i}_days", (string) max(0, (int) ($_POST["dom_rem_{$i}_days"] ?? 0)));
+            Settings::set("dom_rem_{$i}_when", (($_POST["dom_rem_{$i}_when"] ?? 'before') === 'after') ? 'after' : 'before');
+        }
+        $cm = (string) ($_POST['cron_client_status_mode'] ?? 'active_products');
+        Settings::set('cron_client_status_mode', in_array($cm, ['disabled', 'active_products', 'active_and_login'], true) ? $cm : 'active_products');
+        $lm = (string) ($_POST['cron_log_prune_mode'] ?? 'never');
+        Settings::set('cron_log_prune_mode', $lm === 'prune' ? 'prune' : 'never');
+        Settings::set('cron_log_prune_days', (string) max(7, (int) ($_POST['cron_log_prune_days'] ?? 30)));
         flash('success', 'Automation settings saved.');
         redirect(admin_url('utilities/automation'));
     }

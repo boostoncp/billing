@@ -410,6 +410,70 @@ final class SetupController
         redirect(admin_url('setup/products'));
     }
 
+    public function duplicateProduct(): void
+    {
+        Auth::requireAdmin();
+        if (!\App\Core\Csrf::verify()) {
+            flash('error', 'Invalid CSRF token.');
+            redirect(admin_url('setup/products'));
+        }
+        $srcId = (int) ($_POST['source_product_id'] ?? 0);
+        $newName = trim((string) ($_POST['new_name'] ?? ''));
+        $src = Database::fetchOne('SELECT * FROM products WHERE id = :id LIMIT 1', ['id' => $srcId]);
+        if (!$src) {
+            flash('error', 'Source product not found.');
+            redirect(admin_url('setup/products'));
+        }
+        $targetName = $newName !== '' ? $newName : ($src['name'] . ' (Copy)');
+        $newId = Database::transaction(static function () use ($src, $srcId, $targetName): int {
+            Database::execute(
+                'INSERT INTO products (group_id, type, name, description, pay_type, server_module, server_group_id, module_config, auto_setup, stock_control, qty, hidden, sort_order)
+                 VALUES (:gid, :ty, :nm, :ds, :pt, :sm, :sg, :mc, :as, :sc, :qt, :hd, :so)',
+                [
+                    'gid' => (int) $src['group_id'],
+                    'ty'  => $src['type'],
+                    'nm'  => $targetName,
+                    'ds'  => $src['description'],
+                    'pt'  => $src['pay_type'],
+                    'sm'  => $src['server_module'],
+                    'sg'  => $src['server_group_id'],
+                    'mc'  => $src['module_config'],
+                    'as'  => $src['auto_setup'],
+                    'sc'  => (int) $src['stock_control'],
+                    'qt'  => (int) $src['qty'],
+                    'hd'  => (int) $src['hidden'],
+                    'so'  => (int) $src['sort_order'],
+                ]
+            );
+            $nid = (int) Database::lastInsertId();
+            foreach (Database::fetchAll('SELECT * FROM product_pricing WHERE product_id = :pid', ['pid' => $srcId]) as $pp) {
+                Database::execute(
+                    'INSERT INTO product_pricing (product_id, currency_id, setup_fee, monthly, quarterly, semiannually, annually, biennially, triennially)
+                     VALUES (:pid, :cid, :sf, :m, :q, :s, :a, :b, :t)',
+                    [
+                        'pid' => $nid, 'cid' => (int) $pp['currency_id'], 'sf' => $pp['setup_fee'],
+                        'm' => $pp['monthly'], 'q' => $pp['quarterly'], 's' => $pp['semiannually'],
+                        'a' => $pp['annually'], 'b' => $pp['biennially'], 't' => $pp['triennially'],
+                    ]
+                );
+            }
+            foreach (Database::fetchAll('SELECT * FROM product_custom_fields WHERE product_id = :pid', ['pid' => $srcId]) as $cf) {
+                Database::execute(
+                    'INSERT INTO product_custom_fields (product_id, field_name, field_type, description, field_options, reg_expr, admin_only, required, show_order, show_invoice, sort_order)
+                     VALUES (:pid, :fn, :ft, :ds, :fo, :rx, :ao, :rq, :so, :si, :ord)',
+                    [
+                        'pid' => $nid, 'fn' => $cf['field_name'], 'ft' => $cf['field_type'], 'ds' => $cf['description'],
+                        'fo' => $cf['field_options'], 'rx' => $cf['reg_expr'], 'ao' => (int) $cf['admin_only'],
+                        'rq' => (int) $cf['required'], 'so' => (int) $cf['show_order'], 'si' => (int) $cf['show_invoice'], 'ord' => (int) $cf['sort_order'],
+                    ]
+                );
+            }
+            return $nid;
+        });
+        flash('success', "Duplicated product into #{$newId} ({$targetName}).");
+        redirect(admin_url("setup/products/{$newId}"));
+    }
+
     public function editProduct(array $params): void
     {
         $admin = Auth::requireAdmin();
@@ -425,6 +489,13 @@ final class SetupController
             $pricingByCur[(int) $pr['currency_id']] = $pr;
         }
         $modCfg = json_decode((string) ($product['module_config'] ?? '{}'), true) ?: [];
+        $customFields = Database::fetchAll('SELECT * FROM product_custom_fields WHERE product_id = :pid ORDER BY sort_order ASC, id ASC', ['pid' => $id]);
+        $configGroups = Database::fetchAll('SELECT * FROM configurable_option_groups ORDER BY name ASC, id ASC');
+        $allProducts  = Database::fetchAll(
+            'SELECT p.id, p.name, pg.name AS group_name FROM products p LEFT JOIN product_groups pg ON pg.id = p.group_id WHERE p.id != :id ORDER BY pg.sort_order ASC, p.sort_order ASC, p.id ASC',
+            ['id' => $id]
+        );
+        $tlds = Database::fetchAll('SELECT tld FROM domain_pricing ORDER BY sort_order ASC, tld ASC');
 
         view('admin/setup/product_edit', [
             'pageTitle'     => 'Edit Product — ' . $product['name'],
@@ -440,6 +511,10 @@ final class SetupController
             'currencies'    => $currencies,
             'pricingByCur'  => $pricingByCur,
             'emailTpls'     => Database::fetchAll("SELECT id, name FROM email_templates WHERE type IN ('product','general') ORDER BY name ASC"),
+            'customFields'  => $customFields,
+            'configGroups'  => $configGroups,
+            'allProducts'   => $allProducts,
+            'tlds'          => $tlds,
             'activeTab'     => (string) ($_GET['tab'] ?? 'details'),
             'success'       => flash('success'),
             'error'         => flash('error'),
@@ -449,10 +524,50 @@ final class SetupController
     public function updateProduct(array $params): void
     {
         Auth::requireAdmin();
+        if (!\App\Core\Csrf::verify()) {
+            flash('error', 'Invalid CSRF token.');
+            redirect(admin_url('setup/products/' . (int) ($params['id'] ?? 0)));
+        }
         $id = (int) ($params['id'] ?? 0);
         $product = Database::fetchOne('SELECT * FROM products WHERE id = :id LIMIT 1', ['id' => $id]);
         if (!$product) {
             redirect(admin_url('setup/products'));
+        }
+
+        // Quick Custom Field Delete/Add sub-actions
+        $subAct = (string) ($_POST['_sub_action'] ?? '');
+        if ($subAct === 'add_custom_field') {
+            $cfName = trim((string) ($_POST['new_cf_name'] ?? ''));
+            if ($cfName !== '') {
+                $cfType = in_array($_POST['new_cf_type'] ?? 'text', ['text', 'dropdown', 'tickbox', 'textarea', 'password'], true)
+                    ? (string) $_POST['new_cf_type'] : 'text';
+                Database::execute(
+                    'INSERT INTO product_custom_fields (product_id, field_name, field_type, description, field_options, reg_expr, admin_only, required, show_order, show_invoice, sort_order)
+                     VALUES (:pid, :fn, :ft, :ds, :fo, :rx, :ao, :rq, :so, :si, :ord)',
+                    [
+                        'pid' => $id,
+                        'fn'  => $cfName,
+                        'ft'  => $cfType,
+                        'ds'  => trim((string) ($_POST['new_cf_desc'] ?? '')),
+                        'fo'  => trim((string) ($_POST['new_cf_options'] ?? '')),
+                        'rx'  => trim((string) ($_POST['new_cf_regex'] ?? '')),
+                        'ao'  => !empty($_POST['new_cf_admin_only']) ? 1 : 0,
+                        'rq'  => !empty($_POST['new_cf_required']) ? 1 : 0,
+                        'so'  => !empty($_POST['new_cf_show_order']) ? 1 : 0,
+                        'si'  => !empty($_POST['new_cf_show_invoice']) ? 1 : 0,
+                        'ord' => (int) ($_POST['new_cf_sort'] ?? 0),
+                    ]
+                );
+                flash('success', "Custom field '{$cfName}' added.");
+            }
+            redirect(admin_url("setup/products/{$id}?tab=customfields"));
+        } elseif ($subAct === 'delete_custom_field') {
+            $cfId = (int) ($_POST['delete_cf_id'] ?? 0);
+            if ($cfId > 0) {
+                Database::execute('DELETE FROM product_custom_fields WHERE id = :cid AND product_id = :pid', ['cid' => $cfId, 'pid' => $id]);
+                flash('success', 'Custom field removed.');
+            }
+            redirect(admin_url("setup/products/{$id}?tab=customfields"));
         }
 
         $groupId   = max(1, (int) ($_POST['group_id'] ?? $product['group_id']));
@@ -463,12 +578,34 @@ final class SetupController
         $autoSetup = in_array($_POST['auto_setup'] ?? 'on_payment', ['on_order', 'on_payment', 'on_accept', 'manual'], true)
             ? (string) $_POST['auto_setup'] : 'on_payment';
         $srvGroup  = (int) ($_POST['server_group_id'] ?? 0);
-        $modCfg    = json_encode([
-            'package'       => trim((string) ($_POST['package_name'] ?? 'default')),
-            'welcome_email' => trim((string) ($_POST['welcome_email'] ?? '')),
-        ]);
 
-        Database::transaction(static function () use ($id, $groupId, $type, $payType, $autoSetup, $srvGroup, $modCfg): void {
+        $existingCfg = json_decode((string) ($product['module_config'] ?? '{}'), true) ?: [];
+        $slug = strtolower(trim((string) preg_replace('/[^a-z0-9-]+/i', '-', (string) ($_POST['slug'] ?? ($existingCfg['slug'] ?? ''))), '-'));
+        $modCfgArr = array_merge($existingCfg, [
+            'package'               => trim((string) ($_POST['package_name'] ?? 'default')),
+            'welcome_email'         => trim((string) ($_POST['welcome_email'] ?? '')),
+            'tagline'               => trim((string) ($_POST['tagline'] ?? '')),
+            'short_description'     => trim((string) ($_POST['short_description'] ?? '')),
+            'slug'                  => $slug,
+            'color'                 => trim((string) ($_POST['product_color'] ?? '#2563eb')),
+            'require_domain'        => !empty($_POST['require_domain']) ? 1 : 0,
+            'apply_tax'             => !empty($_POST['apply_tax']) ? 1 : 0,
+            'featured'              => !empty($_POST['featured']) ? 1 : 0,
+            'retired'               => !empty($_POST['retired']) ? 1 : 0,
+            'config_option_groups'  => array_values(array_map('intval', (array) ($_POST['config_option_groups'] ?? []))),
+            'upgrade_products'      => array_values(array_map('intval', (array) ($_POST['upgrade_products'] ?? []))),
+            'upgrade_config_opts'   => !empty($_POST['upgrade_config_opts']) ? 1 : 0,
+            'free_domain_type'      => in_array($_POST['free_domain_type'] ?? 'none', ['none', 'once', 'recurring'], true) ? (string) $_POST['free_domain_type'] : 'none',
+            'free_domain_terms'     => array_values(array_map('strval', (array) ($_POST['free_domain_terms'] ?? []))),
+            'free_domain_tlds'      => array_values(array_map('strval', (array) ($_POST['free_domain_tlds'] ?? []))),
+            'cross_sells'           => array_values(array_map('intval', (array) ($_POST['cross_sells'] ?? []))),
+            'affiliate_mode'        => in_array($_POST['affiliate_mode'] ?? 'default', ['default', 'percentage', 'fixed', 'none'], true) ? (string) $_POST['affiliate_mode'] : 'default',
+            'affiliate_amount'      => (float) ($_POST['affiliate_amount'] ?? 0),
+            'auto_terminate_days'   => max(0, (int) ($_POST['auto_terminate_days'] ?? 0)),
+        ]);
+        $modCfg = json_encode($modCfgArr, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        Database::transaction(static function () use ($id, $groupId, $type, $payType, $autoSetup, $srvGroup, $modCfg, $modCfgArr): void {
             Database::execute(
                 'UPDATE products SET group_id=:gid, type=:ty, name=:nm, description=:ds, pay_type=:pt, server_module=:sm, server_group_id=:sg, module_config=:mc, auto_setup=:as, stock_control=:sc, qty=:qt, hidden=:hd, sort_order=:so WHERE id=:id',
                 [
@@ -512,10 +649,26 @@ final class SetupController
                     ]
                 );
             }
+
+            // Sync product <-> configurable_option_groups assignment
+            $assignedCogIds = $modCfgArr['config_option_groups'] ?? [];
+            $allCog = Database::fetchAll('SELECT id, assigned_products FROM configurable_option_groups');
+            foreach ($allCog as $cg) {
+                $cgId = (int) $cg['id'];
+                $pList = json_decode((string) ($cg['assigned_products'] ?? '[]'), true);
+                if (!is_array($pList)) $pList = [];
+                $pList = array_values(array_unique(array_map('intval', $pList)));
+                if (in_array($cgId, $assignedCogIds, true)) {
+                    if (!in_array($id, $pList, true)) $pList[] = $id;
+                } else {
+                    $pList = array_values(array_diff($pList, [$id]));
+                }
+                Database::execute('UPDATE configurable_option_groups SET assigned_products = :ap WHERE id = :id', ['ap' => json_encode($pList), 'id' => $cgId]);
+            }
         });
 
         $tab = preg_replace('/[^a-z]/', '', (string) ($_POST['_active_tab'] ?? 'details')) ?: 'details';
-        flash('success', 'Product settings & pricing updated.');
+        flash('success', 'Product configuration & pricing updated.');
         redirect(admin_url("setup/products/{$id}?tab={$tab}"));
     }
 

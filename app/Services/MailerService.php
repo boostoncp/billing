@@ -20,7 +20,7 @@ final class MailerService
         return self::$lastError;
     }
 
-    public static function send(?int $clientId, string $toEmail, string $subject, string $htmlBody): bool
+    public static function send(?int $clientId, string $toEmail, string $subject, string $htmlBody, array $opts = []): bool
     {
         self::$lastError = '';
         if (!filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
@@ -29,18 +29,34 @@ final class MailerService
         }
 
         $company   = Settings::get('company_name', 'Booston Billing');
-        $fromEmail = Settings::get('smtp_from_email', '');
+        $fromEmail = trim((string) ($opts['from_email'] ?? ''));
+        if ($fromEmail === '' || !filter_var($fromEmail, FILTER_VALIDATE_EMAIL)) {
+            $fromEmail = Settings::get('smtp_from_email', '');
+        }
         if ($fromEmail === '' || !filter_var($fromEmail, FILTER_VALIDATE_EMAIL)) {
             $fromEmail = Settings::get('system_email', 'noreply@' . ($_SERVER['HTTP_HOST'] ?? 'localhost'));
         }
-        $fromName = Settings::get('smtp_from_name', '') ?: $company;
-        $wrappedBody = self::wrapHtml($htmlBody, $company, $subject);
+        $fromName = trim((string) ($opts['from_name'] ?? '')) ?: (Settings::get('smtp_from_name', '') ?: $company);
+        $wrappedBody = !empty($opts['plain_text']) ? strip_tags($htmlBody) : self::wrapHtml($htmlBody, $company, $subject);
 
         $driver = Settings::get('mail_driver', 'mail');
         if ($driver === 'smtp') {
             $sent = self::sendViaSmtp($toEmail, $fromEmail, $fromName, $subject, $wrappedBody);
         } else {
             $sent = self::sendViaPhpMail($toEmail, $fromEmail, $fromName, $subject, $wrappedBody);
+        }
+
+        $copyRaw = trim((string) ($opts['copy_to'] ?? ''));
+        if ($sent && $copyRaw !== '') {
+            foreach (array_filter(array_map('trim', explode(',', $copyRaw))) as $cc) {
+                if (filter_var($cc, FILTER_VALIDATE_EMAIL) && strcasecmp($cc, $toEmail) !== 0) {
+                    if ($driver === 'smtp') {
+                        self::sendViaSmtp($cc, $fromEmail, $fromName, $subject, $wrappedBody);
+                    } else {
+                        self::sendViaPhpMail($cc, $fromEmail, $fromName, $subject, $wrappedBody);
+                    }
+                }
+            }
         }
 
         Database::execute(
@@ -72,7 +88,7 @@ final class MailerService
             return false;
         }
 
-        $tpl = Database::fetchOne('SELECT subject, message, disabled FROM email_templates WHERE name = :n LIMIT 1', ['n' => $templateName]);
+        $tpl = Database::fetchOne('SELECT subject, message, disabled, from_name, from_email, copy_to, plain_text FROM email_templates WHERE name = :n LIMIT 1', ['n' => $templateName]);
         if ($tpl && !empty($tpl['disabled'])) {
             return false;
         }
@@ -96,16 +112,25 @@ final class MailerService
             'client_name'  => $clientName,
             'first_name'   => (string) ($client['first_name'] ?? $clientName),
             'email'        => $toEmail,
+            'signature'    => Settings::get('mail_signature', ''),
+            'date'         => date('Y-m-d'),
+            'time'         => date('H:i'),
         ], $vars);
 
         foreach ($mergedVars as $k => $v) {
             $placeholder = '{$' . $k . '}';
             $val = (string) $v;
             $subject = str_replace($placeholder, $val, $subject);
-            $message = str_replace($placeholder, htmlspecialchars($val, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), $message);
+            $safeVal = ($k === 'signature') ? nl2br(htmlspecialchars($val, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) : htmlspecialchars($val, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $message = str_replace($placeholder, $safeVal, $message);
         }
 
-        return self::send($clientId, $toEmail, $subject, $message);
+        return self::send($clientId, $toEmail, $subject, $message, [
+            'from_name'  => (string) ($tpl['from_name'] ?? ''),
+            'from_email' => (string) ($tpl['from_email'] ?? ''),
+            'copy_to'    => (string) ($tpl['copy_to'] ?? ''),
+            'plain_text' => !empty($tpl['plain_text']),
+        ]);
     }
 
     public static function sendAdminTemplate(string $templateName, array $vars = []): bool
