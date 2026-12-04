@@ -16,10 +16,16 @@ $iid = (int) $invoice['id'];
   <div class="col-lg-7">
     <div class="card h-100">
       <div class="card-header d-flex justify-content-between align-items-center">
-        <h3 class="card-title">Invoice Summary</h3>
+        <div class="d-flex align-items-center gap-2">
+          <img src="<?= e(app_url('public/assets/img/brand/logo-horizontal.svg')) ?>" alt="BoostonBilling" height="28" class="bb-logo-light" style="width:auto;">
+          <img src="<?= e(app_url('public/assets/img/brand/logo-horizontal-dark.svg')) ?>" alt="BoostonBilling" height="28" class="bb-logo-dark" style="width:auto;">
+        </div>
         <span class="badge <?= $invoice['status'] === 'Paid' ? 'bg-success-lt' : 'bg-danger-subtle text-danger' ?>"><?= e($invoice['status']) ?></span>
       </div>
-      <div class="card-body small">
+      <div class="card-body small position-relative">
+        <?php if ($invoice['status'] === 'Paid'): ?>
+          <img src="<?= e(app_url('public/assets/img/brand/seal-stamp.svg')) ?>" alt="Paid Seal" width="76" height="76" class="position-absolute end-0 bottom-0 m-3 opacity-25">
+        <?php endif; ?>
         <div class="mb-2"><strong>Invoiced To:</strong> <a href="<?= e(admin_url('clients/' . $invoice['client_id'])) ?>"><?= e($invoice['first_name'] . ' ' . $invoice['last_name']) ?></a> (<?= e($invoice['email']) ?>)</div>
         <div class="mb-3"><strong>Invoice Date:</strong> <?= e($invoice['date_created']) ?> | <strong>Due Date:</strong> <?= e($invoice['due_date']) ?></div>
         <table class="table table-sm mb-0">

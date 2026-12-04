@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Admin Login — <?= e($companyName ?? 'Booston Billing') ?></title>
+  <link rel="icon" type="image/svg+xml" href="<?= e(app_url('public/assets/img/brand/icon.svg')) ?>">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
   <link rel="stylesheet" href="<?= e(app_url('public/assets/css/booston-admin.css')) ?>?v=<?= (int) @filemtime(base_path('public/assets/css/booston-admin.css')) ?>">
   <script src="<?= e(app_url('public/assets/js/booston-admin.js')) ?>?v=<?= (int) @filemtime(base_path('public/assets/js/booston-admin.js')) ?>"></script>
@@ -11,9 +12,9 @@
 <body class="d-flex align-items-center justify-content-center min-vh-100 p-3">
   <div class="w-100" style="max-width: 400px;">
     <div class="text-center mb-4">
-      <div class="d-inline-flex align-items-center justify-content-center rounded-3 text-white fw-semibold mb-2" style="width:44px;height:44px;background:#1858a8;font-size:18px;">B</div>
-      <h1 class="h4 fw-semibold mb-1"><?= e($companyName ?? 'Booston Billing') ?></h1>
-      <p class="text-secondary small mb-0">Administrator Area</p>
+      <img src="<?= e(app_url('public/assets/img/brand/logo-stacked.svg')) ?>" alt="BoostonBilling" height="84" class="bb-logo-light mb-2" style="width:auto;">
+      <img src="<?= e(app_url('public/assets/img/brand/logo-stacked-dark.svg')) ?>" alt="BoostonBilling" height="84" class="bb-logo-dark mb-2" style="width:auto;">
+      <p class="text-secondary small mb-0"><?= e($companyName ?? 'Booston Billing') ?> — Administrator Area</p>
     </div>
 
     <div class="card">

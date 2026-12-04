@@ -13,6 +13,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title><?= e($pageTitle ?? 'Dashboard') ?> — <?= e($companyName ?? 'Booston Billing') ?></title>
+  <link rel="icon" type="image/svg+xml" href="<?= e(app_url('public/assets/img/brand/icon.svg')) ?>">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
   <link rel="stylesheet" href="<?= e(app_url('public/assets/css/booston-admin.css')) ?>?v=<?= (int) @filemtime(base_path('public/assets/css/booston-admin.css')) ?>">
@@ -26,9 +27,8 @@
         <button type="button" id="bb-mobile-sidebar-toggle" class="btn btn-sm text-white d-lg-none border-0 p-1" aria-label="Toggle Sidebar">
           <i class="bi bi-list fs-4"></i>
         </button>
-        <a class="navbar-brand d-flex align-items-center gap-2 me-3" href="<?= e(admin_url()) ?>">
-          <span class="d-inline-flex align-items-center justify-content-center rounded bg-white text-primary fw-semibold" style="width:26px;height:26px;font-size:14px;">B</span>
-          <span>Booston Billing</span>
+        <a class="navbar-brand d-flex align-items-center me-3" href="<?= e(admin_url()) ?>">
+          <img src="<?= e(app_url('public/assets/img/brand/logo-white.svg')) ?>" alt="BoostonBilling" height="30" style="width:auto;display:block;">
         </a>
       </div>
 

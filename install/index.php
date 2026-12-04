@@ -248,6 +248,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Install — Booston Billing</title>
+  <link rel="icon" type="image/svg+xml" href="<?= e(app_url('public/assets/img/brand/icon.svg')) ?>">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/core@1.0.0-beta20/dist/css/tabler.min.css">
   <style>
     :root { --tblr-primary: #1858a8; --tblr-primary-rgb: 24, 88, 168; }
@@ -259,7 +260,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <body class="d-flex flex-column min-vh-100">
   <div class="brand-bar py-3 mb-4">
     <div class="container-tight d-flex align-items-center justify-content-between">
-      <div class="fw-semibold fs-3">Booston Billing — Setup Wizard</div>
+      <div class="d-flex align-items-center gap-2">
+        <img src="<?= e(app_url('public/assets/img/brand/logo-white.svg')) ?>" alt="BoostonBilling" height="30" style="width:auto;display:block;">
+        <span class="opacity-75 small">Setup Wizard</span>
+      </div>
       <span class="badge bg-white text-primary">Step <?= (int) $step ?> of 4</span>
     </div>
   </div>

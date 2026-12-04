@@ -369,6 +369,10 @@ body {
   color: #94a3b8 !important;
 }
 
+.bb-logo-dark { display: none; }
+[data-bs-theme="dark"] .bb-logo-light { display: none; }
+[data-bs-theme="dark"] .bb-logo-dark { display: inline-block; }
+
 @media (min-width: 992px) {
   .bb-sidebar.collapsed ~ .bb-main {
     padding-left: 2.25rem;

@@ -17,10 +17,13 @@ $router = new Router();
 
 // Public Client Area placeholder (Phase 4)
 $router->get('/', static function (): void {
-    echo '<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:48px;text-align:center;">'
-        . '<h1>Booston Billing</h1>'
-        . '<p>Client Portal is coming in Phase 4.</p>'
-        . '<p><a href="' . e(admin_url()) . '">Go to Admin Area</a></p>'
+    echo '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        . '<title>Booston Billing</title>'
+        . '<link rel="icon" type="image/svg+xml" href="' . e(app_url('public/assets/img/brand/icon.svg')) . '">'
+        . '</head><body style="font-family:system-ui,sans-serif;padding:48px;text-align:center;background:#f4f6fa;">'
+        . '<img src="' . e(app_url('public/assets/img/brand/logo-stacked.svg')) . '" alt="BoostonBilling" height="96" style="margin-bottom:16px;">'
+        . '<p style="color:#475569;">Client Portal is coming in Phase 4.</p>'
+        . '<p><a href="' . e(admin_url()) . '" style="display:inline-block;padding:10px 20px;background:#1858a8;color:#fff;text-decoration:none;border-radius:6px;font-weight:500;">Go to Admin Area</a></p>'
         . '</body></html>';
 });
 
