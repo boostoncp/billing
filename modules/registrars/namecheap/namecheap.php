@@ -367,6 +367,10 @@ function namecheap_GetEmailForwarding($params)
     $password = $testmode ? $params['SandboxPassword'] : $params['Password'];
     $tld = $params['tld'];
     $sld = $params['sld'];
+    $values = array();
+    $request_params = array();
+    $response = '';
+    $result = array();
     
     $oIDNA = new NamecheapRegistrarIDNA($sld, $tld);
     $sld = $oIDNA->getEncodedSld();
@@ -380,16 +384,16 @@ function namecheap_GetEmailForwarding($params)
         $response = $api->request("namecheap.domains.dns.getEmailForwarding", $request_params);
         $result = $api->parseResponse($response);
 
-        $forward = $result['DomainDNSGetEmailForwardingResult']['Forward'];
-        if (!isset($forward[0])) {
+        $forward = $result['DomainDNSGetEmailForwardingResult']['Forward'] ?? array();
+        if (!empty($forward) && !isset($forward[0])) {
             $forward = array($forward);
         }
 
-        $values = array();
         foreach ($forward as $v) {
+            if (!is_array($v)) continue;
             $values[] = array(
-                'prefix'    => $v['@attributes']['mailbox'],
-                'forwardto' => $v['@value']
+                'prefix'    => $v['@attributes']['mailbox'] ?? '',
+                'forwardto' => $v['@value'] ?? ''
             );
         }
     }
@@ -412,6 +416,10 @@ function namecheap_SaveEmailForwarding($params)
     $password = $testmode ? $params['SandboxPassword'] : $params['Password'];
     $tld = $params['tld'];
     $sld = $params['sld'];
+    $values = array();
+    $request_params = array();
+    $response = '';
+    $result = array();
     
     $oIDNA = new NamecheapRegistrarIDNA($sld, $tld);
     $sld = $oIDNA->getEncodedSld();
@@ -421,7 +429,7 @@ function namecheap_SaveEmailForwarding($params)
         $request_params = array(
             'DomainName' => $sld . '.' . $tld
         );
-        foreach ($params['prefix'] AS $k => $v) {
+        foreach (($params['prefix'] ?? array()) AS $k => $v) {
             if (!empty($params['prefix'][$k]) && !empty($params['forwardto'][$k])) {
                 $request_params['MailBox' . ($k + 1)] = $params['prefix'][$k];
                 $request_params['ForwardTo' . ($k + 1)] = $params['forwardto'][$k];
@@ -450,6 +458,10 @@ function namecheap_GetDNS($params)
     $password = $testmode ? $params['SandboxPassword'] : $params['Password'];
     $tld = $params['tld'];
     $sld = $params['sld'];
+    $values = array();
+    $request_params = array();
+    $response = '';
+    $result = array();
     
     $oIDNA = new NamecheapRegistrarIDNA($sld, $tld);
     $sld = $oIDNA->getEncodedSld();
@@ -464,16 +476,17 @@ function namecheap_GetDNS($params)
         $response = $api->request("namecheap.domains.dns.getHosts", $request_params);
         $result = $api->parseResponse($response);
 
-        $host = $result['DomainDNSGetHostsResult']['host'];
-        if (!isset($host[0])) {
+        $host = $result['DomainDNSGetHostsResult']['host'] ?? array();
+        if (!empty($host) && !isset($host[0])) {
             $host = array($host);
         }
-        $values = array();
         foreach ($host as $v) {
+            if (!is_array($v)) continue;
             $values[] = array(
-                'hostname' => $v['@attributes']['Name'],
-                'type'     => $v['@attributes']['Type'],
-                'address'  => $v['@attributes']['Address']
+                'hostname' => $v['@attributes']['Name'] ?? '',
+                'type'     => $v['@attributes']['Type'] ?? 'A',
+                'address'  => $v['@attributes']['Address'] ?? '',
+                'priority' => $v['@attributes']['MXPref'] ?? ''
             );
         }
     }
@@ -496,6 +509,10 @@ function namecheap_SaveDNS($params)
     $password = $testmode ? $params['SandboxPassword'] : $params['Password'];
     $tld = $params['tld'];
     $sld = $params['sld'];
+    $values = array();
+    $request_params = array();
+    $response = '';
+    $result = array();
     
     $oIDNA = new NamecheapRegistrarIDNA($sld, $tld);
     $sld = $oIDNA->getEncodedSld();    
@@ -507,11 +524,14 @@ function namecheap_SaveDNS($params)
             'TLD' => $tld
         );
         
-        foreach ($params['dnsrecords'] as $k => $v) {
+        foreach (($params['dnsrecords'] ?? array()) as $k => $v) {
             if (!empty($v['hostname']) && !empty($v['type']) && !empty($v['address'])) {
                 $request_params['HostName' . ($k + 1)]   = $v['hostname'];
                 $request_params['RecordType' . ($k + 1)] = $v['type'];
                 $request_params['Address' . ($k + 1)]    = $v['address'];
+                if (!empty($v['priority'])) {
+                    $request_params['MXPref' . ($k + 1)] = $v['priority'];
+                }
                 if ($v['type'] == 'MX'){
                     $request_params['EmailType'] = 'MX';
                 }
@@ -528,10 +548,10 @@ function namecheap_SaveDNS($params)
         if (isset($result['DomainDNSSetHostsResult']['Warnings']['Warning'])) {
             $message = "Saving DNS warning<br />"
                      . "-----------------------------------------------------------------------------------------<br />"
-                     . $result['DomainDNSSetHostsResult']['Warnings']['Warning']['@value'] . "<br />"
+                     . ($result['DomainDNSSetHostsResult']['Warnings']['Warning']['@value'] ?? '') . "<br />"
                      . "-----------------------------------------------------------------------------------------<br />"
                      . "Domain: " . $tld . "." . $sld . "<br />"
-                     . "<pre>" .  print_r($params['dnsrecords']) . "</pre>";
+                     . "<pre>" . print_r($params['dnsrecords'], true) . "</pre>";
             sendadminnotification("system", "WHMCS Namecheap Domain Registrar Module", $message);
         }
     }
@@ -1099,6 +1119,10 @@ function namecheap_SaveContactDetails($params)
     $password = $testmode ? $params['SandboxPassword'] : $params['Password'];
     $tld = $params['tld'];
     $sld = $params['sld'];
+    $values = array();
+    $request_params = array();
+    $response = '';
+    $result = array();
     
     $oIDNA = new NamecheapRegistrarIDNA($sld, $tld);
     $sld = $oIDNA->getEncodedSld();
@@ -1192,6 +1216,10 @@ function namecheap_RegisterNameserver($params)
     $password = $testmode ? $params['SandboxPassword'] : $params['Password'];
     $tld = $params['tld'];
     $sld = $params['sld'];
+    $values = array();
+    $request_params = array();
+    $response = '';
+    $result = array();
     
     $oIDNA = new NamecheapRegistrarIDNA($sld, $tld);
     $sld = $oIDNA->getEncodedSld();
@@ -1228,6 +1256,10 @@ function namecheap_ModifyNameserver($params)
     $password = $testmode ? $params['SandboxPassword'] : $params['Password'];
     $tld = $params['tld'];
     $sld = $params['sld'];
+    $values = array();
+    $request_params = array();
+    $response = '';
+    $result = array();
     
     $oIDNA = new NamecheapRegistrarIDNA($sld, $tld);
     $sld = $oIDNA->getEncodedSld();
@@ -1265,6 +1297,10 @@ function namecheap_DeleteNameserver($params)
     $password = $testmode ? $params['SandboxPassword'] : $params['Password'];
     $tld = $params['tld'];
     $sld = $params['sld'];
+    $values = array();
+    $request_params = array();
+    $response = '';
+    $result = array();
 
     $oIDNA = new NamecheapRegistrarIDNA($sld, $tld);
     $sld = $oIDNA->getEncodedSld();    

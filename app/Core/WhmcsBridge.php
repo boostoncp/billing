@@ -214,6 +214,14 @@ namespace {
         }
     }
 
+    if (!function_exists('sendadminnotification')) {
+        function sendadminnotification($to = 'system', $subject = '', $message = '')
+        {
+            logActivity('Admin Notification (' . (string) $to . '): ' . trim(strip_tags((string) $subject . ' - ' . (string) $message)));
+            return true;
+        }
+    }
+
     if (!function_exists('localAPI')) {
         function localAPI($command, $postData = [], $adminUsername = '')
         {

@@ -6,11 +6,14 @@ $registrars = $tabData['registrars'] ?? ['manual', 'resellerclub'];
 $eppCode    = $tabData['eppCode'] ?? null;
 $nsLive     = !empty($tabData['nsLive']);
 $nsError    = (string) ($tabData['nsError'] ?? '');
+$caps       = $tabData['caps'] ?? [];
+$defaultNs  = $tabData['defaultNs'] ?? ['dns1.registrar-servers.com', 'dns2.registrar-servers.com'];
+$dnsRecords = $tabData['dnsRecords'] ?? [];
 ?>
 <div class="row g-3 mb-3">
   <div class="col-lg-8">
     <?php if ($selDom): $did = (int) $selDom['id']; ?>
-      <div class="card">
+      <div class="card mb-3">
         <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
           <div class="d-flex align-items-center gap-2">
             <span class="fw-semibold">Domain:</span>
@@ -25,8 +28,11 @@ $nsError    = (string) ($tabData['nsError'] ?? '');
               <span class="badge text-bg-success-subtle text-success border border-success-subtle">Live from <?= e(ucfirst($selDom['registrar'])) ?></span>
             <?php endif; ?>
           </div>
-          <div class="d-flex gap-2">
+          <div class="d-flex flex-wrap gap-2">
             <a href="<?= e(admin_url("clients/{$cid}?tab=domains&domain_id={$did}")) ?>" class="btn btn-sm btn-outline-primary">Sync Registrar NS</a>
+            <?php if (!empty($caps['DNSManagement'])): ?>
+              <a href="<?= e(admin_url("clients/{$cid}?tab=domains&domain_id={$did}&dns=1")) ?>" class="btn btn-sm btn-outline-secondary">View DNS Records</a>
+            <?php endif; ?>
             <a href="<?= e(admin_url("clients/{$cid}?tab=domains&domain_id={$did}&epp=1")) ?>" class="btn btn-sm btn-outline-secondary">Get EPP Code</a>
           </div>
         </div>
@@ -37,7 +43,7 @@ $nsError    = (string) ($tabData['nsError'] ?? '');
           <?php if ($eppCode !== null): ?>
             <div class="alert alert-info py-2 small">EPP / Auth Code: <code><?= e((string) $eppCode) ?></code></div>
           <?php endif; ?>
-          <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>">
+          <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>" id="bb-admin-domain-form">
             <?= \App\Core\Csrf::field() ?>
             <input type="hidden" name="action" value="save_domain">
             <input type="hidden" name="domain_id" value="<?= $did ?>">
@@ -64,8 +70,15 @@ $nsError    = (string) ($tabData['nsError'] ?? '');
                   <?php endforeach; ?>
                 </select>
               </div>
-              <?php for ($n = 1; $n <= 4; $n++): $nk = "ns{$n}"; ?>
-                <div class="col-md-6"><label class="form-label">Nameserver <?= $n ?></label><input type="text" name="<?= $nk ?>" class="form-control form-control-sm" value="<?= e($selDom[$nk] ?? '') ?>" placeholder="ns<?= $n ?>.example.com"></div>
+              <div class="col-12 d-flex justify-content-between align-items-center pt-1">
+                <span class="fw-semibold">Nameservers</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="bb-fill-default-ns">Use Default Nameservers</button>
+              </div>
+              <?php for ($n = 1; $n <= 5; $n++): $nk = "ns{$n}"; ?>
+                <div class="col-md-<?= $n === 5 ? '12' : '6' ?>">
+                  <label class="form-label">Nameserver <?= $n ?></label>
+                  <input type="text" name="<?= $nk ?>" id="bb-admin-<?= $nk ?>" class="form-control form-control-sm" value="<?= e($selDom[$nk] ?? '') ?>" placeholder="ns<?= $n ?>.example.com">
+                </div>
               <?php endfor; ?>
               <div class="col-md-4">
                 <label class="form-check"><input type="checkbox" name="registrar_lock" class="form-check-input" <?= !empty($selDom['registrar_lock']) ? 'checked' : '' ?>><span class="form-check-label">Registrar Lock Enabled</span></label>
@@ -84,10 +97,110 @@ $nsError    = (string) ($tabData['nsError'] ?? '');
           </form>
         </div>
       </div>
+
+      <!-- WHMCS Registrar Commands -->
+      <div class="card mb-3">
+        <div class="card-header fw-semibold">Registrar Commands (<?= e(ucfirst($selDom['registrar'] ?: 'manual')) ?>)</div>
+        <div class="card-body">
+          <div class="d-flex flex-wrap gap-2 align-items-center">
+            <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>" class="m-0">
+              <?= \App\Core\Csrf::field() ?>
+              <input type="hidden" name="action" value="domain_cmd"><input type="hidden" name="domain_id" value="<?= $did ?>"><input type="hidden" name="cmd" value="RegisterDomain">
+              <button type="submit" class="btn btn-sm btn-outline-success" onclick="return confirm('Execute RegisterDomain with live registrar API?')">Register</button>
+            </form>
+            <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>" class="d-flex gap-1 m-0">
+              <?= \App\Core\Csrf::field() ?>
+              <input type="hidden" name="action" value="domain_cmd"><input type="hidden" name="domain_id" value="<?= $did ?>"><input type="hidden" name="cmd" value="TransferDomain">
+              <input type="text" name="epp_secret" class="form-control form-control-sm" style="width:130px;" placeholder="EPP Code...">
+              <button type="submit" class="btn btn-sm btn-outline-primary" onclick="return confirm('Execute TransferDomain?')">Transfer</button>
+            </form>
+            <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>" class="m-0">
+              <?= \App\Core\Csrf::field() ?>
+              <input type="hidden" name="action" value="domain_cmd"><input type="hidden" name="domain_id" value="<?= $did ?>"><input type="hidden" name="cmd" value="RenewDomain">
+              <button type="submit" class="btn btn-sm btn-outline-primary" onclick="return confirm('Execute RenewDomain with live registrar API?')">Renew</button>
+            </form>
+            <?php if (!empty($caps['Sync'])): ?>
+              <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>" class="m-0">
+                <?= \App\Core\Csrf::field() ?>
+                <input type="hidden" name="action" value="domain_cmd"><input type="hidden" name="domain_id" value="<?= $did ?>"><input type="hidden" name="cmd" value="Sync">
+                <button type="submit" class="btn btn-sm btn-outline-secondary">Sync Expiry</button>
+              </form>
+            <?php endif; ?>
+          </div>
+        </div>
+      </div>
+
+      <?php if (!empty($caps['PrivateNameservers'])): ?>
+        <div class="card mb-3">
+          <div class="card-header fw-semibold">Private Nameservers / Glue Records</div>
+          <div class="card-body row g-3">
+            <div class="col-md-4">
+              <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>">
+                <?= \App\Core\Csrf::field() ?>
+                <input type="hidden" name="action" value="domain_glue"><input type="hidden" name="domain_id" value="<?= $did ?>"><input type="hidden" name="glue_action" value="register">
+                <div class="small fw-medium mb-1">Register Child NS</div>
+                <input type="text" name="ns_host" class="form-control form-control-sm mb-1" placeholder="ns1" required>
+                <input type="text" name="ns_ip" class="form-control form-control-sm mb-2" placeholder="IPv4 Address" required>
+                <button type="submit" class="btn btn-primary btn-sm">Register NS</button>
+              </form>
+            </div>
+            <div class="col-md-4">
+              <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>">
+                <?= \App\Core\Csrf::field() ?>
+                <input type="hidden" name="action" value="domain_glue"><input type="hidden" name="domain_id" value="<?= $did ?>"><input type="hidden" name="glue_action" value="modify">
+                <div class="small fw-medium mb-1">Modify Child NS IP</div>
+                <input type="text" name="ns_host" class="form-control form-control-sm mb-1" placeholder="ns1" required>
+                <input type="text" name="current_ip" class="form-control form-control-sm mb-1" placeholder="Current IP" required>
+                <input type="text" name="new_ip" class="form-control form-control-sm mb-2" placeholder="New IP" required>
+                <button type="submit" class="btn btn-outline-primary btn-sm">Modify NS</button>
+              </form>
+            </div>
+            <div class="col-md-4">
+              <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>">
+                <?= \App\Core\Csrf::field() ?>
+                <input type="hidden" name="action" value="domain_glue"><input type="hidden" name="domain_id" value="<?= $did ?>"><input type="hidden" name="glue_action" value="delete">
+                <div class="small fw-medium mb-1">Delete Child NS</div>
+                <input type="text" name="ns_host" class="form-control form-control-sm mb-2" placeholder="ns1" required>
+                <button type="submit" class="btn btn-outline-danger btn-sm" onclick="return confirm('Delete child nameserver?')">Delete NS</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      <?php endif; ?>
+
+      <?php if (!empty($dnsRecords)): ?>
+        <div class="card mb-3">
+          <div class="card-header fw-semibold">Live DNS Host Records (<?= count($dnsRecords) ?>)</div>
+          <div class="table-responsive">
+            <table class="table table-sm mb-0 small">
+              <thead><tr><th>Host</th><th>Type</th><th>Address / Value</th><th>Priority</th></tr></thead>
+              <tbody>
+                <?php foreach ($dnsRecords as $dr): ?>
+                  <tr>
+                    <td><code><?= e((string) ($dr['hostname'] ?? '')) ?></code></td>
+                    <td><span class="badge text-bg-secondary"><?= e((string) ($dr['type'] ?? '')) ?></span></td>
+                    <td><?= e((string) ($dr['address'] ?? '')) ?></td>
+                    <td><?= e((string) ($dr['priority'] ?? '—')) ?></td>
+                  </tr>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      <?php endif; ?>
     <?php else: ?>
       <div class="card"><div class="card-body text-secondary small py-4 text-center">No domains registered for this client yet. Add a domain on the right.</div></div>
     <?php endif; ?>
   </div>
+  <script>
+  document.getElementById('bb-fill-default-ns')?.addEventListener('click', function () {
+    const defs = <?= json_encode(array_values($defaultNs)) ?>;
+    for (let i = 1; i <= 5; i++) {
+      const el = document.getElementById('bb-admin-ns' + i);
+      if (el) el.value = defs[i - 1] || '';
+    }
+  });
+  </script>
 
   <div class="col-lg-4">
     <div class="card">

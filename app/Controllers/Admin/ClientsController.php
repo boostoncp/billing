@@ -303,19 +303,34 @@ final class ClientsController
                 $epp = null;
                 $nsLive = false;
                 $nsError = '';
+                $domCaps = [];
+                $defaultNs = [];
+                $dnsRecords = [];
                 if ($selDomain) {
-                    $regSlug = preg_replace('/[^a-z0-9_]/i', '', (string) ($selDomain['registrar'] ?? 'manual'));
-                    if ($regSlug !== '' && !in_array($regSlug, ['manual', 'email'], true)) {
+                    $regSlug = preg_replace('/[^a-z0-9_]/i', '', (string) ($selDomain['registrar'] ?? 'manual')) ?: 'manual';
+                    $domCaps = ModuleLoader::registrarCapabilities($regSlug);
+                    $defaultNs = array_values(array_filter([
+                        trim(Settings::get('default_ns1', '')),
+                        trim(Settings::get('default_ns2', '')),
+                        trim(Settings::get('default_ns3', '')),
+                        trim(Settings::get('default_ns4', '')),
+                    ]));
+                    if ($regSlug === 'namecheap' && empty($defaultNs)) {
+                        $defaultNs = ['dns1.registrar-servers.com', 'dns2.registrar-servers.com'];
+                    }
+                    if (!in_array($regSlug, ['manual', 'email'], true)) {
                         $nsRes = ModuleLoader::runRegistrarAction($selDomain, 'GetNameservers');
                         if (!empty($nsRes['ok']) && is_array($nsRes['data'])) {
                             $changed = false;
-                            for ($ni = 1; $ni <= 4; $ni++) {
+                            for ($ni = 1; $ni <= 5; $ni++) {
                                 $nk = "ns{$ni}";
                                 $val = trim((string) ($nsRes['data'][$nk] ?? ''));
                                 if ($val !== '') {
                                     $selDomain[$nk] = $val;
                                     $nsLive = true;
-                                    $changed = true;
+                                    if ($ni <= 4) {
+                                        $changed = true;
+                                    }
                                 }
                             }
                             if ($changed) {
@@ -337,6 +352,14 @@ final class ClientsController
                         if (!empty($lockRes['ok']) && isset($lockRes['data']['locked'])) {
                             $selDomain['registrar_lock'] = $lockRes['data']['locked'] ? 1 : 0;
                         }
+                        if (isset($_GET['dns']) && !empty($domCaps['DNSManagement'])) {
+                            $dnsRes = ModuleLoader::runRegistrarAction($selDomain, 'GetDNS');
+                            if (!empty($dnsRes['ok']) && is_array($dnsRes['data'])) {
+                                $dnsRecords = array_values(array_filter($dnsRes['data'], 'is_array'));
+                            } elseif (!empty($dnsRes['error'])) {
+                                $nsError = $nsError ?: (string) $dnsRes['error'];
+                            }
+                        }
                     }
                     if (isset($_GET['epp'])) {
                         $eppRes = ModuleLoader::runRegistrarAction($selDomain, 'GetEPPCode');
@@ -349,6 +372,9 @@ final class ClientsController
                 $tabData['eppCode']        = $epp;
                 $tabData['nsLive']         = $nsLive;
                 $tabData['nsError']        = $nsError;
+                $tabData['caps']           = $domCaps;
+                $tabData['defaultNs']      = $defaultNs;
+                $tabData['dnsRecords']     = $dnsRecords;
                 break;
             case 'billable':
                 $tabData['billable'] = Database::fetchAll('SELECT * FROM billable_items WHERE client_id = :cid ORDER BY id DESC', ['cid' => $clientId]);
@@ -785,6 +811,49 @@ final class ClientsController
                 }
             }
             flash('success', $msg);
+            redirect(admin_url("clients/{$clientId}?tab=domains&domain_id={$did}"));
+        } elseif ($action === 'domain_cmd') {
+            $did = (int) ($_POST['domain_id'] ?? 0);
+            $cmd = (string) ($_POST['cmd'] ?? '');
+            $domRow = Database::fetchOne('SELECT * FROM domains WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $did, 'cid' => $clientId]);
+            if ($domRow && in_array($cmd, ['RegisterDomain', 'TransferDomain', 'RenewDomain', 'Sync'], true)) {
+                $extra = [];
+                if ($cmd === 'TransferDomain') {
+                    $extra['transfersecret'] = trim((string) ($_POST['epp_secret'] ?? ''));
+                    $extra['eppcode']        = $extra['transfersecret'];
+                }
+                $res = ModuleLoader::runRegistrarAction($domRow, $cmd, $extra);
+                if (!empty($res['ok'])) {
+                    if ($cmd === 'Sync' && is_array($res['data']) && !empty($res['data']['expirydate'])) {
+                        Database::execute('UPDATE domains SET expiry_date = :ed WHERE id = :id', ['ed' => $res['data']['expirydate'], 'id' => $did]);
+                    }
+                    if ($cmd === 'RegisterDomain') {
+                        Database::execute('UPDATE domains SET status = "Active" WHERE id = :id', ['id' => $did]);
+                    }
+                    flash('success', "{$cmd} executed cleanly for {$domRow['domain']}.");
+                } else {
+                    flash('error', "{$cmd} error: " . ($res['error'] ?: 'Unknown registrar error.'));
+                }
+            }
+            redirect(admin_url("clients/{$clientId}?tab=domains&domain_id={$did}"));
+        } elseif ($action === 'domain_glue') {
+            $did = (int) ($_POST['domain_id'] ?? 0);
+            $sub = (string) ($_POST['glue_action'] ?? '');
+            $domRow = Database::fetchOne('SELECT * FROM domains WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $did, 'cid' => $clientId]);
+            if ($domRow) {
+                $host = strtolower(trim((string) ($_POST['ns_host'] ?? '')));
+                $fqdn = str_contains($host, '.') ? $host : ($host . '.' . $domRow['domain']);
+                if ($sub === 'register') {
+                    $res = ModuleLoader::runRegistrarAction($domRow, 'RegisterNameserver', ['nameserver' => $fqdn, 'ipaddress' => trim((string) ($_POST['ns_ip'] ?? ''))]);
+                } elseif ($sub === 'modify') {
+                    $res = ModuleLoader::runRegistrarAction($domRow, 'ModifyNameserver', ['nameserver' => $fqdn, 'currentipaddress' => trim((string) ($_POST['current_ip'] ?? '')), 'newipaddress' => trim((string) ($_POST['new_ip'] ?? ''))]);
+                } elseif ($sub === 'delete') {
+                    $res = ModuleLoader::runRegistrarAction($domRow, 'DeleteNameserver', ['nameserver' => $fqdn]);
+                } else {
+                    $res = ['ok' => false, 'error' => 'Invalid action.'];
+                }
+                flash(!empty($res['ok']) ? 'success' : 'error', !empty($res['ok']) ? "Private nameserver {$fqdn} updated." : ($res['error'] ?: 'Private nameserver action failed.'));
+            }
             redirect(admin_url("clients/{$clientId}?tab=domains&domain_id={$did}"));
         } elseif ($action === 'delete_domain') {
             $did = (int) ($_POST['domain_id'] ?? 0);

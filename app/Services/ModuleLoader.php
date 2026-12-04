@@ -425,6 +425,7 @@ final class ModuleLoader
             'lockenabled'  => $locked ? 'locked' : '',
             'idprotection' => !empty($domainRow['id_protection']),
         ], $extra);
+        $params['lockenabled'] = !empty($params['lock']) ? 'locked' : '';
 
         $res = $fn($params);
         if ($action === 'GetRegistrarLock' && is_string($res)) {
@@ -433,6 +434,30 @@ final class ModuleLoader
         return is_array($res)
             ? ['ok' => empty($res['error']), 'data' => $res, 'error' => (string) ($res['error'] ?? '')]
             : ['ok' => $res === 'success' || $res === '', 'data' => $res, 'error' => (string) $res];
+    }
+
+    public static function registrarCapabilities(string $slug): array
+    {
+        $slug = preg_replace('/[^a-z0-9_]/i', '', $slug) ?: 'manual';
+        $file = base_path("modules/registrars/{$slug}/{$slug}.php");
+        WhmcsBridge::includeModule($file);
+        return [
+            'RegisterDomain'      => function_exists($slug . '_RegisterDomain'),
+            'TransferDomain'      => function_exists($slug . '_TransferDomain'),
+            'RenewDomain'         => function_exists($slug . '_RenewDomain'),
+            'GetNameservers'      => function_exists($slug . '_GetNameservers'),
+            'SaveNameservers'     => function_exists($slug . '_SaveNameservers'),
+            'GetRegistrarLock'    => function_exists($slug . '_GetRegistrarLock'),
+            'SaveRegistrarLock'   => function_exists($slug . '_SaveRegistrarLock'),
+            'GetEPPCode'          => function_exists($slug . '_GetEPPCode') || function_exists($slug . '_GetEppCode'),
+            'PrivateNameservers'  => function_exists($slug . '_RegisterNameserver'),
+            'ModifyNameserver'    => function_exists($slug . '_ModifyNameserver'),
+            'DeleteNameserver'    => function_exists($slug . '_DeleteNameserver'),
+            'DNSManagement'       => function_exists($slug . '_GetDNS'),
+            'EmailForwarding'     => function_exists($slug . '_GetEmailForwarding'),
+            'ContactDetails'      => function_exists($slug . '_GetContactDetails'),
+            'Sync'                => function_exists($slug . '_Sync'),
+        ];
     }
 
     public static function testRegistrarConnection(string $slug, array $overridePosted = []): array

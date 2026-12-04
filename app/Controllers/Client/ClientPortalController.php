@@ -165,19 +165,76 @@ final class ClientPortalController
         if (!$domain) {
             redirect(app_url('client/domains'));
         }
+        $regSlug = preg_replace('/[^a-z0-9_]/i', '', (string) ($domain['registrar'] ?: 'manual')) ?: 'manual';
+        $caps    = ModuleLoader::registrarCapabilities($regSlug);
+        $tab     = (string) ($_GET['tab'] ?? 'nameservers');
+
         $nsRes   = ModuleLoader::runRegistrarAction($domain, 'GetNameservers');
         $lockRes = ModuleLoader::runRegistrarAction($domain, 'GetRegistrarLock');
         $eppRes  = isset($_GET['epp']) ? ModuleLoader::runRegistrarAction($domain, 'GetEPPCode') : null;
 
+        $defaultNs = array_values(array_filter([
+            trim(Settings::get('default_ns1', '')),
+            trim(Settings::get('default_ns2', '')),
+            trim(Settings::get('default_ns3', '')),
+            trim(Settings::get('default_ns4', '')),
+        ]));
+        if ($regSlug === 'namecheap' && empty($defaultNs)) {
+            $defaultNs = ['dns1.registrar-servers.com', 'dns2.registrar-servers.com'];
+        }
+
+        $dnsRecords = [];
+        $dnsError = '';
+        if ($tab === 'dns' && !empty($caps['DNSManagement'])) {
+            $dnsRes = ModuleLoader::runRegistrarAction($domain, 'GetDNS');
+            if (!empty($dnsRes['ok']) && is_array($dnsRes['data'])) {
+                $dnsRecords = array_values(array_filter($dnsRes['data'], 'is_array'));
+            } elseif (!empty($dnsRes['error'])) {
+                $dnsError = (string) $dnsRes['error'];
+            }
+        }
+
+        $emailForwarders = [];
+        $emailError = '';
+        if ($tab === 'email' && !empty($caps['EmailForwarding'])) {
+            $emRes = ModuleLoader::runRegistrarAction($domain, 'GetEmailForwarding');
+            if (!empty($emRes['ok']) && is_array($emRes['data'])) {
+                $emailForwarders = array_values(array_filter($emRes['data'], 'is_array'));
+            } elseif (!empty($emRes['error'])) {
+                $emailError = (string) $emRes['error'];
+            }
+        }
+
+        $contactDetails = [];
+        $contactError = '';
+        if ($tab === 'contacts' && !empty($caps['ContactDetails'])) {
+            $ctRes = ModuleLoader::runRegistrarAction($domain, 'GetContactDetails');
+            if (!empty($ctRes['ok']) && is_array($ctRes['data'])) {
+                $contactDetails = $ctRes['data'];
+            } elseif (!empty($ctRes['error'])) {
+                $contactError = (string) $ctRes['error'];
+            }
+        }
+
         Theme::client('domain_view', [
-            'pageTitle'   => $domain['domain'],
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'domain'      => $domain,
-            'nameservers' => $nsRes['data'] ?? [],
-            'locked'      => (bool) ($lockRes['data']['locked'] ?? $domain['registrar_lock']),
-            'eppCode'     => $eppRes['data']['eppcode'] ?? null,
-            'success'     => flash('success'),
-            'error'       => flash('error'),
+            'pageTitle'       => $domain['domain'],
+            'companyName'     => Settings::get('company_name', 'Booston Billing'),
+            'domain'          => $domain,
+            'caps'            => $caps,
+            'activeTab'       => $tab,
+            'defaultNs'       => $defaultNs,
+            'nameservers'     => is_array($nsRes['data'] ?? null) ? $nsRes['data'] : [],
+            'locked'          => (bool) ($lockRes['data']['locked'] ?? $domain['registrar_lock']),
+            'eppCode'         => $eppRes['data']['eppcode'] ?? null,
+            'eppError'        => $eppRes['error'] ?? null,
+            'dnsRecords'      => $dnsRecords,
+            'dnsError'        => $dnsError,
+            'emailForwarders' => $emailForwarders,
+            'emailError'      => $emailError,
+            'contactDetails'  => $contactDetails,
+            'contactError'    => $contactError,
+            'success'         => flash('success'),
+            'error'           => flash('error'),
         ]);
     }
 
@@ -189,18 +246,39 @@ final class ClientPortalController
         if (!$domain) {
             redirect(app_url('client/domains'));
         }
+        $regSlug = preg_replace('/[^a-z0-9_]/i', '', (string) ($domain['registrar'] ?: 'manual')) ?: 'manual';
         $act = (string) ($_POST['action'] ?? '');
+        $tab = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['tab'] ?? 'nameservers')) ?: 'nameservers';
+
         if ($act === 'save_ns') {
-            $ns = [
-                'ns1' => trim((string) ($_POST['ns1'] ?? '')),
-                'ns2' => trim((string) ($_POST['ns2'] ?? '')),
-                'ns3' => trim((string) ($_POST['ns3'] ?? '')),
-                'ns4' => trim((string) ($_POST['ns4'] ?? '')),
-            ];
+            $nsMode = (string) ($_POST['ns_mode'] ?? 'custom');
+            if ($nsMode === 'default') {
+                $ns = [
+                    'ns1' => trim(Settings::get('default_ns1', $regSlug === 'namecheap' ? 'dns1.registrar-servers.com' : '')),
+                    'ns2' => trim(Settings::get('default_ns2', $regSlug === 'namecheap' ? 'dns2.registrar-servers.com' : '')),
+                    'ns3' => trim(Settings::get('default_ns3', '')),
+                    'ns4' => trim(Settings::get('default_ns4', '')),
+                    'ns5' => '',
+                ];
+                if ($regSlug === 'namecheap') {
+                    $ns['ns1'] = 'dns1.registrar-servers.com';
+                    $ns['ns2'] = 'dns2.registrar-servers.com';
+                    $ns['ns3'] = '';
+                    $ns['ns4'] = '';
+                }
+            } else {
+                $ns = [
+                    'ns1' => trim((string) ($_POST['ns1'] ?? '')),
+                    'ns2' => trim((string) ($_POST['ns2'] ?? '')),
+                    'ns3' => trim((string) ($_POST['ns3'] ?? '')),
+                    'ns4' => trim((string) ($_POST['ns4'] ?? '')),
+                    'ns5' => trim((string) ($_POST['ns5'] ?? '')),
+                ];
+            }
             $res = ModuleLoader::runRegistrarAction($domain, 'SaveNameservers', $ns);
             if ($res['ok']) {
                 Database::execute('UPDATE domains SET ns1=:n1, ns2=:n2, ns3=:n3, ns4=:n4 WHERE id=:id', ['n1' => $ns['ns1'], 'n2' => $ns['ns2'], 'n3' => $ns['ns3'], 'n4' => $ns['ns4'], 'id' => $id]);
-                flash('success', 'Nameservers updated via registrar module.');
+                flash('success', 'Nameservers updated via ' . ucfirst($regSlug) . '.');
             } else {
                 flash('error', $res['error'] ?: 'Failed to update nameservers.');
             }
@@ -210,13 +288,77 @@ final class ClientPortalController
             if ($res['ok']) {
                 Database::execute('UPDATE domains SET registrar_lock = :l WHERE id = :id', ['l' => $newLock, 'id' => $id]);
                 flash('success', $newLock ? 'Registrar Lock enabled.' : 'Registrar Lock disabled.');
+            } else {
+                flash('error', $res['error'] ?: 'Failed to update Registrar Lock.');
             }
         } elseif ($act === 'toggle_renew') {
             $dnr = !empty($domain['do_not_renew']) ? 0 : 1;
             Database::execute('UPDATE domains SET do_not_renew = :d WHERE id = :id', ['d' => $dnr, 'id' => $id]);
             flash('success', $dnr ? 'Auto-renew disabled.' : 'Auto-renew enabled.');
+        } elseif ($act === 'register_ns') {
+            $tab = 'privatens';
+            $host = strtolower(trim((string) ($_POST['ns_host'] ?? '')));
+            $ip   = trim((string) ($_POST['ns_ip'] ?? ''));
+            $fqdn = str_contains($host, '.') ? $host : ($host . '.' . $domain['domain']);
+            if ($host === '' || !filter_var($ip, FILTER_VALIDATE_IP)) {
+                flash('error', 'Valid nameserver prefix/hostname and IP address are required.');
+            } else {
+                $res = ModuleLoader::runRegistrarAction($domain, 'RegisterNameserver', ['nameserver' => $fqdn, 'ipaddress' => $ip]);
+                flash($res['ok'] ? 'success' : 'error', $res['ok'] ? "Private nameserver {$fqdn} ({$ip}) registered." : ($res['error'] ?: 'Failed to register private nameserver.'));
+            }
+        } elseif ($act === 'modify_ns') {
+            $tab = 'privatens';
+            $host  = strtolower(trim((string) ($_POST['ns_host'] ?? '')));
+            $oldIp = trim((string) ($_POST['current_ip'] ?? ''));
+            $newIp = trim((string) ($_POST['new_ip'] ?? ''));
+            $fqdn  = str_contains($host, '.') ? $host : ($host . '.' . $domain['domain']);
+            if ($host === '' || !filter_var($oldIp, FILTER_VALIDATE_IP) || !filter_var($newIp, FILTER_VALIDATE_IP)) {
+                flash('error', 'Valid nameserver, current IP, and new IP address are required.');
+            } else {
+                $res = ModuleLoader::runRegistrarAction($domain, 'ModifyNameserver', ['nameserver' => $fqdn, 'currentipaddress' => $oldIp, 'newipaddress' => $newIp]);
+                flash($res['ok'] ? 'success' : 'error', $res['ok'] ? "Private nameserver {$fqdn} updated to {$newIp}." : ($res['error'] ?: 'Failed to modify private nameserver.'));
+            }
+        } elseif ($act === 'delete_ns') {
+            $tab = 'privatens';
+            $host = strtolower(trim((string) ($_POST['ns_host'] ?? '')));
+            $fqdn = str_contains($host, '.') ? $host : ($host . '.' . $domain['domain']);
+            if ($host === '') {
+                flash('error', 'Nameserver hostname is required.');
+            } else {
+                $res = ModuleLoader::runRegistrarAction($domain, 'DeleteNameserver', ['nameserver' => $fqdn]);
+                flash($res['ok'] ? 'success' : 'error', $res['ok'] ? "Private nameserver {$fqdn} deleted." : ($res['error'] ?: 'Failed to delete private nameserver.'));
+            }
+        } elseif ($act === 'save_dns') {
+            $tab = 'dns';
+            $hosts = (array) ($_POST['dns_host'] ?? []);
+            $types = (array) ($_POST['dns_type'] ?? []);
+            $addrs = (array) ($_POST['dns_addr'] ?? []);
+            $prios = (array) ($_POST['dns_prio'] ?? []);
+            $records = [];
+            foreach ($hosts as $i => $h) {
+                $hn = trim((string) $h);
+                $tp = strtoupper(trim((string) ($types[$i] ?? 'A')));
+                $ad = trim((string) ($addrs[$i] ?? ''));
+                $pr = trim((string) ($prios[$i] ?? ''));
+                if ($hn !== '' && $ad !== '') {
+                    $records[] = ['hostname' => $hn, 'type' => $tp, 'address' => $ad, 'priority' => $pr !== '' ? (int) $pr : 10];
+                }
+            }
+            $res = ModuleLoader::runRegistrarAction($domain, 'SaveDNS', ['dnsrecords' => $records]);
+            flash($res['ok'] ? 'success' : 'error', $res['ok'] ? 'DNS host records saved.' : ($res['error'] ?: 'Failed to save DNS records.'));
+        } elseif ($act === 'save_email') {
+            $tab = 'email';
+            $prefixes = array_values(array_map('trim', (array) ($_POST['prefix'] ?? [])));
+            $targets  = array_values(array_map('trim', (array) ($_POST['forwardto'] ?? [])));
+            $res = ModuleLoader::runRegistrarAction($domain, 'SaveEmailForwarding', ['prefix' => $prefixes, 'forwardto' => $targets]);
+            flash($res['ok'] ? 'success' : 'error', $res['ok'] ? 'Email forwarding rules updated.' : ($res['error'] ?: 'Failed to save email forwarding.'));
+        } elseif ($act === 'save_contacts') {
+            $tab = 'contacts';
+            $postedContacts = is_array($_POST['contactdetails'] ?? null) ? $_POST['contactdetails'] : [];
+            $res = ModuleLoader::runRegistrarAction($domain, 'SaveContactDetails', ['contactdetails' => $postedContacts]);
+            flash($res['ok'] ? 'success' : 'error', $res['ok'] ? 'WHOIS contact details saved.' : ($res['error'] ?: 'Failed to save WHOIS contact details.'));
         }
-        redirect(app_url("client/domains/{$id}"));
+        redirect(app_url("client/domains/{$id}?tab=" . urlencode($tab)));
     }
 
     public function invoices(): void
