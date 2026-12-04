@@ -167,7 +167,14 @@ final class ClientPortalController
         }
         $regSlug = preg_replace('/[^a-z0-9_]/i', '', (string) ($domain['registrar'] ?: 'manual')) ?: 'manual';
         $caps    = ModuleLoader::registrarCapabilities($regSlug);
-        $tab     = (string) ($_GET['tab'] ?? 'nameservers');
+        $allowClientWhois = Settings::get('allow_client_whois_edit', '0') === '1';
+        if (!$allowClientWhois) {
+            $caps['ContactDetails'] = false;
+        }
+        $tab = (string) ($_GET['tab'] ?? 'nameservers');
+        if ($tab === 'contacts' && !$allowClientWhois) {
+            $tab = 'nameservers';
+        }
 
         $nsRes   = ModuleLoader::runRegistrarAction($domain, 'GetNameservers');
         $lockRes = ModuleLoader::runRegistrarAction($domain, 'GetRegistrarLock');
@@ -353,10 +360,14 @@ final class ClientPortalController
             $res = ModuleLoader::runRegistrarAction($domain, 'SaveEmailForwarding', ['prefix' => $prefixes, 'forwardto' => $targets]);
             flash($res['ok'] ? 'success' : 'error', $res['ok'] ? 'Email forwarding rules updated.' : ($res['error'] ?: 'Failed to save email forwarding.'));
         } elseif ($act === 'save_contacts') {
+            if (Settings::get('allow_client_whois_edit', '0') !== '1') {
+                flash('error', 'WHOIS contact editing is disabled by administrator policy (prevents accidental ICANN verification lock).');
+                redirect(app_url("client/domains/{$id}?tab=nameservers"));
+            }
             $tab = 'contacts';
             $postedContacts = is_array($_POST['contactdetails'] ?? null) ? $_POST['contactdetails'] : [];
             $res = ModuleLoader::runRegistrarAction($domain, 'SaveContactDetails', ['contactdetails' => $postedContacts]);
-            flash($res['ok'] ? 'success' : 'error', $res['ok'] ? 'WHOIS contact details saved.' : ($res['error'] ?: 'Failed to save WHOIS contact details.'));
+            flash($res['ok'] ? 'success' : 'error', $res['ok'] ? 'WHOIS contact details saved. Check registrant email for any ICANN verification confirmation link.' : ($res['error'] ?: 'Failed to save WHOIS contact details.'));
         }
         redirect(app_url("client/domains/{$id}?tab=" . urlencode($tab)));
     }

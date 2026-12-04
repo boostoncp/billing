@@ -339,3 +339,128 @@ function porkbun_GetRegistrarLock($params) {
     }
 }
 
+function porkbun_extractSubdomain(string $nameserver, string $domain): string
+{
+    $ns = strtolower(trim($nameserver));
+    $dom = strtolower(trim($domain));
+    $suffix = '.' . $dom;
+    if ($dom !== '' && str_ends_with($ns, $suffix)) {
+        return substr($ns, 0, -strlen($suffix));
+    }
+    return explode('.', $ns)[0] ?? $ns;
+}
+
+function porkbun_RegisterNameserver($params)
+{
+    $domain = (string) ($params['domain'] ?? '');
+    $sub = porkbun_extractSubdomain((string) ($params['nameserver'] ?? ''), $domain);
+    $ip = trim((string) ($params['ipaddress'] ?? ''));
+    if ($sub === '' || $ip === '') {
+        return ['error' => 'Subdomain and IP address are required for Glue Record.'];
+    }
+    $response = porkbun_apiCall($params, 'domain/createGlue/' . $domain . '/' . $sub, ['ips' => [$ip]]);
+    if (isset($response['status']) && $response['status'] === 'SUCCESS') {
+        return ['success' => true];
+    }
+    return ['error' => (string) ($response['message'] ?? 'Failed to register Porkbun glue record.')];
+}
+
+function porkbun_ModifyNameserver($params)
+{
+    $domain = (string) ($params['domain'] ?? '');
+    $sub = porkbun_extractSubdomain((string) ($params['nameserver'] ?? ''), $domain);
+    $newIp = trim((string) ($params['newipaddress'] ?? ''));
+    if ($sub === '' || $newIp === '') {
+        return ['error' => 'Subdomain and new IP address are required.'];
+    }
+    $response = porkbun_apiCall($params, 'domain/updateGlue/' . $domain . '/' . $sub, ['ips' => [$newIp]]);
+    if (isset($response['status']) && $response['status'] === 'SUCCESS') {
+        return ['success' => true];
+    }
+    return ['error' => (string) ($response['message'] ?? 'Failed to modify Porkbun glue record.')];
+}
+
+function porkbun_DeleteNameserver($params)
+{
+    $domain = (string) ($params['domain'] ?? '');
+    $sub = porkbun_extractSubdomain((string) ($params['nameserver'] ?? ''), $domain);
+    if ($sub === '') {
+        return ['error' => 'Subdomain is required to delete Glue Record.'];
+    }
+    $response = porkbun_apiCall($params, 'domain/deleteGlue/' . $domain . '/' . $sub);
+    if (isset($response['status']) && $response['status'] === 'SUCCESS') {
+        return ['success' => true];
+    }
+    return ['error' => (string) ($response['message'] ?? 'Failed to delete Porkbun glue record.')];
+}
+
+function porkbun_GetEmailForwarding($params)
+{
+    $domain = (string) ($params['domain'] ?? '');
+    $response = porkbun_apiCall($params, 'email/getForwards/' . $domain);
+    if (isset($response['status']) && $response['status'] === 'SUCCESS') {
+        $list = $response['forwards'] ?? $response['records'] ?? [];
+        $out = [];
+        foreach ((array) $list as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $prefix = (string) ($row['prefix'] ?? $row['mailbox'] ?? '');
+            if ($prefix === '' && !empty($row['address'])) {
+                $prefix = explode('@', (string) $row['address'], 2)[0];
+            }
+            $target = (string) ($row['forwardTo'] ?? $row['forwardto'] ?? $row['destination'] ?? '');
+            if ($prefix !== '' || $target !== '') {
+                $out[] = ['prefix' => $prefix, 'forwardto' => $target];
+            }
+        }
+        return $out;
+    }
+    return ['error' => (string) ($response['message'] ?? 'Failed to retrieve Porkbun email forwards.')];
+}
+
+function porkbun_SaveEmailForwarding($params)
+{
+    $domain = (string) ($params['domain'] ?? '');
+    $existingRes = porkbun_GetEmailForwarding($params);
+    if (isset($existingRes['error'])) {
+        return $existingRes;
+    }
+    $existingMap = [];
+    foreach ($existingRes as $er) {
+        if (!empty($er['prefix'])) {
+            $existingMap[strtolower((string) $er['prefix'])] = (string) ($er['forwardto'] ?? '');
+        }
+    }
+
+    $prefixes = (array) ($params['prefix'] ?? []);
+    $targets  = (array) ($params['forwardto'] ?? []);
+    $desired  = [];
+    foreach ($prefixes as $idx => $p) {
+        $pClean = strtolower(trim((string) $p));
+        $tClean = trim((string) ($targets[$idx] ?? ''));
+        if ($pClean !== '' && $tClean !== '') {
+            $desired[$pClean] = $tClean;
+        }
+    }
+
+    foreach ($existingMap as $oldPrefix => $oldTarget) {
+        if (!isset($desired[$oldPrefix]) || $desired[$oldPrefix] !== $oldTarget) {
+            porkbun_apiCall($params, 'email/deleteForward/' . $domain, ['prefix' => $oldPrefix]);
+        }
+    }
+    foreach ($desired as $newPrefix => $newTarget) {
+        if (!isset($existingMap[$newPrefix]) || $existingMap[$newPrefix] !== $newTarget) {
+            $addRes = porkbun_apiCall($params, 'email/addForward/' . $domain, [
+                'prefix'            => $newPrefix,
+                'forwardTo'         => $newTarget,
+                'confirmDnsChanges' => true,
+            ]);
+            if (($addRes['status'] ?? '') === 'ERROR') {
+                return ['error' => (string) ($addRes['message'] ?? 'Failed adding Porkbun email forward.')];
+            }
+        }
+    }
+    return ['success' => true];
+}
+

@@ -258,9 +258,12 @@ if (!empty($caps['ContactDetails'])) {
   <div class="card">
     <div class="card-header fw-semibold">WHOIS Contact Information</div>
     <div class="card-body">
+      <div class="alert alert-warning py-2 small">
+        <strong>ICANN Verification Notice:</strong> Changing Registrant First/Last Name, Organization, or Email triggers a mandatory confirmation email from <?= e($regName) ?>. Failing to confirm within 15 days will temporarily suspend/lock the domain.
+      </div>
       <?php if ($contactError !== ''): ?><div class="alert alert-warning py-2 small"><?= e($contactError) ?></div><?php endif; ?>
       <?php if (!empty($contactDetails)): ?>
-        <form method="post" action="<?= e(app_url("client/domains/{$id}")) ?>">
+        <form method="post" action="<?= e(app_url("client/domains/{$id}")) ?>" onsubmit="return confirm('Updating WHOIS Registrant details triggers an ICANN confirmation email from the registrar. Continue?');">
           <?= \App\Core\Csrf::field() ?>
           <input type="hidden" name="action" value="save_contacts">
           <input type="hidden" name="tab" value="contacts">

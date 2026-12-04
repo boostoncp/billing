@@ -140,7 +140,7 @@ final class SetupController
             'enable_language_menu', 'phone_cc_input',
             'enable_tos', 'allow_order_notes', 'block_existing_domains', 'only_auto_provision_existing', 'enable_cart_recommendations',
             'allow_domain_register', 'allow_domain_transfer', 'allow_own_domain', 'allow_idn_domains',
-            'auto_renew_on_payment', 'domain_sync_enabled', 'domain_sync_next_due',
+            'auto_renew_on_payment', 'domain_sync_enabled', 'domain_sync_next_due', 'allow_client_whois_edit',
             'ticket_client_only', 'show_closed_tickets', 'kb_suggest_on_ticket', 'ticket_rating_enabled', 'ticket_email_all_replies',
             'continuous_invoice_gen', 'sequential_paid_numbering', 'enable_invoice_tax',
             'credit_enabled', 'credit_require_active_order',

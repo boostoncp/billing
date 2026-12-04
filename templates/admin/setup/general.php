@@ -293,6 +293,13 @@ $activeTab = $activeTab ?? 'general';
                 <span class="form-check-label">Sync Next Due Date with Registrar Expiry</span>
               </label>
             </div>
+            <div class="col-md-12 pt-1">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="allow_client_whois_edit" value="1" class="form-check-input" <?= $isOn('allow_client_whois_edit', '0') ? 'checked' : '' ?>>
+                <span class="form-check-label fw-medium">Allow Clients to Edit WHOIS Contacts in Client Area</span>
+              </label>
+              <div class="form-text">Off by default for domain safety: changing WHOIS Registrant details triggers ICANN email verification at registrars (e.g. Namecheap) and suspends the domain if unconfirmed.</div>
+            </div>
           </div>
         </div>
 
