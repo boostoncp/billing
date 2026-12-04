@@ -9,7 +9,7 @@ namespace Illuminate\Database\Capsule {
 use App\Core\Database;
 
 if (!class_exists(Manager::class)) {
-    final class Manager
+    class Manager
     {
         public static function table(string $table): QueryShim
         {
