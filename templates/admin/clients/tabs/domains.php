@@ -4,12 +4,14 @@ $domains    = $tabData['domains'] ?? [];
 $selDom     = $tabData['selectedDomain'] ?? null;
 $registrars = $tabData['registrars'] ?? ['manual', 'resellerclub'];
 $eppCode    = $tabData['eppCode'] ?? null;
+$nsLive     = !empty($tabData['nsLive']);
+$nsError    = (string) ($tabData['nsError'] ?? '');
 ?>
 <div class="row g-3 mb-3">
   <div class="col-lg-8">
     <?php if ($selDom): $did = (int) $selDom['id']; ?>
       <div class="card">
-        <div class="card-header d-flex justify-content-between align-items-center">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
           <div class="d-flex align-items-center gap-2">
             <span class="fw-semibold">Domain:</span>
             <select class="form-select form-select-sm" style="width:auto;" onchange="if(this.value) location.href=this.value;">
@@ -19,10 +21,19 @@ $eppCode    = $tabData['eppCode'] ?? null;
                 </option>
               <?php endforeach; ?>
             </select>
+            <?php if ($nsLive): ?>
+              <span class="badge text-bg-success-subtle text-success border border-success-subtle">Live from <?= e(ucfirst($selDom['registrar'])) ?></span>
+            <?php endif; ?>
           </div>
-          <a href="<?= e(admin_url("clients/{$cid}?tab=domains&domain_id={$did}&epp=1")) ?>" class="btn btn-sm btn-outline-secondary">Get EPP Code</a>
+          <div class="d-flex gap-2">
+            <a href="<?= e(admin_url("clients/{$cid}?tab=domains&domain_id={$did}")) ?>" class="btn btn-sm btn-outline-primary">Sync Registrar NS</a>
+            <a href="<?= e(admin_url("clients/{$cid}?tab=domains&domain_id={$did}&epp=1")) ?>" class="btn btn-sm btn-outline-secondary">Get EPP Code</a>
+          </div>
         </div>
         <div class="card-body">
+          <?php if ($nsError !== ''): ?>
+            <div class="alert alert-warning py-2 small">Registrar Sync Warning (<?= e(ucfirst($selDom['registrar'] ?: 'manual')) ?>): <?= e($nsError) ?></div>
+          <?php endif; ?>
           <?php if ($eppCode !== null): ?>
             <div class="alert alert-info py-2 small">EPP / Auth Code: <code><?= e((string) $eppCode) ?></code></div>
           <?php endif; ?>
@@ -56,11 +67,14 @@ $eppCode    = $tabData['eppCode'] ?? null;
               <?php for ($n = 1; $n <= 4; $n++): $nk = "ns{$n}"; ?>
                 <div class="col-md-6"><label class="form-label">Nameserver <?= $n ?></label><input type="text" name="<?= $nk ?>" class="form-control form-control-sm" value="<?= e($selDom[$nk] ?? '') ?>" placeholder="ns<?= $n ?>.example.com"></div>
               <?php endfor; ?>
-              <div class="col-md-6">
+              <div class="col-md-4">
                 <label class="form-check"><input type="checkbox" name="registrar_lock" class="form-check-input" <?= !empty($selDom['registrar_lock']) ? 'checked' : '' ?>><span class="form-check-label">Registrar Lock Enabled</span></label>
               </div>
-              <div class="col-md-6">
-                <label class="form-check"><input type="checkbox" name="do_not_renew" class="form-check-input" <?= !empty($selDom['do_not_renew']) ? 'checked' : '' ?>><span class="form-check-label">Disable Auto-Renew (Do Not Renew)</span></label>
+              <div class="col-md-4">
+                <label class="form-check"><input type="checkbox" name="do_not_renew" class="form-check-input" <?= !empty($selDom['do_not_renew']) ? 'checked' : '' ?>><span class="form-check-label">Disable Auto-Renew</span></label>
+              </div>
+              <div class="col-md-4">
+                <label class="form-check"><input type="checkbox" name="sync_to_registrar" value="1" class="form-check-input" checked><span class="form-check-label">Push NS &amp; Lock to Registrar</span></label>
               </div>
             </div>
             <div class="mt-3 d-flex justify-content-between">

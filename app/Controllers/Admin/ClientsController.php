@@ -301,14 +301,54 @@ final class ClientsController
                     $selDomain = $domains[0];
                 }
                 $epp = null;
-                if ($selDomain && isset($_GET['epp'])) {
-                    $eppRes = ModuleLoader::runRegistrarAction($selDomain, 'GetEPPCode');
-                    $epp = $eppRes['data']['eppcode'] ?? ($eppRes['error'] ?? null);
+                $nsLive = false;
+                $nsError = '';
+                if ($selDomain) {
+                    $regSlug = preg_replace('/[^a-z0-9_]/i', '', (string) ($selDomain['registrar'] ?? 'manual'));
+                    if ($regSlug !== '' && !in_array($regSlug, ['manual', 'email'], true)) {
+                        $nsRes = ModuleLoader::runRegistrarAction($selDomain, 'GetNameservers');
+                        if (!empty($nsRes['ok']) && is_array($nsRes['data'])) {
+                            $changed = false;
+                            for ($ni = 1; $ni <= 4; $ni++) {
+                                $nk = "ns{$ni}";
+                                $val = trim((string) ($nsRes['data'][$nk] ?? ''));
+                                if ($val !== '') {
+                                    $selDomain[$nk] = $val;
+                                    $nsLive = true;
+                                    $changed = true;
+                                }
+                            }
+                            if ($changed) {
+                                Database::execute(
+                                    'UPDATE domains SET ns1=:n1, ns2=:n2, ns3=:n3, ns4=:n4 WHERE id=:id',
+                                    [
+                                        'n1' => (string) ($selDomain['ns1'] ?? ''),
+                                        'n2' => (string) ($selDomain['ns2'] ?? ''),
+                                        'n3' => (string) ($selDomain['ns3'] ?? ''),
+                                        'n4' => (string) ($selDomain['ns4'] ?? ''),
+                                        'id' => (int) $selDomain['id'],
+                                    ]
+                                );
+                            }
+                        } elseif (!empty($nsRes['error'])) {
+                            $nsError = (string) $nsRes['error'];
+                        }
+                        $lockRes = ModuleLoader::runRegistrarAction($selDomain, 'GetRegistrarLock');
+                        if (!empty($lockRes['ok']) && isset($lockRes['data']['locked'])) {
+                            $selDomain['registrar_lock'] = $lockRes['data']['locked'] ? 1 : 0;
+                        }
+                    }
+                    if (isset($_GET['epp'])) {
+                        $eppRes = ModuleLoader::runRegistrarAction($selDomain, 'GetEPPCode');
+                        $epp = $eppRes['data']['eppcode'] ?? ($eppRes['error'] ?? null);
+                    }
                 }
                 $tabData['domains']        = $domains;
                 $tabData['selectedDomain'] = $selDomain;
                 $tabData['registrars']     = ModuleLoader::listRegistrarModules();
                 $tabData['eppCode']        = $epp;
+                $tabData['nsLive']         = $nsLive;
+                $tabData['nsError']        = $nsError;
                 break;
             case 'billable':
                 $tabData['billable'] = Database::fetchAll('SELECT * FROM billable_items WHERE client_id = :cid ORDER BY id DESC', ['cid' => $clientId]);
@@ -698,29 +738,53 @@ final class ClientsController
             redirect(admin_url("clients/{$clientId}?tab=domains"));
         } elseif ($action === 'save_domain') {
             $did = (int) ($_POST['domain_id'] ?? 0);
-            $st = in_array($_POST['status'] ?? 'Active', ['Pending', 'Active', 'Expired', 'Transferred Away', 'Cancelled', 'Fraud'], true) ? (string) $_POST['status'] : 'Active';
+            $st  = in_array($_POST['status'] ?? 'Active', ['Pending', 'Active', 'Expired', 'Transferred Away', 'Cancelled', 'Fraud'], true) ? (string) $_POST['status'] : 'Active';
+            $domName = strtolower(trim((string) ($_POST['domain'] ?? '')));
+            $regSlug = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['registrar'] ?? 'manual')) ?: 'manual';
+            $ns1 = trim((string) ($_POST['ns1'] ?? ''));
+            $ns2 = trim((string) ($_POST['ns2'] ?? ''));
+            $ns3 = trim((string) ($_POST['ns3'] ?? ''));
+            $ns4 = trim((string) ($_POST['ns4'] ?? ''));
+            $lk  = isset($_POST['registrar_lock']) ? 1 : 0;
+
             Database::execute(
                 'UPDATE domains SET domain=:dom, registrar=:reg, registration_period=:per, recurring_amount=:amt, registration_date=:rd, expiry_date=:ed, next_due_date=:nd, status=:st, ns1=:n1, ns2=:n2, ns3=:n3, ns4=:n4, registrar_lock=:lk, do_not_renew=:dnr WHERE id=:id AND client_id=:cid',
                 [
-                    'dom' => strtolower(trim((string) ($_POST['domain'] ?? ''))),
-                    'reg' => preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['registrar'] ?? 'manual')) ?: 'manual',
+                    'dom' => $domName,
+                    'reg' => $regSlug,
                     'per' => max(1, (int) ($_POST['registration_period'] ?? 1)),
                     'amt' => (float) ($_POST['recurring_amount'] ?? 0),
                     'rd'  => trim((string) ($_POST['registration_date'] ?? '')) ?: null,
                     'ed'  => trim((string) ($_POST['expiry_date'] ?? '')) ?: null,
                     'nd'  => trim((string) ($_POST['next_due_date'] ?? '')) ?: null,
                     'st'  => $st,
-                    'n1'  => trim((string) ($_POST['ns1'] ?? '')),
-                    'n2'  => trim((string) ($_POST['ns2'] ?? '')),
-                    'n3'  => trim((string) ($_POST['ns3'] ?? '')),
-                    'n4'  => trim((string) ($_POST['ns4'] ?? '')),
-                    'lk'  => isset($_POST['registrar_lock']) ? 1 : 0,
+                    'n1'  => $ns1,
+                    'n2'  => $ns2,
+                    'n3'  => $ns3,
+                    'n4'  => $ns4,
+                    'lk'  => $lk,
                     'dnr' => isset($_POST['do_not_renew']) ? 1 : 0,
                     'id'  => $did,
                     'cid' => $clientId,
                 ]
             );
-            flash('success', "Domain #{$did} saved.");
+            $msg = "Domain #{$did} saved.";
+            if (!empty($_POST['sync_to_registrar']) && !in_array($regSlug, ['manual', 'email'], true) && $ns1 !== '' && $ns2 !== '') {
+                $domRow = Database::fetchOne('SELECT * FROM domains WHERE id = :id LIMIT 1', ['id' => $did]);
+                if ($domRow) {
+                    $nsPush = ModuleLoader::runRegistrarAction($domRow, 'SaveNameservers', ['ns1' => $ns1, 'ns2' => $ns2, 'ns3' => $ns3, 'ns4' => $ns4]);
+                    $lkPush = ModuleLoader::runRegistrarAction($domRow, 'SaveRegistrarLock', ['lock' => (bool) $lk]);
+                    if (!empty($nsPush['ok']) && !empty($lkPush['ok'])) {
+                        $msg .= ' Pushed Nameservers & Lock to ' . ucfirst($regSlug) . '.';
+                    } else {
+                        $errTxt = $nsPush['error'] ?: ($lkPush['error'] ?: '');
+                        if ($errTxt !== '') {
+                            flash('error', ucfirst($regSlug) . ' API note: ' . $errTxt);
+                        }
+                    }
+                }
+            }
+            flash('success', $msg);
             redirect(admin_url("clients/{$clientId}?tab=domains&domain_id={$did}"));
         } elseif ($action === 'delete_domain') {
             $did = (int) ($_POST['domain_id'] ?? 0);

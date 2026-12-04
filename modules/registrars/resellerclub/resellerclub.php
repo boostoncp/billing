@@ -10,6 +10,14 @@ function resellerclub_MetaData(): array
     return ['DisplayName' => 'ResellerClub', 'APIVersion' => '1.0'];
 }
 
+function resellerclub_getConfigArray(): array
+{
+    return [
+        'reseller_id' => ['FriendlyName' => 'Reseller ID', 'Type' => 'text', 'Description' => 'Your LogicBoxes / ResellerClub Reseller ID'],
+        'api_key'     => ['FriendlyName' => 'API Key', 'Type' => 'password', 'Description' => 'Your ResellerClub API Key'],
+    ];
+}
+
 function resellerclub_RegisterDomain(array $params): array
 {
     return resellerclub_call($params, '/api/domains/register.json', [

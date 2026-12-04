@@ -148,6 +148,7 @@ $router->post('/admin/setup/gateways/toggle', [SetupController::class, 'toggleGa
 $router->post('/admin/setup/gateways/config', [SetupController::class, 'saveGatewayConfig']);
 $router->get('/admin/setup/registrars', [SetupController::class, 'registrars']);
 $router->post('/admin/setup/registrars/config', [SetupController::class, 'saveRegistrarConfig']);
+$router->post('/admin/setup/registrars/test', [SetupController::class, 'testRegistrarConfig']);
 
 $router->get('/admin/search', [SearchController::class, 'index']);
 

@@ -924,6 +924,18 @@ final class SetupController
         redirect(admin_url('setup/registrars'));
     }
 
+    public function testRegistrarConfig(): void
+    {
+        Auth::requireAdmin();
+        $module = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['module'] ?? ''));
+        $fields = is_array($_POST['cfg'] ?? null) ? $_POST['cfg'] : [];
+        if ($module === '') {
+            json_response(['ok' => false, 'message' => 'Missing registrar module name.']);
+        }
+        $res = ModuleLoader::testRegistrarConnection($module, $fields);
+        json_response($res);
+    }
+
     public function saveGatewayConfig(): void
     {
         Auth::requireAdmin();

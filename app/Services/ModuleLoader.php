@@ -427,9 +427,105 @@ final class ModuleLoader
         ], $extra);
 
         $res = $fn($params);
+        if ($action === 'GetRegistrarLock' && is_string($res)) {
+            return ['ok' => true, 'data' => ['locked' => ($res === 'locked')], 'error' => ''];
+        }
         return is_array($res)
             ? ['ok' => empty($res['error']), 'data' => $res, 'error' => (string) ($res['error'] ?? '')]
             : ['ok' => $res === 'success' || $res === '', 'data' => $res, 'error' => (string) $res];
+    }
+
+    public static function testRegistrarConnection(string $slug, array $overridePosted = []): array
+    {
+        $slug = preg_replace('/[^a-z0-9_]/i', '', $slug);
+        if ($slug === '' || in_array($slug, ['manual', 'email'], true)) {
+            return ['ok' => true, 'message' => ucfirst($slug ?: 'manual') . ' is a built-in module and requires no API credentials.'];
+        }
+        $file = base_path("modules/registrars/{$slug}/{$slug}.php");
+        if (!WhmcsBridge::includeModule($file)) {
+            return ['ok' => false, 'message' => "Registrar module '{$slug}' not found."];
+        }
+        if (!empty($overridePosted)) {
+            self::saveRegistrarSettings($slug, $overridePosted);
+        }
+        $cfg = self::getRegistrarSettings($slug);
+
+        try {
+            if ($slug === 'porkbun') {
+                if (empty($cfg['apikey']) || empty($cfg['secretapikey'])) {
+                    return ['ok' => false, 'message' => 'Porkbun API Key and Secret API Key are required.'];
+                }
+                if (!function_exists('porkbun_apiCall')) {
+                    return ['ok' => false, 'message' => 'porkbun_apiCall() not found.'];
+                }
+                $res = porkbun_apiCall($cfg, 'ping');
+                if (($res['status'] ?? '') === 'SUCCESS') {
+                    return ['ok' => true, 'message' => 'Connected to Porkbun API! Server IP: ' . ($res['yourIp'] ?? 'Verified')];
+                }
+                return ['ok' => false, 'message' => (string) ($res['message'] ?? 'Porkbun connection failed.')];
+            }
+
+            if ($slug === 'namecheap') {
+                $apiFile = base_path('modules/registrars/namecheap/namecheapapi.php');
+                if (is_file($apiFile)) {
+                    require_once $apiFile;
+                }
+                $testMode = !empty($cfg['TestMode']);
+                $user = $testMode ? (string) ($cfg['SandboxUsername'] ?? '') : (string) ($cfg['Username'] ?? '');
+                $key  = $testMode ? (string) ($cfg['SandboxPassword'] ?? '') : (string) ($cfg['Password'] ?? '');
+                if ($user === '' || $key === '') {
+                    return ['ok' => false, 'message' => $testMode ? 'Namecheap Sandbox Username & Sandbox API Key are required.' : 'Namecheap Username & API Key are required.'];
+                }
+                if (!class_exists('NamecheapRegistrarApi')) {
+                    return ['ok' => false, 'message' => 'NamecheapRegistrarApi class not loaded.'];
+                }
+                $api = new \NamecheapRegistrarApi($user, $key, $testMode, !empty($cfg['DebugMode']));
+                $raw = $api->request('namecheap.users.getBalances', []);
+                $parsed = $api->parseResponse($raw);
+                $bal = $parsed['UserGetBalancesResult']['@attributes'] ?? [];
+                $cur = (string) ($bal['Currency'] ?? 'USD');
+                $avail = (string) ($bal['AvailableBalance'] ?? $bal['AccountBalance'] ?? '0.00');
+                return ['ok' => true, 'message' => ($testMode ? '[Sandbox] ' : '') . "Connected to Namecheap API! Available Balance: {$avail} {$cur}"];
+            }
+
+            if ($slug === 'namesilo') {
+                $testMode = !empty($cfg['Test_Mode']);
+                $key = $testMode ? (string) ($cfg['Sandbox_API_Key'] ?? '') : (string) ($cfg['Live_API_Key'] ?? '');
+                if ($key === '') {
+                    return ['ok' => false, 'message' => $testMode ? 'NameSilo Sandbox API Key is required.' : 'NameSilo Live API Key is required.'];
+                }
+                $base = $testMode ? 'https://sandbox.namesilo.com' : 'https://www.namesilo.com';
+                $url  = $base . '/api/getAccountBalance?version=1&type=xml&key=' . urlencode($key);
+                $ch = curl_init($url);
+                curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15]);
+                $raw = curl_exec($ch);
+                $err = curl_error($ch);
+                curl_close($ch);
+                if (!is_string($raw) || $raw === '') {
+                    return ['ok' => false, 'message' => 'NameSilo connection failed: ' . ($err ?: 'Empty response')];
+                }
+                $xml = @simplexml_load_string($raw);
+                $code = (string) ($xml->reply->code ?? '');
+                if ($code === '300') {
+                    return ['ok' => true, 'message' => 'Connected to NameSilo API! Balance: $' . (string) ($xml->reply->balance ?? '0.00')];
+                }
+                return ['ok' => false, 'message' => 'NameSilo API error: ' . (string) ($xml->reply->detail ?? 'Invalid response')];
+            }
+
+            if ($slug === 'resellerclub') {
+                if (empty($cfg['reseller_id']) || empty($cfg['api_key'])) {
+                    return ['ok' => false, 'message' => 'ResellerClub Reseller ID and API Key are required.'];
+                }
+                $res = resellerclub_call($cfg, '/api/resellers/details.json', []);
+                return !empty($res['success'])
+                    ? ['ok' => true, 'message' => 'Connected to ResellerClub API!']
+                    : ['ok' => false, 'message' => (string) ($res['error'] ?? 'ResellerClub API failed.')];
+            }
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'message' => $e->getMessage()];
+        }
+
+        return ['ok' => true, 'message' => ucfirst($slug) . ' settings saved cleanly.'];
     }
 
     private static function scanModules(string $relDir): array
