@@ -53,7 +53,11 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('billing/invoices/new')) ?>">New Invoice</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('billing/quotes/new')) ?>">New Quote</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('support/tickets/open')) ?>">New Ticket</a></li>
-            </ul>
+              <!-- Help -->
+          <li class="nav-item">
+            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
+          </li>
+        </ul>
           </li>
 
           <!-- Clients -->
@@ -69,7 +73,11 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('domains')) ?>">Domain Registrations</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('cancellations')) ?>">Cancellation Requests</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('affiliates')) ?>">Manage Affiliates</a></li>
-            </ul>
+              <!-- Help -->
+          <li class="nav-item">
+            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
+          </li>
+        </ul>
           </li>
 
           <!-- Orders -->
@@ -83,7 +91,11 @@
               <li><a class="dropdown-item ps-4" href="<?= e(admin_url('orders?status=Cancelled')) ?>">- Cancelled Orders</a></li>
               <li><hr class="dropdown-divider"></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('orders/add')) ?>">Add New Order</a></li>
-            </ul>
+              <!-- Help -->
+          <li class="nav-item">
+            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
+          </li>
+        </ul>
           </li>
 
           <!-- Billing -->
@@ -96,7 +108,11 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('billing/quotes')) ?>">Quotes</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('billing/disputes')) ?>">Disputes</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('billing/gateway-log')) ?>">Gateway Log</a></li>
-            </ul>
+              <!-- Help -->
+          <li class="nav-item">
+            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
+          </li>
+        </ul>
           </li>
 
           <!-- Support -->
@@ -111,7 +127,11 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('support/downloads')) ?>">Downloads</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('support/kb')) ?>">Knowledgebase</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('support/network-issues')) ?>">Network Issues</a></li>
-            </ul>
+              <!-- Help -->
+          <li class="nav-item">
+            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
+          </li>
+        </ul>
           </li>
 
           <!-- Reports -->
@@ -124,7 +144,11 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('reports?report=annual_income_report')) ?>">Annual Income Report</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('reports?report=new_customers')) ?>">New Customers</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('reports?report=pdf_batch')) ?>">Batch Invoice PDF Export</a></li>
-            </ul>
+              <!-- Help -->
+          <li class="nav-item">
+            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
+          </li>
+        </ul>
           </li>
 
           <!-- Utilities -->
@@ -140,11 +164,16 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('utilities/whois')) ?>">WHOIS Lookup</a></li>
               <li><hr class="dropdown-divider"></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('utilities/database')) ?>">Database Status</a></li>
+              <li><a class="dropdown-item" href="<?= e(admin_url('utilities/update')) ?>">Update Booston Billing</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('utilities/cleanup')) ?>">System Cleanup</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('utilities/phpinfo')) ?>">PHP Info</a></li>
               <li><hr class="dropdown-divider"></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('utilities/whmcs-migrator')) ?>">1-Click WHMCS Migrator</a></li>
-            </ul>
+              <!-- Help -->
+          <li class="nav-item">
+            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
+          </li>
+        </ul>
           </li>
 
           <!-- Addons -->
@@ -153,12 +182,23 @@
             <ul class="dropdown-menu">
               <li><a class="dropdown-item" href="<?= e(admin_url('addons')) ?>">Manage Addons</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('setup/addons')) ?>">Addon Modules</a></li>
-            </ul>
+              <!-- Help -->
+          <li class="nav-item">
+            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
+          </li>
+        </ul>
+          </li>
+          <!-- Help -->
+          <li class="nav-item">
+            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
           </li>
         </ul>
 
         <!-- Right WHMCS Utility Icons -->
         <ul class="navbar-nav flex-row flex-wrap align-items-center justify-content-start justify-content-lg-end gap-2 mt-2 mt-lg-0 pt-2 pt-lg-0 bb-nav-utility">
+          <li class="nav-item">
+            <a class="nav-link" href="<?= e(admin_url('search')) ?>" title="Quick Search"><i class="bi bi-search"></i></a>
+          </li>
           <li class="nav-item">
             <button type="button" id="bb-theme-toggle" class="nav-link border-0 bg-transparent" title="Toggle Light/Dark Mode">
               <span id="bb-theme-icon">🌙</span>
@@ -178,11 +218,18 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('orders?status=Pending')) ?>"><?= (int) ($stats['pending_orders'] ?? 0) ?> Pending Orders</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('billing/invoices?status=Overdue')) ?>"><?= (int) ($stats['overdue_invoices'] ?? 0) ?> Overdue Invoices</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('support/tickets')) ?>"><?= (int) ($stats['tickets_waiting'] ?? 0) ?> Ticket(s) Awaiting Reply</a></li>
-            </ul>
+              <!-- Help -->
+          <li class="nav-item">
+            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
+          </li>
+        </ul>
           </li>
 
           <li class="nav-item">
             <a class="nav-link" href="<?= e(admin_url('utilities/automation')) ?>" title="Automation Status"><i class="bi bi-gear-wide-connected"></i></a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link text-warning" href="<?= e(admin_url('utilities/update')) ?>" title="Update Booston Billing"><i class="bi bi-download"></i></a>
           </li>
 
           <!-- Configuration / System Settings (Wrench) -->
@@ -195,7 +242,11 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('setup/admins')) ?>">Manage Admins</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('setup/health')) ?>">System Health</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('utilities/activity-log')) ?>">System Logs</a></li>
-            </ul>
+              <!-- Help -->
+          <li class="nav-item">
+            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
+          </li>
+        </ul>
           </li>
 
           <!-- Account -->
@@ -213,7 +264,15 @@
                   <button type="submit" class="dropdown-item text-danger">Logout</button>
                 </form>
               </li>
-            </ul>
+              <!-- Help -->
+          <li class="nav-item">
+            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
+          </li>
+        </ul>
+          </li>
+          <!-- Help -->
+          <li class="nav-item">
+            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
           </li>
         </ul>
       </div>
