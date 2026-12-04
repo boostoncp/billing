@@ -16,11 +16,13 @@ ob_start();
 <div class="row g-3" id="bb-gw-grid">
   <?php foreach (($gateways ?? []) as $gw): ?>
     <?php
-      $id = $gw['id'];
+      $id = (string) ($gw['id'] ?? '');
       $isActive = (($activeMap[$id]['active'] ?? '0') === '1');
-      $fields = $schemaFields[$id] ?? [];
-      $vals   = $decValues[$id] ?? [];
-      $isConfigured = !empty(array_filter($vals, static fn($x) => (string) $x !== ''));
+      $fields = is_array($schemaFields[$id] ?? null) ? $schemaFields[$id] : [];
+      $vals   = is_array($decValues[$id] ?? null) ? $decValues[$id] : [];
+      $credVals = $vals;
+      unset($credVals['active']);
+      $isConfigured = !empty(array_filter($credVals, static fn($x) => is_scalar($x) && trim((string) $x) !== ''));
       $feeSample = function_exists('gateway_fee_for') ? gateway_fee_for($id, 100.0) : ['enabled' => false, 'fee' => 0.0];
     ?>
     <div class="col-md-6 bb-gw-card" data-gw-search="<?= e(strtolower($id . ' ' . $gw['name'] . ' ' . $gw['desc'])) ?>">

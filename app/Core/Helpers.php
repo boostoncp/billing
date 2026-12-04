@@ -176,28 +176,33 @@ if (!function_exists('format_price')) {
 if (!function_exists('gateway_fee_for')) {
     function gateway_fee_for(string $gateway, float $amount): array
     {
-        $gw = preg_replace('/[^a-z0-9_]/i', '', strtolower($gateway));
-        if ($gw === '' || $amount <= 0 || !\App\Services\ModuleLoader::isAddonActive('gateway_fees')) {
+        try {
+            $gw = preg_replace('/[^a-z0-9_]/i', '', strtolower($gateway));
+            if ($gw === '' || $amount <= 0 || !\App\Services\ModuleLoader::isAddonActive('gateway_fees')) {
+                return ['enabled' => false, 'fee' => 0.0, 'label' => ''];
+            }
+            $file = base_path('modules/addons/gateway_fees/gateway_fees.php');
+            \App\Core\WhmcsBridge::includeModule($file);
+            $cfg = \App\Services\ModuleLoader::getAddonSettings('gateway_fees');
+            if (empty($cfg['auto_apply'])) {
+                return ['enabled' => false, 'fee' => 0.0, 'label' => ''];
+            }
+            $rawRules = (string) ($cfg['gateway_rules'] ?? '');
+            $rules = function_exists('gateway_fees_parse_rules') ? gateway_fees_parse_rules($rawRules) : [];
+            if (!isset($rules[$gw])) {
+                return ['enabled' => false, 'fee' => 0.0, 'label' => ''];
+            }
+            $r = $rules[$gw];
+            $fee = round($amount * ((float) ($r['percent'] ?? 0) / 100) + (float) ($r['fixed'] ?? 0), 2);
+            return [
+                'enabled' => $fee > 0,
+                'fee'     => $fee,
+                'label'   => trim((string) ($cfg['fee_label'] ?? 'Payment Gateway Processing Fee')) ?: 'Payment Gateway Processing Fee',
+            ];
+        } catch (\Throwable $e) {
+            error_log('gateway_fee_for error: ' . $e->getMessage());
             return ['enabled' => false, 'fee' => 0.0, 'label' => ''];
         }
-        $file = base_path('modules/addons/gateway_fees/gateway_fees.php');
-        \App\Core\WhmcsBridge::includeModule($file);
-        $cfg = \App\Services\ModuleLoader::getAddonSettings('gateway_fees');
-        if (empty($cfg['auto_apply'])) {
-            return ['enabled' => false, 'fee' => 0.0, 'label' => ''];
-        }
-        $rawRules = (string) ($cfg['gateway_rules'] ?? '');
-        $rules = function_exists('gateway_fees_parse_rules') ? gateway_fees_parse_rules($rawRules) : [];
-        if (!isset($rules[$gw])) {
-            return ['enabled' => false, 'fee' => 0.0, 'label' => ''];
-        }
-        $r = $rules[$gw];
-        $fee = round($amount * ((float) $r['percent'] / 100) + (float) $r['fixed'], 2);
-        return [
-            'enabled' => $fee > 0,
-            'fee'     => $fee,
-            'label'   => trim((string) ($cfg['fee_label'] ?? 'Payment Gateway Processing Fee')) ?: 'Payment Gateway Processing Fee',
-        ];
     }
 }
 
