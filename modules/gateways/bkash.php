@@ -103,7 +103,6 @@ function bkash_verify(array $payload, array $cfg = []): bool
     if ($token === '') {
         return false;
     }
-    }
     $exec = bkash_http($base . '/tokenized/checkout/execute', ['paymentID' => $paymentID], [
         'Authorization: ' . $token,
         'X-APP-Key: ' . $cfg['app_key'],
