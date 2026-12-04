@@ -117,6 +117,49 @@ body {
   border-right: none;
 }
 
+/* WHMCS-style vertical "Open Sidebar" handle when collapsed */
+.bb-sidebar-opener {
+  display: none;
+  position: fixed;
+  left: 0;
+  top: 120px;
+  z-index: 1020;
+  background-color: var(--bb-text-muted);
+  color: #ffffff;
+  border: none;
+  border-radius: 0 6px 6px 0;
+  padding: 10px 5px;
+  font-size: 11px;
+  font-weight: 500;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  cursor: pointer;
+  letter-spacing: 0.03em;
+  transition: background-color 0.15s ease;
+}
+
+.bb-sidebar-opener:hover {
+  background-color: var(--bb-primary);
+}
+
+@media (min-width: 992px) {
+  .bb-sidebar.collapsed + .bb-sidebar-opener {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+}
+
+.bg-success-lt {
+  background-color: rgba(25, 135, 84, 0.12) !important;
+  color: #198754 !important;
+}
+
+[data-bs-theme="dark"] .bg-success-lt {
+  background-color: rgba(34, 197, 94, 0.18) !important;
+  color: #4ade80 !important;
+}
+
 .bb-sidebar-section {
   margin-bottom: 1.15rem;
   padding-bottom: 1rem;

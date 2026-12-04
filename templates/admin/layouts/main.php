@@ -288,6 +288,11 @@
       </div>
     </aside>
 
+    <!-- WHMCS-style vertical Open Sidebar handle -->
+    <button type="button" id="bb-sidebar-opener" class="bb-sidebar-opener" title="Open Sidebar">
+      Open Sidebar
+    </button>
+
     <!-- Main Page Content -->
     <main class="bb-main">
       <?= $content ?>

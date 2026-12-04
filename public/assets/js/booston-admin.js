@@ -26,7 +26,14 @@
 
     const sidebar = document.getElementById('bb-sidebar');
     const collapseBtn = document.getElementById('bb-sidebar-collapse');
+    const openerBtn = document.getElementById('bb-sidebar-opener');
     const mobileBtn = document.getElementById('bb-mobile-sidebar-toggle');
+
+    function setSidebarCollapsed(collapsed) {
+      if (!sidebar) return;
+      sidebar.classList.toggle('collapsed', collapsed);
+      localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0');
+    }
 
     if (sidebar && localStorage.getItem(SIDEBAR_KEY) === '1' && window.innerWidth >= 992) {
       sidebar.classList.add('collapsed');
@@ -35,8 +42,14 @@
     if (collapseBtn && sidebar) {
       collapseBtn.addEventListener('click', function (e) {
         e.preventDefault();
-        sidebar.classList.toggle('collapsed');
-        localStorage.setItem(SIDEBAR_KEY, sidebar.classList.contains('collapsed') ? '1' : '0');
+        setSidebarCollapsed(true);
+      });
+    }
+
+    if (openerBtn && sidebar) {
+      openerBtn.addEventListener('click', function (e) {
+        e.preventDefault();
+        setSidebarCollapsed(false);
       });
     }
 
