@@ -263,12 +263,16 @@ final class BillingController
         } elseif ($action === 'apply_credit') {
             $amt = (float) ($_POST['credit_amount'] ?? 0);
             if ($amt > 0 && $amt <= (float) $invoice['client_credit']) {
-                Database::transaction(static function () use ($id, $invoice, $amt): void {
+                $newTotal = max(0.0, (float) $invoice['total'] - $amt);
+                $status = $newTotal <= 0 ? 'Paid' : $invoice['status'];
+                Database::transaction(static function () use ($id, $invoice, $amt, $newTotal, $status): void {
                     Database::execute('UPDATE clients SET credit = credit - :a WHERE id = :cid', ['a' => $amt, 'cid' => (int) $invoice['client_id']]);
-                    $newTotal = max(0.0, (float) $invoice['total'] - $amt);
-                    $status = $newTotal <= 0 ? 'Paid' : $invoice['status'];
-                    Database::execute('UPDATE invoices SET credit = credit + :a, total = :tot, status = :st WHERE id = :id', ['a' => $amt, 'tot' => $newTotal, 'st' => $status, 'id' => $id]);
+                    Database::execute('UPDATE invoices SET credit = credit + :a, total = :tot, status = :st, date_paid = IF(:st2 = "Paid", NOW(), date_paid) WHERE id = :id', ['a' => $amt, 'tot' => $newTotal, 'st' => $status, 'st2' => $status, 'id' => $id]);
                 });
+                if ($status === 'Paid' && $invoice['status'] !== 'Paid') {
+                    HookEngine::run('InvoicePaid', ['invoice_id' => $id]);
+                    ProvisioningService::provisionPaidInvoice($id);
+                }
                 flash('success', 'Credit applied to invoice.');
             } else {
                 flash('error', 'Insufficient client credit balance.');

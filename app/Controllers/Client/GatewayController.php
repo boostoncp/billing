@@ -20,7 +20,18 @@ final class GatewayController
     {
         $client = Auth::requireClient();
         $id = (int) ($params['id'] ?? 0);
+        if (!\App\Core\Csrf::verify()) {
+            flash('error', 'Session expired. Please try again.');
+            redirect(app_url("client/invoices/{$id}"));
+        }
         $gateway = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['gateway'] ?? 'banktransfer'));
+
+        $activeRows = Database::fetchAll("SELECT module_name FROM module_configs WHERE module_type = 'gateway' AND setting_key = 'active' AND setting_value = '1'");
+        $allowed = !empty($activeRows) ? array_column($activeRows, 'module_name') : ['banktransfer'];
+        if (!in_array($gateway, $allowed, true)) {
+            flash('error', 'Selected payment gateway is not active.');
+            redirect(app_url("client/invoices/{$id}"));
+        }
 
         $invoice = Database::fetchOne(
             'SELECT * FROM invoices WHERE id = :id AND client_id = :cid LIMIT 1',
@@ -144,7 +155,13 @@ final class GatewayController
             $verifyFn = $gateway . '_verify';
             if (function_exists($verifyFn)) {
                 if ($invoiceId > 0 && $transId !== '' && $verifyFn($payload, $gwCfg)) {
-                    addInvoicePayment($invoiceId, $transId, 0, 0, $gateway);
+                    $finalTid = trim((string) ($payload['_verified_trx_id'] ?? $transId));
+                    $dup = Database::fetchColumn('SELECT id FROM transactions WHERE trans_id = :t LIMIT 1', ['t' => $finalTid]);
+                    if ($dup) {
+                        flash('error', 'Duplicate transaction ID detected.');
+                        redirect(app_url("client/invoices/{$invoiceId}"));
+                    }
+                    addInvoicePayment($invoiceId, $finalTid, 0, 0, $gateway);
                     flash('success', 'Payment completed successfully via ' . ucfirst($gateway) . '!');
                     redirect(app_url("client/invoices/{$invoiceId}"));
                 }

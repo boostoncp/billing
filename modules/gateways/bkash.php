@@ -54,6 +54,7 @@ function bkash_link(array $params): string
             if (!empty($createRes['bkashURL'])) {
                 $_SESSION['_bkash_token_' . $params['invoice_id']] = $tokenRes['id_token'];
                 $_SESSION['_bkash_payment_id_' . $params['invoice_id']] = (string) ($createRes['paymentID'] ?? '');
+                $_SESSION['_bkash_amount_' . $params['invoice_id']] = $bdtAmount;
                 if (!headers_sent()) {
                     header('Location: ' . $createRes['bkashURL']);
                     exit;
@@ -78,12 +79,23 @@ function bkash_link(array $params): string
         . '</strong>) and enter your bKash TrxID below (or configure API keys in Gateway Settings for auto-checkout).</div>';
 }
 
-function bkash_verify(array $payload, array $cfg = []): bool
+function bkash_verify(array &$payload, array $cfg = []): bool
 {
-    $paymentID = (string) ($payload['paymentID'] ?? '');
-    $status    = strtolower((string) ($payload['status'] ?? ''));
+    $paymentID = trim((string) ($payload['paymentID'] ?? ''));
+    $status    = strtolower(trim((string) ($payload['status'] ?? '')));
     $invId     = (int) ($payload['invoice_id'] ?? 0);
-    if ($paymentID === '' || $status !== 'success' || empty($cfg['app_key'])) {
+    if ($paymentID === '' || $status !== 'success' || $invId <= 0 || empty($cfg['app_key'])) {
+        return false;
+    }
+
+    // Prevent cross-invoice paymentID replay when session is present
+    $expectedPid = (string) ($_SESSION['_bkash_payment_id_' . $invId] ?? '');
+    if ($expectedPid !== '' && !hash_equals($expectedPid, $paymentID)) {
+        return false;
+    }
+
+    $invRow = \App\Core\Database::fetchOne('SELECT invoice_num, status FROM invoices WHERE id = :id LIMIT 1', ['id' => $invId]);
+    if (!$invRow || ($invRow['status'] ?? '') === 'Paid') {
         return false;
     }
 
@@ -109,7 +121,26 @@ function bkash_verify(array $payload, array $cfg = []): bool
         'Authorization: ' . $token,
         'X-APP-Key: ' . $cfg['app_key'],
     ]);
-    return ($exec['transactionStatus'] ?? '') === 'Completed';
+    if (($exec['transactionStatus'] ?? '') !== 'Completed') {
+        return false;
+    }
+
+    // Verify invoice number & paid amount
+    $invNum = (string) ($invRow['invoice_num'] ?: $invId);
+    if (!empty($exec['merchantInvoiceNumber']) && (string) $exec['merchantInvoiceNumber'] !== $invNum) {
+        return false;
+    }
+    $paidBdt = (float) ($exec['amount'] ?? 0);
+    $expectedBdt = (float) ($_SESSION['_bkash_amount_' . $invId] ?? 0);
+    if ($paidBdt <= 0 || ($expectedBdt > 0 && $paidBdt + 0.50 < $expectedBdt)) {
+        return false;
+    }
+
+    if (!empty($exec['trxID'])) {
+        $payload['_verified_trx_id'] = (string) $exec['trxID'];
+    }
+    unset($_SESSION['_bkash_token_' . $invId], $_SESSION['_bkash_payment_id_' . $invId], $_SESSION['_bkash_amount_' . $invId]);
+    return true;
 }
 
 function bkash_http(string $url, array $body, array $extraHeaders = []): array

@@ -55,20 +55,57 @@ final class ProvisioningService
         }
 
         $items = Database::fetchAll(
-            "SELECT ii.rel_id, hs.status AS svc_status, hs.order_id, p.auto_setup
+            "SELECT ii.rel_id, ii.description, hs.status AS svc_status, hs.order_id, hs.billing_cycle, hs.next_due_date, p.auto_setup
              FROM invoice_items ii
              INNER JOIN hosting_services hs ON hs.id = ii.rel_id
              LEFT JOIN products p ON p.id = hs.product_id
              WHERE ii.invoice_id = :iid AND ii.rel_type = 'Hosting' AND ii.rel_id > 0",
             ['iid' => $invoiceId]
         );
+        $cycleMap = [
+            'Monthly'       => '+1 month',
+            'Quarterly'     => '+3 months',
+            'Semi-Annually' => '+6 months',
+            'Annually'      => '+1 year',
+            'Biennially'    => '+2 years',
+            'Triennially'   => '+3 years',
+        ];
         foreach ($items as $it) {
-            if (($it['svc_status'] ?? '') === 'Pending' && in_array($it['auto_setup'] ?? 'on_payment', ['on_payment', 'on_order'], true)) {
-                $res = self::runAction((int) $it['rel_id'], 'CreateAccount');
+            $svcId = (int) $it['rel_id'];
+            $svcStatus = (string) ($it['svc_status'] ?? '');
+            if ($svcStatus === 'Pending' && in_array($it['auto_setup'] ?? 'on_payment', ['on_payment', 'on_order'], true)) {
+                $res = self::runAction($svcId, 'CreateAccount');
                 if (!empty($res['ok']) && !empty($it['order_id'])) {
                     Database::execute("UPDATE orders SET status = 'Active' WHERE id = :oid", ['oid' => (int) $it['order_id']]);
                 }
+            } elseif ($svcStatus === 'Suspended' || $svcStatus === 'Active') {
+                if ($svcStatus === 'Suspended') {
+                    self::runAction($svcId, 'UnsuspendAccount');
+                }
+                // Advance next_due_date on renewal payment
+                $step = $cycleMap[(string) ($it['billing_cycle'] ?? 'Monthly')] ?? null;
+                $isRenewal = stripos((string) ($it['description'] ?? ''), 'renewal') !== false
+                    || (!empty($it['next_due_date']) && $it['next_due_date'] <= date('Y-m-d'));
+                if ($step !== null && $isRenewal) {
+                    $baseDue = (!empty($it['next_due_date']) && $it['next_due_date'] > date('Y-m-d'))
+                        ? (string) $it['next_due_date']
+                        : date('Y-m-d');
+                    $newDue = date('Y-m-d', strtotime($baseDue . ' ' . $step));
+                    Database::execute('UPDATE hosting_services SET next_due_date = :due WHERE id = :id', ['due' => $newDue, 'id' => $svcId]);
+                }
             }
+        }
+
+        // Credit client wallet for paid AddFunds deposit invoices
+        $addFundsItems = Database::fetchAll(
+            "SELECT client_id, amount FROM invoice_items WHERE invoice_id = :iid AND rel_type = 'AddFunds' AND amount > 0",
+            ['iid' => $invoiceId]
+        );
+        foreach ($addFundsItems as $af) {
+            Database::execute(
+                'UPDATE clients SET credit = credit + :amt WHERE id = :cid',
+                ['amt' => (float) $af['amount'], 'cid' => (int) $af['client_id']]
+            );
         }
 
         // Auto-provision Pending Domains (Registration / Transfer)
@@ -98,8 +135,15 @@ final class ProvisioningService
                         Database::execute("UPDATE orders SET status = 'Active' WHERE id = :oid", ['oid' => (int) $dRow['order_id']]);
                     }
                 }
-            } elseif (Settings::get('auto_renew_on_payment', '1') === '1' && ($dRow['status'] ?? '') === 'Active') {
-                ModuleLoader::runRegistrarAction($dRow, 'RenewDomain');
+            } elseif (Settings::get('auto_renew_on_payment', '1') === '1' && in_array($dRow['status'] ?? '', ['Active', 'Expired'], true)) {
+                $dRes = ModuleLoader::runRegistrarAction($dRow, 'RenewDomain');
+                $yrs = max(1, (int) ($dRow['registration_period'] ?? 1));
+                $baseExp = (!empty($dRow['expiry_date']) && $dRow['expiry_date'] > date('Y-m-d')) ? (string) $dRow['expiry_date'] : date('Y-m-d');
+                $newExp = date('Y-m-d', strtotime($baseExp . " +{$yrs} year"));
+                Database::execute(
+                    "UPDATE domains SET expiry_date = :exp, next_due_date = :due, status = 'Active' WHERE id = :id",
+                    ['exp' => $newExp, 'due' => $newExp, 'id' => (int) $dRow['id']]
+                );
             }
         }
     }
