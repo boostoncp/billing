@@ -386,21 +386,44 @@ final class ModuleLoader
         [$sld, $tld] = str_contains($dom, '.') ? explode('.', $dom, 2) : [$dom, ''];
         $regSettings = self::getRegistrarSettings($reg);
         $locked = !empty($domainRow['registrar_lock']);
+        $client = !empty($domainRow['client_id'])
+            ? (Database::fetchOne('SELECT * FROM clients WHERE id = :id LIMIT 1', ['id' => (int) $domainRow['client_id']]) ?: [])
+            : [];
+        $contact = [
+            'firstname'   => (string) ($client['first_name'] ?? ''),
+            'lastname'    => (string) ($client['last_name'] ?? ''),
+            'companyname' => (string) ($client['company_name'] ?? ''),
+            'email'       => (string) ($client['email'] ?? ''),
+            'address1'    => (string) ($client['address1'] ?? ''),
+            'address2'    => (string) ($client['address2'] ?? ''),
+            'city'        => (string) ($client['city'] ?? ''),
+            'state'       => (string) ($client['state'] ?? ''),
+            'postcode'    => (string) ($client['postcode'] ?? ''),
+            'country'     => (string) ($client['country'] ?? 'US'),
+            'phonenumber' => (string) ($client['phone'] ?? ''),
+        ];
+        $adminContact = [];
+        foreach ($contact as $ck => $cv) {
+            $adminContact['admin' . $ck] = $cv;
+        }
 
-        $params = array_merge($regSettings, [
-            'domain_id'   => (int) $domainRow['id'],
-            'domainid'    => (int) $domainRow['id'],
-            'domain'      => $dom,
-            'domainname'  => $dom,
-            'sld'         => $sld,
-            'tld'         => $tld,
-            'regperiod'   => (int) ($domainRow['registration_period'] ?? 1),
-            'ns1'         => (string) ($domainRow['ns1'] ?? ''),
-            'ns2'         => (string) ($domainRow['ns2'] ?? ''),
-            'ns3'         => (string) ($domainRow['ns3'] ?? ''),
-            'ns4'         => (string) ($domainRow['ns4'] ?? ''),
-            'lock'        => $locked,
-            'lockenabled' => $locked ? 'locked' : '',
+        $params = array_merge($regSettings, $contact, $adminContact, [
+            'domain_id'    => (int) $domainRow['id'],
+            'domainid'     => (int) $domainRow['id'],
+            'userid'       => (int) ($domainRow['client_id'] ?? 0),
+            'domain'       => $dom,
+            'domainname'   => $dom,
+            'sld'          => $sld,
+            'tld'          => $tld,
+            'regperiod'    => (int) ($domainRow['registration_period'] ?? 1),
+            'ns1'          => (string) ($domainRow['ns1'] ?? ''),
+            'ns2'          => (string) ($domainRow['ns2'] ?? ''),
+            'ns3'          => (string) ($domainRow['ns3'] ?? ''),
+            'ns4'          => (string) ($domainRow['ns4'] ?? ''),
+            'ns5'          => (string) ($domainRow['ns5'] ?? ''),
+            'lock'         => $locked,
+            'lockenabled'  => $locked ? 'locked' : '',
+            'idprotection' => !empty($domainRow['id_protection']),
         ], $extra);
 
         $res = $fn($params);
