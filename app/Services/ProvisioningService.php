@@ -12,10 +12,60 @@ use App\Core\HookEngine;
  */
 final class ProvisioningService
 {
+    public static function pickDefaultServer(string $module = 'boostoncp', int $groupId = 0): ?array
+    {
+        if ($groupId > 0) {
+            $srv = Database::fetchOne(
+                'SELECT * FROM servers WHERE group_id = :gid AND disabled = 0 ORDER BY active_accounts ASC, id ASC LIMIT 1',
+                ['gid' => $groupId]
+            );
+            if ($srv) {
+                return $srv;
+            }
+        }
+        $srv = Database::fetchOne(
+            'SELECT * FROM servers WHERE module = :m AND disabled = 0 ORDER BY active_accounts ASC, id ASC LIMIT 1',
+            ['m' => $module ?: 'boostoncp']
+        );
+        return $srv ?: Database::fetchOne('SELECT * FROM servers WHERE disabled = 0 ORDER BY active_accounts ASC, id ASC LIMIT 1');
+    }
+
+    public static function syncServerAccountCount(int $serverId): void
+    {
+        if ($serverId <= 0) {
+            return;
+        }
+        $cnt = (int) Database::fetchColumn(
+            "SELECT COUNT(*) FROM hosting_services WHERE server_id = :sid AND status = 'Active'",
+            ['sid' => $serverId]
+        );
+        Database::execute('UPDATE servers SET active_accounts = :c WHERE id = :sid', ['c' => $cnt, 'sid' => $serverId]);
+    }
+
+    public static function provisionPaidInvoice(int $invoiceId): void
+    {
+        $items = Database::fetchAll(
+            "SELECT ii.rel_id, hs.status AS svc_status, hs.order_id, p.auto_setup
+             FROM invoice_items ii
+             INNER JOIN hosting_services hs ON hs.id = ii.rel_id
+             LEFT JOIN products p ON p.id = hs.product_id
+             WHERE ii.invoice_id = :iid AND ii.rel_type = 'Hosting' AND ii.rel_id > 0",
+            ['iid' => $invoiceId]
+        );
+        foreach ($items as $it) {
+            if (($it['svc_status'] ?? '') === 'Pending' && in_array($it['auto_setup'] ?? 'on_payment', ['on_payment', 'on_order'], true)) {
+                $res = self::runAction((int) $it['rel_id'], 'CreateAccount');
+                if (!empty($res['ok']) && !empty($it['order_id'])) {
+                    Database::execute("UPDATE orders SET status = 'Active' WHERE id = :oid", ['oid' => (int) $it['order_id']]);
+                }
+            }
+        }
+    }
+
     public static function runAction(int $serviceId, string $action, ?int $adminId = null): array
     {
         $service = Database::fetchOne(
-            'SELECT hs.*, p.name AS product_name, p.server_module, p.module_config, s.hostname, s.ip_address AS server_ip, s.port, s.use_ssl, s.username AS server_user, s.password_enc AS server_pass_enc, s.api_token_enc, c.email AS client_email
+            'SELECT hs.*, p.name AS product_name, p.server_module, p.server_group_id, p.module_config, s.hostname, s.ip_address AS server_ip, s.port, s.use_ssl, s.username AS server_user, s.password_enc AS server_pass_enc, s.api_token_enc, c.email AS client_email
              FROM hosting_services hs
              LEFT JOIN products p ON p.id = hs.product_id
              LEFT JOIN servers s ON s.id = hs.server_id
@@ -29,6 +79,19 @@ final class ProvisioningService
         }
 
         $module = preg_replace('/[^a-z0-9_]/i', '', (string) ($service['server_module'] ?: 'boostoncp'));
+        if (empty($service['server_id']) || empty($service['hostname'])) {
+            $fallbackSrv = self::pickDefaultServer($module, (int) ($service['server_group_id'] ?? 0));
+            if ($fallbackSrv) {
+                Database::execute('UPDATE hosting_services SET server_id = :sid WHERE id = :id', ['sid' => (int) $fallbackSrv['id'], 'id' => $serviceId]);
+                $service['server_id']    = (int) $fallbackSrv['id'];
+                $service['hostname']     = $fallbackSrv['hostname'];
+                $service['server_ip']    = $fallbackSrv['ip_address'];
+                $service['port']         = $fallbackSrv['port'];
+                $service['use_ssl']      = $fallbackSrv['use_ssl'];
+                $service['server_user']  = $fallbackSrv['username'];
+                $service['api_token_enc'] = $fallbackSrv['api_token_enc'];
+            }
+        }
         $moduleFile = base_path("modules/servers/{$module}/{$module}.php");
         if (!is_file($moduleFile)) {
             return ['ok' => false, 'message' => "Server module '{$module}' not found."];
@@ -87,6 +150,12 @@ final class ProvisioningService
                 default => (string) $service['status'],
             };
             Database::execute('UPDATE hosting_services SET status = :st WHERE id = :id', ['st' => $newStatus, 'id' => $serviceId]);
+            if ($action === 'CreateAccount' && empty($service['dedicated_ip']) && !empty($service['server_ip'])) {
+                Database::execute('UPDATE hosting_services SET dedicated_ip = :ip WHERE id = :id', ['ip' => $service['server_ip'], 'id' => $serviceId]);
+            }
+            if (!empty($service['server_id'])) {
+                self::syncServerAccountCount((int) $service['server_id']);
+            }
             HookEngine::run('AfterModule' . $action, ['service_id' => $serviceId]);
             if ($action === 'CreateAccount') {
                 MailerService::sendTemplate('Hosting Account Welcome Email', (int) $service['client_id'], [

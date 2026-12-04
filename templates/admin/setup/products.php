@@ -50,18 +50,50 @@ ob_start();
             </div>
             <div class="col-md-4">
               <label class="form-label">Server Module</label>
-              <select name="server_module" class="form-select">
+              <select name="server_module" id="bb-prod-module" class="form-select">
                 <?php foreach (($serverModules ?? ['boostoncp', 'cpanel']) as $mod): ?>
                   <option value="<?= e($mod) ?>"><?= e(ucfirst($mod)) ?></option>
                 <?php endforeach; ?>
               </select>
             </div>
-            <div class="col-md-4"><label class="form-label">Package Name</label><input type="text" name="package_name" class="form-control" value="default"></div>
+            <div class="col-md-4">
+              <label class="form-label d-flex justify-content-between">
+                <span>Package Name / ID</span>
+                <a href="#" id="bb-fetch-pkgs" class="small text-decoration-none">Fetch Packages</a>
+              </label>
+              <input type="text" name="package_name" id="bb-prod-pkg" class="form-control" value="default" list="bb-pkg-list">
+              <datalist id="bb-pkg-list"></datalist>
+            </div>
             <div class="col-md-6"><label class="form-label">Monthly Price ($)</label><input type="number" step="0.01" name="monthly" class="form-control" value="2.99"></div>
             <div class="col-md-6"><label class="form-label">Annual Price ($)</label><input type="number" step="0.01" name="annually" class="form-control" value="29.99"></div>
           </div>
           <div class="mt-3"><button type="submit" class="btn btn-primary btn-sm">Create Product</button></div>
         </form>
+        <script>
+        document.getElementById('bb-fetch-pkgs')?.addEventListener('click', function (e) {
+          e.preventDefault();
+          const mod = document.getElementById('bb-prod-module')?.value || 'boostoncp';
+          this.textContent = 'Loading...';
+          fetch('<?= e(admin_url('setup/products/remote-packages')) ?>?module=' + encodeURIComponent(mod))
+            .then(r => r.json())
+            .then(d => {
+              const dl = document.getElementById('bb-pkg-list');
+              if (d.ok && Array.isArray(d.packages) && dl) {
+                dl.innerHTML = '';
+                d.packages.forEach(pk => {
+                  const opt = document.createElement('option');
+                  opt.value = pk.id;
+                  opt.label = pk.name;
+                  dl.appendChild(opt);
+                });
+                if (d.packages[0]) document.getElementById('bb-prod-pkg').value = d.packages[0].id;
+              } else {
+                alert(d.message || 'No packages found.');
+              }
+            })
+            .finally(() => { this.textContent = 'Fetch Packages'; });
+        });
+        </script>
       </div>
     </div>
   </div>

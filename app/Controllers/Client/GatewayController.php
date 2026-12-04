@@ -11,6 +11,7 @@ use App\Core\Settings;
 use App\Core\Theme;
 use App\Services\GatewayConfig;
 use App\Services\MailerService;
+use App\Services\ProvisioningService;
 
 final class GatewayController
 {
@@ -86,6 +87,7 @@ final class GatewayController
                     });
                     Cache::forget('admin:dashboard:stats');
                     HookEngine::run('InvoicePaid', ['invoice_id' => $invoiceId]);
+                    ProvisioningService::provisionPaidInvoice($invoiceId);
                     MailerService::sendTemplate('Invoice Payment Confirmation', (int) $invoice['client_id'], [
                         'invoice_num' => $invoice['invoice_num'] ?: (string) $invoiceId,
                         'amount'      => format_currency($invoice['total']),

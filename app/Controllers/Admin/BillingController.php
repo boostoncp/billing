@@ -9,6 +9,7 @@ use App\Core\Database;
 use App\Core\HookEngine;
 use App\Core\Settings;
 use App\Services\MailerService;
+use App\Services\ProvisioningService;
 
 final class BillingController
 {
@@ -204,6 +205,10 @@ final class BillingController
 
         Cache::forget('admin:dashboard:stats');
         HookEngine::run('InvoicePaid', ['invoice_id' => $id]);
+        $invStatus = Database::fetchColumn('SELECT status FROM invoices WHERE id = :id LIMIT 1', ['id' => $id]);
+        if ($invStatus === 'Paid') {
+            ProvisioningService::provisionPaidInvoice($id);
+        }
         MailerService::sendTemplate('Invoice Payment Confirmation', (int) $invoice['client_id'], [
             'invoice_num' => $invoice['invoice_num'] ?: (string) $id,
             'amount'      => format_currency($amount),
@@ -233,6 +238,7 @@ final class BillingController
         } elseif ($action === 'mark_paid') {
             Database::execute('UPDATE invoices SET status = "Paid", date_paid = NOW() WHERE id = :id', ['id' => $id]);
             HookEngine::run('InvoicePaid', ['invoice_id' => $id]);
+            ProvisioningService::provisionPaidInvoice($id);
             flash('success', 'Invoice marked Paid.');
         } elseif ($action === 'update_options') {
             Database::execute(

@@ -12,6 +12,7 @@ use App\Core\Theme;
 use App\Services\GatewayConfig;
 use App\Services\MailerService;
 use App\Services\ModuleLoader;
+use App\Services\ProvisioningService;
 
 final class SetupController
 {
@@ -231,6 +232,11 @@ final class SetupController
         $servers = Database::fetchAll('SELECT * FROM servers ORDER BY id DESC');
         $editId = (int) ($_GET['edit'] ?? 0);
         $editServer = $editId > 0 ? Database::fetchOne('SELECT * FROM servers WHERE id = :id LIMIT 1', ['id' => $editId]) : null;
+        $remoteStats = [];
+        foreach ($servers as $srv) {
+            $sid = (int) $srv['id'];
+            $remoteStats[$sid] = Cache::get("server:remote_stats:{$sid}");
+        }
 
         view('admin/setup/servers', [
             'pageTitle'     => 'Servers',
@@ -239,6 +245,7 @@ final class SetupController
             'version'       => Settings::get('version', '1.0.0'),
             'cacheDriver'   => Cache::driver(),
             'servers'       => $servers,
+            'remoteStats'   => $remoteStats,
             'editServer'    => $editServer,
             'serverModules' => ModuleLoader::listServerModules(),
             'success'       => flash('success'),
@@ -451,6 +458,290 @@ final class SetupController
         }
         flash('error', (string) ($res['error'] ?? 'Admin SSO failed.'));
         redirect(admin_url('setup/servers'));
+    }
+
+    private function serverParams(array $srv): array
+    {
+        $tok = '';
+        if (!empty($srv['api_token_enc']) && defined('APP_KEY') && APP_KEY !== '') {
+            try {
+                $tok = Crypto::decrypt((string) $srv['api_token_enc'], APP_KEY);
+            } catch (\Throwable) {
+            }
+        }
+        return [
+            'server_hostname' => (string) $srv['hostname'],
+            'server_ip'       => (string) ($srv['ip_address'] ?? ''),
+            'server_port'     => (int) $srv['port'],
+            'server_ssl'      => (bool) $srv['use_ssl'],
+            'server_user'     => (string) $srv['username'],
+            'server_token'    => $tok,
+        ];
+    }
+
+    public function refreshServerStats(array $params): void
+    {
+        Auth::requireAdmin();
+        $id = (int) ($params['id'] ?? 0);
+        $srv = Database::fetchOne('SELECT * FROM servers WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$srv) {
+            redirect(admin_url('setup/servers'));
+        }
+        ProvisioningService::syncServerAccountCount($id);
+
+        $module = preg_replace('/[^a-z0-9_]/i', '', (string) $srv['module']);
+        $file = base_path("modules/servers/{$module}/{$module}.php");
+        if (is_file($file)) {
+            require_once $file;
+            $fn = $module . '_GetRemoteMetaData';
+            if (function_exists($fn)) {
+                $meta = $fn($this->serverParams($srv));
+                if (!empty($meta['success'])) {
+                    Cache::set("server:remote_stats:{$id}", $meta, 3600);
+                    flash('success', "Stats refreshed for {$srv['name']}: {$meta['accounts']} remote accounts ({$meta['active_accounts']} active, Load {$meta['load_1']}).");
+                } else {
+                    flash('error', (string) ($meta['error'] ?? 'Failed to fetch remote stats.'));
+                }
+                redirect(admin_url('setup/servers'));
+            }
+        }
+        flash('success', "Local account counts synced for {$srv['name']}.");
+        redirect(admin_url('setup/servers'));
+    }
+
+    public function syncServer(array $params): void
+    {
+        $admin = Auth::requireAdmin();
+        $id = (int) ($params['id'] ?? 0);
+        $srv = Database::fetchOne('SELECT * FROM servers WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$srv) {
+            flash('error', 'Server not found.');
+            redirect(admin_url('setup/servers'));
+        }
+        $module = preg_replace('/[^a-z0-9_]/i', '', (string) $srv['module']);
+        $file = base_path("modules/servers/{$module}/{$module}.php");
+        if (!is_file($file)) {
+            flash('error', "Server module '{$module}' not found.");
+            redirect(admin_url('setup/servers'));
+        }
+        require_once $file;
+        $fn = $module . '_ListAccounts';
+        if (!function_exists($fn)) {
+            flash('error', "Account sync is not supported by {$module} yet.");
+            redirect(admin_url('setup/servers'));
+        }
+
+        $res = $fn($this->serverParams($srv));
+        $remoteError = !empty($res['success']) ? null : (string) ($res['error'] ?? 'Failed to list remote accounts.');
+        $remoteAccounts = !empty($res['success']) ? ($res['accounts'] ?? []) : [];
+
+        // Also pull remote packages for display
+        $pkgMap = [];
+        $pkgFn = $module . '_ListPackages';
+        if (function_exists($pkgFn)) {
+            $pkgRes = $pkgFn($this->serverParams($srv));
+            if (!empty($pkgRes['success'])) {
+                foreach ($pkgRes['packages'] as $pk) {
+                    $pkgMap[(string) ($pk['id'] ?? '')] = (string) ($pk['name'] ?? '');
+                }
+            }
+        }
+
+        // Local services for matching
+        $localServices = Database::fetchAll(
+            'SELECT hs.*, p.name AS product_name FROM hosting_services hs LEFT JOIN products p ON p.id = hs.product_id'
+        );
+        $byServerUser = [];
+        $byDomain = [];
+        foreach ($localServices as $ls) {
+            if ((int) ($ls['server_id'] ?? 0) === $id && !empty($ls['username'])) {
+                $byServerUser[strtolower((string) $ls['username'])] = $ls;
+            }
+            if (!empty($ls['domain'])) {
+                $byDomain[strtolower((string) $ls['domain'])] = $ls;
+            }
+        }
+
+        $rows = [];
+        foreach ($remoteAccounts as $acc) {
+            $uKey = strtolower((string) $acc['username']);
+            $dKey = strtolower((string) $acc['domain']);
+            $local = $byServerUser[$uKey] ?? ($dKey !== '' ? ($byDomain[$dKey] ?? null) : null);
+            $pkgDisplay = $acc['package_name'] !== '' ? $acc['package_name'] : ($pkgMap[$acc['package_id']] ?? $acc['package_id']);
+            $rows[] = [
+                'remote'      => $acc,
+                'pkg_display' => $pkgDisplay,
+                'local'       => $local,
+            ];
+        }
+
+        $products = Database::fetchAll('SELECT id, name FROM products ORDER BY id ASC');
+
+        view('admin/setup/server_sync', [
+            'pageTitle'   => 'Server Sync — ' . $srv['name'],
+            'admin'       => $admin,
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'version'     => Settings::get('version', '1.0.0'),
+            'cacheDriver' => Cache::driver(),
+            'server'      => $srv,
+            'rows'        => $rows,
+            'products'    => $products,
+            'remoteError' => $remoteError,
+            'success'     => flash('success'),
+            'error'       => flash('error'),
+        ]);
+    }
+
+    public function runSyncServer(array $params): void
+    {
+        Auth::requireAdmin();
+        $id = (int) ($params['id'] ?? 0);
+        $srv = Database::fetchOne('SELECT * FROM servers WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$srv) {
+            redirect(admin_url('setup/servers'));
+        }
+        $module = preg_replace('/[^a-z0-9_]/i', '', (string) $srv['module']);
+        $file = base_path("modules/servers/{$module}/{$module}.php");
+        if (!is_file($file)) {
+            redirect(admin_url('setup/servers'));
+        }
+        require_once $file;
+        $fn = $module . '_ListAccounts';
+        $res = function_exists($fn) ? $fn($this->serverParams($srv)) : ['success' => false];
+        if (empty($res['success'])) {
+            flash('error', (string) ($res['error'] ?? 'Could not fetch remote accounts.'));
+            redirect(admin_url("setup/servers/{$id}/sync"));
+        }
+
+        $selected = array_map('intval', is_array($_POST['selected'] ?? null) ? $_POST['selected'] : []);
+        if (empty($selected)) {
+            flash('error', 'No accounts selected for sync/import.');
+            redirect(admin_url("setup/servers/{$id}/sync"));
+        }
+
+        $targetProdId = (int) ($_POST['target_product_id'] ?? 0);
+        $pkgMap = [];
+        $pkgFn = $module . '_ListPackages';
+        if (function_exists($pkgFn)) {
+            $pkgRes = $pkgFn($this->serverParams($srv));
+            if (!empty($pkgRes['success'])) {
+                foreach ($pkgRes['packages'] as $pk) {
+                    $pkgMap[(string) ($pk['id'] ?? '')] = (string) ($pk['name'] ?? '');
+                }
+            }
+        }
+
+        $defaultGroupId = (int) Database::fetchColumn('SELECT id FROM product_groups ORDER BY id ASC LIMIT 1');
+        if ($defaultGroupId <= 0) {
+            Database::execute("INSERT INTO product_groups (name, slug, headline) VALUES ('Shared Hosting', 'shared-hosting', 'Imported Hosting Plans')");
+            $defaultGroupId = (int) Database::lastInsertId();
+        }
+
+        $imported = 0;
+        $updated  = 0;
+        $accounts = $res['accounts'] ?? [];
+
+        foreach ($selected as $idx) {
+            if (!isset($accounts[$idx])) {
+                continue;
+            }
+            $acc = $accounts[$idx];
+            $username = (string) $acc['username'];
+            $domain   = (string) $acc['domain'];
+            $status   = (string) $acc['status'];
+            $ip       = (string) $acc['primary_ip'];
+
+            $existing = null;
+            if ($username !== '') {
+                $existing = Database::fetchOne(
+                    'SELECT id FROM hosting_services WHERE server_id = :sid AND username = :u LIMIT 1',
+                    ['sid' => $id, 'u' => $username]
+                );
+            }
+            if (!$existing && $domain !== '') {
+                $existing = Database::fetchOne('SELECT id FROM hosting_services WHERE domain = :d LIMIT 1', ['d' => $domain]);
+            }
+
+            if ($existing) {
+                Database::execute(
+                    'UPDATE hosting_services SET server_id = :sid, username = :u, status = :st, dedicated_ip = :ip WHERE id = :id',
+                    ['sid' => $id, 'u' => $username, 'st' => $status, 'ip' => $ip, 'id' => (int) $existing['id']]
+                );
+                $updated++;
+                continue;
+            }
+
+            // Resolve or auto-create client
+            $email = filter_var($acc['email'], FILTER_VALIDATE_EMAIL)
+                ? strtolower((string) $acc['email'])
+                : strtolower(($username ?: 'user') . '@' . ($domain !== '' && str_contains($domain, '.') ? $domain : 'imported.local'));
+
+            $clientId = (int) Database::fetchColumn('SELECT id FROM clients WHERE email = :e LIMIT 1', ['e' => $email]);
+            if ($clientId <= 0) {
+                $firstName = ucfirst($username ?: explode('@', $email)[0]);
+                Database::execute(
+                    'INSERT INTO clients (first_name, last_name, email, password_hash, status, created_at) VALUES (:fn, "", :em, :pw, "Active", NOW())',
+                    ['fn' => $firstName, 'em' => $email, 'pw' => Auth::hashPassword(bin2hex(random_bytes(8)))]
+                );
+                $clientId = (int) Database::lastInsertId();
+            }
+
+            // Resolve or auto-create product for package
+            $prodId = $targetProdId;
+            if ($prodId <= 0) {
+                $pkgKey = (string) ($acc['package_id'] !== '' ? $acc['package_id'] : ($acc['package_name'] ?: 'default'));
+                $prodId = (int) Database::fetchColumn(
+                    'SELECT id FROM products WHERE server_module = :m AND module_config LIKE :pat LIMIT 1',
+                    ['m' => $module, 'pat' => '%"package":"' . $pkgKey . '"%']
+                );
+                if ($prodId <= 0) {
+                    $pkgLabel = $acc['package_name'] ?: ($pkgMap[$pkgKey] ?? ('Plan ' . $pkgKey));
+                    Database::execute(
+                        'INSERT INTO products (group_id, type, name, server_module, module_config, auto_setup) VALUES (:gid, "hostingaccount", :n, :m, :cfg, "on_payment")',
+                        ['gid' => $defaultGroupId, 'n' => $pkgLabel, 'm' => $module, 'cfg' => json_encode(['package' => $pkgKey])]
+                    );
+                    $prodId = (int) Database::lastInsertId();
+                    Database::execute('INSERT INTO product_pricing (product_id, currency_id, monthly, annually) VALUES (:pid, 1, 2.99, 29.99)', ['pid' => $prodId]);
+                }
+            }
+
+            Database::execute(
+                'INSERT INTO hosting_services (client_id, product_id, server_id, domain, username, billing_cycle, amount, dedicated_ip, status, created_at)
+                 VALUES (:cid, :pid, :sid, :dom, :u, "Monthly", 0.00, :ip, :st, NOW())',
+                ['cid' => $clientId, 'pid' => $prodId, 'sid' => $id, 'dom' => $domain, 'u' => $username, 'ip' => $ip, 'st' => $status]
+            );
+            $imported++;
+        }
+
+        ProvisioningService::syncServerAccountCount($id);
+        Cache::forget('admin:dashboard:stats');
+        flash('success', "Server Sync complete: {$imported} imported, {$updated} updated.");
+        redirect(admin_url("setup/servers/{$id}/sync"));
+    }
+
+    public function remotePackages(): void
+    {
+        Auth::requireAdmin();
+        $module = preg_replace('/[^a-z0-9_]/i', '', (string) ($_GET['module'] ?? 'boostoncp'));
+        $srv = ProvisioningService::pickDefaultServer($module);
+        if (!$srv) {
+            json_response(['ok' => false, 'message' => 'No active server found for module ' . $module]);
+        }
+        $file = base_path("modules/servers/{$module}/{$module}.php");
+        if (!is_file($file)) {
+            json_response(['ok' => false, 'message' => 'Module missing.']);
+        }
+        require_once $file;
+        $fn = $module . '_ListPackages';
+        if (!function_exists($fn)) {
+            json_response(['ok' => false, 'message' => 'Remote package listing not supported by ' . $module]);
+        }
+        $res = $fn($this->serverParams($srv));
+        json_response([
+            'ok'       => !empty($res['success']),
+            'packages' => $res['packages'] ?? [],
+            'message'  => (string) ($res['error'] ?? ''),
+        ]);
     }
 
     public function deleteServer(array $params): void

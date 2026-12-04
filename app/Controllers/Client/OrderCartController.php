@@ -12,6 +12,7 @@ use App\Core\Settings;
 use App\Core\Theme;
 use App\Services\MailerService;
 use App\Services\ModuleLoader;
+use App\Services\ProvisioningService;
 
 final class OrderCartController
 {
@@ -262,12 +263,14 @@ final class OrderCartController
             );
             $orderId = (int) Database::lastInsertId();
 
+            $assignedSrv = ProvisioningService::pickDefaultServer((string) ($product['server_module'] ?: 'boostoncp'), (int) ($product['server_group_id'] ?? 0));
+            $assignedSrvId = $assignedSrv ? (int) $assignedSrv['id'] : null;
             $svcUser = 'u' . $clientId . substr(bin2hex(random_bytes(3)), 0, 5);
             $svcPassEnc = defined('APP_KEY') && APP_KEY !== '' ? Crypto::encrypt(bin2hex(random_bytes(6)), APP_KEY) : '';
             Database::execute(
-                'INSERT INTO hosting_services (client_id, order_id, product_id, domain, username, password_enc, billing_cycle, amount, next_due_date, status)
-                 VALUES (:cid, :oid, :pid, :dom, :u, :p, :cyc, :amt, :due, "Pending")',
-                ['cid' => $clientId, 'oid' => $orderId, 'pid' => $pid, 'dom' => $domain, 'u' => $svcUser, 'p' => $svcPassEnc, 'cyc' => $cycle, 'amt' => $discountedProduct, 'due' => $dueDate]
+                'INSERT INTO hosting_services (client_id, order_id, product_id, server_id, domain, username, password_enc, billing_cycle, amount, next_due_date, status)
+                 VALUES (:cid, :oid, :pid, :sid, :dom, :u, :p, :cyc, :amt, :due, "Pending")',
+                ['cid' => $clientId, 'oid' => $orderId, 'pid' => $pid, 'sid' => $assignedSrvId, 'dom' => $domain, 'u' => $svcUser, 'p' => $svcPassEnc, 'cyc' => $cycle, 'amt' => $discountedProduct, 'due' => $dueDate]
             );
             $serviceId = (int) Database::lastInsertId();
 
@@ -287,6 +290,9 @@ final class OrderCartController
 
         Cache::forget('admin:dashboard:stats');
         HookEngine::run('AfterShoppingCartCheckout', ['invoice_id' => $invoiceId]);
+        if ($finalAmount <= 0) {
+            ProvisioningService::provisionPaidInvoice($invoiceId);
+        }
         $invNum = 'INV-' . str_pad((string) $invoiceId, 5, '0', STR_PAD_LEFT);
         MailerService::sendTemplate('Invoice Created', $clientId, [
             'invoice_num' => $invNum,

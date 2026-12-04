@@ -130,11 +130,15 @@ $router->post('/admin/setup/mail/test', [SetupController::class, 'sendTestMail']
 $router->get('/admin/setup/products', [SetupController::class, 'products']);
 $router->post('/admin/setup/products/group', [SetupController::class, 'storeProductGroup']);
 $router->post('/admin/setup/products/create', [SetupController::class, 'storeProduct']);
+$router->get('/admin/setup/products/remote-packages', [SetupController::class, 'remotePackages']);
 $router->get('/admin/setup/servers', [SetupController::class, 'servers']);
 $router->post('/admin/setup/servers', [SetupController::class, 'storeServer']);
 $router->post('/admin/setup/servers/test-draft', [SetupController::class, 'testDraftServer']);
 $router->post('/admin/setup/servers/{id}/update', [SetupController::class, 'updateServer']);
 $router->post('/admin/setup/servers/{id}/test', [SetupController::class, 'testServer']);
+$router->post('/admin/setup/servers/{id}/refresh-stats', [SetupController::class, 'refreshServerStats']);
+$router->get('/admin/setup/servers/{id}/sync', [SetupController::class, 'syncServer']);
+$router->post('/admin/setup/servers/{id}/sync', [SetupController::class, 'runSyncServer']);
 $router->get('/admin/setup/servers/{id}/sso', [SetupController::class, 'ssoServer']);
 $router->post('/admin/setup/servers/{id}/delete', [SetupController::class, 'deleteServer']);
 $router->get('/admin/setup/gateways', [SetupController::class, 'gateways']);

@@ -61,34 +61,57 @@ $curMod = $es['module'] ?? 'boostoncp';
   <div class="card-header"><h3 class="card-title">Configured Servers</h3></div>
   <div class="table-responsive">
     <table class="table table-hover align-middle mb-0">
-      <thead><tr><th>ID</th><th>Name</th><th>Hostname</th><th>Module</th><th>Port</th><th>Accounts</th><th>Status</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Server Name &amp; Remote Usage Stats</th><th>IP Address</th><th>Billing Usage</th><th>Module / Port</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody>
-        <?php foreach (($servers ?? []) as $s): ?>
+        <?php foreach (($servers ?? []) as $s):
+          $sid = (int) $s['id'];
+          $meta = ($remoteStats[$sid] ?? null);
+        ?>
           <tr>
-            <td>#<?= (int) $s['id'] ?></td>
-            <td class="fw-medium"><?= e($s['name']) ?></td>
-            <td><?= e($s['hostname']) ?></td>
-            <td><span class="badge text-bg-light border"><?= e($s['module']) ?></span></td>
-            <td><?= (int) $s['port'] ?></td>
-            <td><?= (int) $s['active_accounts'] ?> / <?= (int) $s['max_accounts'] ?></td>
-            <td><span class="badge <?= $s['disabled'] ? 'bg-secondary-subtle text-secondary' : 'bg-success-lt' ?>"><?= $s['disabled'] ? 'Disabled' : 'Active' ?></span></td>
-            <td class="d-flex flex-wrap gap-1">
-              <form method="post" action="<?= e(admin_url('setup/servers/' . $s['id'] . '/test')) ?>" class="m-0">
-                <?= \App\Core\Csrf::field() ?>
-                <button type="submit" class="btn btn-sm btn-outline-primary">Test Connection</button>
-              </form>
-              <?php if ($s['module'] === 'boostoncp'): ?>
-                <a href="<?= e(admin_url('setup/servers/' . $s['id'] . '/sso')) ?>" target="_blank" class="btn btn-sm btn-outline-success">Login Panel</a>
+            <td>
+              <div class="d-flex align-items-center gap-2">
+                <span class="fw-semibold"><?= e($s['name']) ?></span>
+                <span class="small text-secondary">(<?= e($s['hostname']) ?>)</span>
+                <form method="post" action="<?= e(admin_url("setup/servers/{$sid}/refresh-stats")) ?>" class="m-0">
+                  <?= \App\Core\Csrf::field() ?>
+                  <button type="submit" class="btn btn-sm btn-outline-secondary py-0 px-1" title="Refresh Remote Stats"><i class="bi bi-arrow-clockwise"></i></button>
+                </form>
+              </div>
+              <?php if (!empty($meta['success'])): ?>
+                <div class="small text-secondary mt-1">
+                  <strong>Remote Accounts:</strong> <?= (int) $meta['accounts'] ?>
+                  (Active: <?= (int) $meta['active_accounts'] ?> | Suspended: <?= (int) $meta['suspended_accounts'] ?>)
+                  <?php if (($meta['load_1'] ?? '') !== ''): ?> &bull; Load: <?= e($meta['load_1']) ?><?php endif; ?>
+                  <?php if (!empty($meta['panel_version'])): ?> &bull; BoostonCP v<?= e($meta['panel_version']) ?><?php endif; ?>
+                </div>
+              <?php else: ?>
+                <div class="small text-secondary mt-1">Click <i class="bi bi-arrow-clockwise"></i> to load live server stats</div>
               <?php endif; ?>
-              <a href="<?= e(admin_url('setup/servers?edit=' . $s['id'])) ?>" class="btn btn-sm btn-outline-secondary">Edit</a>
-              <form method="post" action="<?= e(admin_url('setup/servers/' . $s['id'] . '/delete')) ?>" class="m-0" onsubmit="return confirm('Delete this server?')">
-                <?= \App\Core\Csrf::field() ?>
-                <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
-              </form>
+            </td>
+            <td><code><?= e($s['ip_address'] ?: '—') ?></code></td>
+            <td><?= (int) $s['active_accounts'] ?> / <?= (int) $s['max_accounts'] ?></td>
+            <td><span class="badge text-bg-light border"><?= e($s['module']) ?> :<?= (int) $s['port'] ?></span></td>
+            <td><span class="badge <?= $s['disabled'] ? 'bg-secondary-subtle text-secondary' : 'bg-success-lt' ?>"><?= $s['disabled'] ? 'Disabled' : 'Active' ?></span></td>
+            <td>
+              <div class="d-flex flex-wrap gap-1">
+                <form method="post" action="<?= e(admin_url("setup/servers/{$sid}/test")) ?>" class="m-0">
+                  <?= \App\Core\Csrf::field() ?>
+                  <button type="submit" class="btn btn-sm btn-outline-primary">Test</button>
+                </form>
+                <?php if ($s['module'] === 'boostoncp'): ?>
+                  <a href="<?= e(admin_url("setup/servers/{$sid}/sso")) ?>" target="_blank" class="btn btn-sm btn-outline-success">Login Panel</a>
+                  <a href="<?= e(admin_url("setup/servers/{$sid}/sync")) ?>" class="btn btn-sm btn-primary">Sync Accounts</a>
+                <?php endif; ?>
+                <a href="<?= e(admin_url("setup/servers?edit={$sid}")) ?>" class="btn btn-sm btn-outline-secondary">Edit</a>
+                <form method="post" action="<?= e(admin_url("setup/servers/{$sid}/delete")) ?>" class="m-0" onsubmit="return confirm('Delete this server?')">
+                  <?= \App\Core\Csrf::field() ?>
+                  <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
+                </form>
+              </div>
             </td>
           </tr>
         <?php endforeach; ?>
-        <?php if (empty($servers)): ?><tr><td colspan="8" class="text-center text-secondary py-4">No servers added yet.</td></tr><?php endif; ?>
+        <?php if (empty($servers)): ?><tr><td colspan="6" class="text-center text-secondary py-4">No servers added yet.</td></tr><?php endif; ?>
       </tbody>
     </table>
   </div>

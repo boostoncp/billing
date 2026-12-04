@@ -250,3 +250,69 @@ function boostoncp_AdminSingleSignOn(array $params): array
     }
     return ['success' => false, 'error' => (string) ($res['message'] ?? 'Failed to generate BoostonCP Admin SSO URL.')];
 }
+
+function boostoncp_GetRemoteMetaData(array $params): array
+{
+    $res = boostoncp_call_api($params, 'get_stats');
+    if (($res['status'] ?? '') !== 'success') {
+        return ['success' => false, 'error' => (string) ($res['message'] ?? 'Unable to fetch server stats.')];
+    }
+    $load = isset($res['load_avg']) && is_array($res['load_avg']) ? $res['load_avg'] : [];
+    return [
+        'success'            => true,
+        'accounts'           => (int) ($res['total_accounts'] ?? 0),
+        'active_accounts'    => (int) ($res['active_accounts'] ?? 0),
+        'suspended_accounts' => (int) ($res['suspended_accounts'] ?? 0),
+        'panel_version'      => trim((string) ($res['panel_version'] ?? '')),
+        'load_1'             => isset($load[0]) ? (string) $load[0] : '',
+        'disk_used_gb'       => (float) ($res['disk_used_gb'] ?? 0),
+        'disk_total_gb'      => (float) ($res['disk_total_gb'] ?? 0),
+        'disk_percent'       => (float) ($res['disk_percent'] ?? 0),
+        'fetched_at'         => date('Y-m-d H:i:s'),
+    ];
+}
+
+function boostoncp_ListPackages(array $params): array
+{
+    $res = boostoncp_call_api($params, 'list_packages');
+    if (($res['status'] ?? '') !== 'success' || !is_array($res['packages'] ?? null)) {
+        return ['success' => false, 'error' => (string) ($res['message'] ?? 'Unable to fetch packages.')];
+    }
+    return ['success' => true, 'packages' => $res['packages']];
+}
+
+function boostoncp_ListAccounts(array $params): array
+{
+    $res = boostoncp_call_api($params, 'list_users');
+    if (($res['status'] ?? '') !== 'success' || !is_array($res['accounts'] ?? null)) {
+        return ['success' => false, 'error' => (string) ($res['message'] ?? 'Failed to retrieve account list from BoostonCP.')];
+    }
+
+    $defaultIp = trim((string) ($res['server_ip'] ?? ($params['server_ip'] ?? '')));
+    $accounts = [];
+    foreach ($res['accounts'] as $acc) {
+        if (!is_array($acc)) {
+            continue;
+        }
+        $username = trim((string) ($acc['username'] ?? ''));
+        $domain   = trim((string) ($acc['domain'] ?? ''));
+        if ($username === '' && $domain === '') {
+            continue;
+        }
+        $createdRaw = trim((string) ($acc['created'] ?? ''));
+        $ts = $createdRaw !== '' ? @strtotime($createdRaw) : false;
+        $statusRaw = strtolower(trim((string) ($acc['status'] ?? 'active')));
+
+        $accounts[] = [
+            'username'     => $username,
+            'domain'       => $domain,
+            'email'        => trim((string) ($acc['email'] ?? '')),
+            'package_id'   => trim((string) ($acc['package_id'] ?? ($acc['package'] ?? ''))),
+            'package_name' => trim((string) ($acc['package_name'] ?? ($acc['product'] ?? ''))),
+            'primary_ip'   => trim((string) ($acc['primaryip'] ?? '')) ?: $defaultIp,
+            'status'       => $statusRaw === 'suspended' ? 'Suspended' : 'Active',
+            'created'      => $ts ? date('Y-m-d', $ts) : substr($createdRaw, 0, 10),
+        ];
+    }
+    return ['success' => true, 'accounts' => $accounts];
+}

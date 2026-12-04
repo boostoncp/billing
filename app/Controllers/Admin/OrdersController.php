@@ -99,6 +99,11 @@ final class OrdersController
             redirect(admin_url('orders/add'));
         }
 
+        if ($serverId <= 0) {
+            $autoSrv = ProvisioningService::pickDefaultServer((string) ($product['server_module'] ?: 'boostoncp'), (int) ($product['server_group_id'] ?? 0));
+            $serverId = $autoSrv ? (int) $autoSrv['id'] : 0;
+        }
+
         $amount = $cycle === 'Annually'
             ? max(0.0, (float) ($product['annually'] >= 0 ? $product['annually'] : $product['monthly']))
             : max(0.0, (float) ($product['monthly'] ?? 0));
