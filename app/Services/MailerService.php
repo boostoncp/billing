@@ -108,9 +108,23 @@ final class MailerService
         return self::send($clientId, $toEmail, $subject, $message);
     }
 
+    public static function sendAdminTemplate(string $templateName, array $vars = []): bool
+    {
+        $adminEmail = trim(Settings::get('system_email', ''));
+        if (!filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
+            $adminRow = Database::fetchOne('SELECT email FROM admins ORDER BY id ASC LIMIT 1');
+            $adminEmail = trim((string) ($adminRow['email'] ?? ''));
+        }
+        if (!filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
+            return false;
+        }
+        return self::sendTemplate($templateName, null, array_merge(['client_name' => 'Administrator'], $vars), $adminEmail);
+    }
+
     public static function defaultTemplates(): array
     {
         return [
+            // General Messages
             'Client Signup Welcome Email' => [
                 'type'    => 'general',
                 'subject' => 'Welcome to {$company_name}!',
@@ -121,10 +135,47 @@ final class MailerService
                 'subject' => 'Password Reset Request — {$company_name}',
                 'message' => '<p>Dear {$client_name},</p><p>We received a request to reset your Client Area password. Click the secure link below to choose a new password (valid for 60 minutes):</p><p><a href="{$reset_url}">{$reset_url}</a></p><p>If you did not request a password reset, you can safely ignore this email.</p>',
             ],
+            'Order Confirmation' => [
+                'type'    => 'general',
+                'subject' => 'Order Confirmation (#{$order_num}) — {$company_name}',
+                'message' => '<p>Dear {$client_name},</p><p>Thank you for your order <strong>#{$order_num}</strong>.</p><p><strong>Item:</strong> {$order_details}<br><strong>Amount:</strong> {$order_amount}<br><strong>Payment Method:</strong> {$payment_method}</p><p>You can view your invoice and track provisioning in your <a href="{$invoice_url}">Client Area</a>.</p>',
+            ],
+            'Quote Delivery' => [
+                'type'    => 'general',
+                'subject' => 'New Price Quote (#{$quote_id}) — {$subject}',
+                'message' => '<p>Dear {$client_name},</p><p>A new quote <strong>#{$quote_id}</strong> ({$subject}) has been prepared for you.</p><p><strong>Total:</strong> {$total}<br><strong>Valid Until:</strong> {$valid_until}</p><p>Review and accept this quote in your <a href="{$quote_url}">Client Area</a>.</p>',
+            ],
+            'Quote Accepted' => [
+                'type'    => 'general',
+                'subject' => 'Quote #{$quote_id} Accepted — {$company_name}',
+                'message' => '<p>Dear {$client_name},</p><p>Thank you for accepting quote <strong>#{$quote_id}</strong> ({$subject}). An invoice <strong>#{$invoice_num}</strong> has been generated for <strong>{$total}</strong>.</p><p><a href="{$invoice_url}">View &amp; Pay Invoice</a></p>',
+            ],
+
+            // Invoice Messages
             'Invoice Created' => [
                 'type'    => 'invoice',
                 'subject' => 'Invoice #{$invoice_num} Generated',
                 'message' => '<p>Dear {$client_name},</p><p>A new invoice <strong>#{$invoice_num}</strong> has been generated for your account.</p><p><strong>Amount Due:</strong> {$total}<br><strong>Due Date:</strong> {$due_date}</p><p><a href="{$invoice_url}">View &amp; Pay Invoice</a></p>',
+            ],
+            'Invoice Payment Reminder' => [
+                'type'    => 'invoice',
+                'subject' => 'Upcoming Payment Reminder — Invoice #{$invoice_num}',
+                'message' => '<p>Dear {$client_name},</p><p>This is a friendly reminder that invoice <strong>#{$invoice_num}</strong> (Amount: <strong>{$total}</strong>) is due on <strong>{$due_date}</strong>.</p><p><a href="{$invoice_url}">View &amp; Pay Invoice</a></p>',
+            ],
+            'First Invoice Overdue Notice' => [
+                'type'    => 'invoice',
+                'subject' => 'First Overdue Notice — Invoice #{$invoice_num}',
+                'message' => '<p>Dear {$client_name},</p><p>Your invoice <strong>#{$invoice_num}</strong> (Amount Due: <strong>{$total}</strong>, Due Date: {$due_date}) is now past due.</p><p>Please submit payment at your earliest convenience:</p><p><a href="{$invoice_url}">Pay Invoice Now</a></p>',
+            ],
+            'Second Invoice Overdue Notice' => [
+                'type'    => 'invoice',
+                'subject' => 'Second Overdue Notice — Invoice #{$invoice_num}',
+                'message' => '<p>Dear {$client_name},</p><p>This is our second notice regarding overdue invoice <strong>#{$invoice_num}</strong> (Amount Due: <strong>{$total}</strong>, Due Date: {$due_date}).</p><p>Please settle this balance promptly to avoid service interruption:</p><p><a href="{$invoice_url}">Pay Invoice Now</a></p>',
+            ],
+            'Third Invoice Overdue Notice' => [
+                'type'    => 'invoice',
+                'subject' => 'Final Overdue Notice — Invoice #{$invoice_num}',
+                'message' => '<p>Dear {$client_name},</p><p>This is the final notice for overdue invoice <strong>#{$invoice_num}</strong> (Amount Due: <strong>{$total}</strong>, Due Date: {$due_date}). Associated services may be suspended automatically.</p><p><a href="{$invoice_url}">Pay Invoice Immediately</a></p>',
             ],
             'Invoice Overdue Notice' => [
                 'type'    => 'invoice',
@@ -136,20 +187,123 @@ final class MailerService
                 'subject' => 'Payment Received — Invoice #{$invoice_num}',
                 'message' => '<p>Dear {$client_name},</p><p>We have received your payment of <strong>{$amount}</strong> for Invoice <strong>#{$invoice_num}</strong>.</p><p><strong>Gateway:</strong> {$gateway}<br><strong>Transaction ID:</strong> {$trans_id}</p><p>Thank you for your business!</p>',
             ],
+            'Invoice Refund Confirmation' => [
+                'type'    => 'invoice',
+                'subject' => 'Refund Processed — Invoice #{$invoice_num}',
+                'message' => '<p>Dear {$client_name},</p><p>A refund of <strong>{$amount}</strong> has been processed for Invoice <strong>#{$invoice_num}</strong>.</p><p>If you have any questions, please contact our billing team.</p>',
+            ],
+
+            // Product/Service Messages
             'Hosting Account Welcome Email' => [
                 'type'    => 'product',
                 'subject' => 'New Account Information — {$product_name}',
                 'message' => '<p>Dear {$client_name},</p><p>Your hosting service <strong>{$product_name}</strong> has been provisioned and is now <strong>Active</strong>.</p><p><strong>Domain:</strong> {$domain}<br><strong>Username:</strong> {$username}<br><strong>Server:</strong> {$server_hostname}</p><p>Login to your Client Area for one-click panel SSO access.</p>',
             ],
+            'Dedicated/VPS Server Welcome Email' => [
+                'type'    => 'product',
+                'subject' => 'New Server Information — {$product_name}',
+                'message' => '<p>Dear {$client_name},</p><p>Your server <strong>{$product_name}</strong> has been provisioned and is ready.</p><p><strong>Hostname / Domain:</strong> {$domain}<br><strong>Primary IP / Server:</strong> {$server_hostname}<br><strong>Username:</strong> {$username}</p><p>Manage your server anytime from your Client Area.</p>',
+            ],
+            'Reseller Account Welcome Email' => [
+                'type'    => 'product',
+                'subject' => 'New Reseller Account Information — {$product_name}',
+                'message' => '<p>Dear {$client_name},</p><p>Your reseller hosting account <strong>{$product_name}</strong> is now <strong>Active</strong>.</p><p><strong>Primary Domain:</strong> {$domain}<br><strong>Username:</strong> {$username}<br><strong>Server:</strong> {$server_hostname}</p>',
+            ],
+            'Other Product/Service Welcome Email' => [
+                'type'    => 'product',
+                'subject' => 'Service Activated — {$product_name}',
+                'message' => '<p>Dear {$client_name},</p><p>Your service <strong>{$product_name}</strong> is now <strong>Active</strong>.</p><p><strong>Reference / Domain:</strong> {$domain}</p>',
+            ],
+            'Service Suspension Notification' => [
+                'type'    => 'product',
+                'subject' => 'Service Suspension Notification — {$product_name}',
+                'message' => '<p>Dear {$client_name},</p><p>Your service <strong>{$product_name}</strong> ({$domain}) has been suspended.</p><p><strong>Reason:</strong> {$suspend_reason}</p><p>Please resolve any overdue invoices in your Client Area to reactivate the service automatically.</p>',
+            ],
+            'Service Unsuspension Notification' => [
+                'type'    => 'product',
+                'subject' => 'Service Reactivated — {$product_name}',
+                'message' => '<p>Dear {$client_name},</p><p>Good news! Your service <strong>{$product_name}</strong> ({$domain}) has been unsuspended and is now <strong>Active</strong> again.</p>',
+            ],
+            'Cancellation Request Confirmation' => [
+                'type'    => 'product',
+                'subject' => 'Cancellation Request Received — {$product_name}',
+                'message' => '<p>Dear {$client_name},</p><p>We have received your cancellation request for <strong>{$product_name}</strong> ({$domain}).</p><p><strong>Cancellation Type:</strong> {$cancel_type}</p><p>Thank you for using {$company_name}.</p>',
+            ],
+
+            // Domain Messages
+            'Domain Registration Confirmation' => [
+                'type'    => 'domain',
+                'subject' => 'Domain Registration Confirmation — {$domain}',
+                'message' => '<p>Dear {$client_name},</p><p>Your domain <strong>{$domain}</strong> has been registered successfully for <strong>{$reg_period} Year(s)</strong>.</p><p>Manage your nameservers, registrar lock, and DNS anytime in your Client Area.</p>',
+            ],
+            'Domain Transfer Initiated' => [
+                'type'    => 'domain',
+                'subject' => 'Domain Transfer Initiated — {$domain}',
+                'message' => '<p>Dear {$client_name},</p><p>Your transfer request for <strong>{$domain}</strong> has been initiated with the registrar. Please watch for any confirmation email from the current registrar.</p>',
+            ],
+            'Domain Transfer Completed' => [
+                'type'    => 'domain',
+                'subject' => 'Domain Transfer Completed — {$domain}',
+                'message' => '<p>Dear {$client_name},</p><p>Your domain <strong>{$domain}</strong> transfer has completed and is now Active in your account.</p>',
+            ],
+            'Domain Renewal Confirmation' => [
+                'type'    => 'domain',
+                'subject' => 'Domain Renewal Confirmation — {$domain}',
+                'message' => '<p>Dear {$client_name},</p><p>Your domain <strong>{$domain}</strong> has been renewed successfully. New Expiry Date: <strong>{$expiry_date}</strong>.</p>',
+            ],
+            'Upcoming Domain Renewal Notice' => [
+                'type'    => 'domain',
+                'subject' => 'Upcoming Domain Renewal Notice — {$domain}',
+                'message' => '<p>Dear {$client_name},</p><p>Your domain <strong>{$domain}</strong> is scheduled to expire on <strong>{$expiry_date}</strong> ({$days_until} days remaining).</p><p>Please ensure your renewal invoice is paid or manage auto-renew in your <a href="{$domain_url}">Client Area</a>.</p>',
+            ],
+            'Expired Domain Notice' => [
+                'type'    => 'domain',
+                'subject' => 'Expired Domain Notice — {$domain}',
+                'message' => '<p>Dear {$client_name},</p><p>Your domain <strong>{$domain}</strong> expired on <strong>{$expiry_date}</strong>. Renew as soon as possible in your <a href="{$domain_url}">Client Area</a> to prevent permanent loss.</p>',
+            ],
+
+            // Support Messages
             'Support Ticket Opened' => [
                 'type'    => 'support',
                 'subject' => '[Ticket #{$tid}] {$subject}',
                 'message' => '<p>Dear {$client_name},</p><p>Your support ticket <strong>#{$tid}</strong> ({$subject}) has been opened. Our team will respond shortly.</p>',
             ],
+            'Support Ticket Opened by Admin' => [
+                'type'    => 'support',
+                'subject' => '[Ticket #{$tid}] {$subject}',
+                'message' => '<p>Dear {$client_name},</p><p>Our support team has opened ticket <strong>#{$tid}</strong> ({$subject}) for your account:</p><p>{$message}</p><p><a href="{$ticket_url}">View &amp; Reply to Ticket</a></p>',
+            ],
             'Support Ticket Reply' => [
                 'type'    => 'support',
                 'subject' => '[Ticket #{$tid}] {$subject}',
                 'message' => '<p>Dear {$client_name},</p><p>There is a new staff reply on ticket <strong>#{$tid}</strong>:</p><blockquote style="border-left:3px solid #1858a8;padding-left:12px;margin:12px 0;">{$message}</blockquote><p><a href="{$ticket_url}">View Ticket</a></p>',
+            ],
+            'Support Ticket Auto Close Notification' => [
+                'type'    => 'support',
+                'subject' => 'Ticket #{$tid} Closed Due to Inactivity',
+                'message' => '<p>Dear {$client_name},</p><p>Your support ticket <strong>#{$tid}</strong> ({$subject}) has been automatically closed due to inactivity. You may reopen it anytime from your <a href="{$ticket_url}">Client Area</a>.</p>',
+            ],
+
+            // Admin Notifications
+            'Admin: New Order Notification' => [
+                'type'    => 'admin',
+                'subject' => 'New Order #{$order_num} Placed ({$order_amount})',
+                'message' => '<p>A new order <strong>#{$order_num}</strong> has been placed by <strong>{$customer_name}</strong>.</p><p><strong>Details:</strong> {$order_details}<br><strong>Amount:</strong> {$order_amount}<br><strong>Gateway:</strong> {$payment_method}</p>',
+            ],
+            'Admin: Automatic Setup Failed' => [
+                'type'    => 'admin',
+                'subject' => 'Automatic Setup Failed — Service #{$service_id}',
+                'message' => '<p>Automatic provisioning failed for Service <strong>#{$service_id}</strong> ({$product_name} — {$domain}).</p><p><strong>Error:</strong> {$error_message}</p>',
+            ],
+            'Admin: New Cancellation Request' => [
+                'type'    => 'admin',
+                'subject' => 'New Cancellation Request — Service #{$service_id}',
+                'message' => '<p>A cancellation request ({$cancel_type}) was submitted for Service <strong>#{$service_id}</strong> ({$domain}).</p><p><strong>Reason:</strong> {$reason}</p>',
+            ],
+            'Admin: Domain Renewal Failed' => [
+                'type'    => 'admin',
+                'subject' => 'Domain Renewal Failed — {$domain}',
+                'message' => '<p>Automatic registrar renewal failed for domain <strong>{$domain}</strong>.</p><p><strong>Error:</strong> {$error_message}</p>',
             ],
         ];
     }

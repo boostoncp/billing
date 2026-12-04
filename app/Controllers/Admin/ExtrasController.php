@@ -180,6 +180,16 @@ final class ExtrasController
             'INSERT INTO quotes (client_id, subject, stage, valid_until, total, proposal) VALUES (:cid, :sub, :st, :vu, :tot, :prop)',
             ['cid' => $clientId > 0 ? $clientId : null, 'sub' => $subject, 'st' => $stage, 'vu' => $valid, 'tot' => $total, 'prop' => trim((string) ($_POST['proposal'] ?? ''))]
         );
+        $qid = (int) Database::lastInsertId();
+        if ($clientId > 0 && $stage === 'Delivered') {
+            \App\Services\MailerService::sendTemplate('Quote Delivery', $clientId, [
+                'quote_id'    => (string) $qid,
+                'subject'     => $subject,
+                'total'       => format_currency($total),
+                'valid_until' => $valid,
+                'quote_url'   => app_url('client/quotes'),
+            ]);
+        }
         flash('success', 'Quote created.');
         redirect(admin_url('billing/quotes'));
     }
@@ -616,21 +626,72 @@ final class ExtrasController
     public function emailTemplates(): void
     {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $name = trim((string) ($_POST['name'] ?? ''));
-            $sub  = trim((string) ($_POST['subject'] ?? ''));
-            $msg  = trim((string) ($_POST['message'] ?? ''));
+            if (!\App\Core\Csrf::verify()) {
+                flash('error', 'Invalid CSRF token.');
+                redirect(admin_url('setup/email-templates'));
+            }
+            $act = (string) ($_POST['action'] ?? 'save');
+            if ($act === 'sync_defaults') {
+                $added = 0;
+                foreach (\App\Services\MailerService::defaultTemplates() as $tplName => $tpl) {
+                    $exists = Database::fetchColumn('SELECT id FROM email_templates WHERE name = :n LIMIT 1', ['n' => $tplName]);
+                    if (!$exists) {
+                        Database::execute(
+                            'INSERT INTO email_templates (type, name, subject, message, disabled) VALUES (:t, :n, :s, :m, 0)',
+                            ['t' => $tpl['type'], 'n' => $tplName, 's' => $tpl['subject'], 'm' => $tpl['message']]
+                        );
+                        $added++;
+                    }
+                }
+                flash('success', "Synced default email templates ({$added} added).");
+                redirect(admin_url('setup/email-templates'));
+            } elseif ($act === 'toggle') {
+                $id = (int) ($_POST['id'] ?? 0);
+                if ($id > 0) {
+                    Database::execute('UPDATE email_templates SET disabled = IF(disabled = 1, 0, 1) WHERE id = :id', ['id' => $id]);
+                    flash('success', 'Email template status updated.');
+                }
+                redirect(admin_url('setup/email-templates'));
+            } elseif ($act === 'delete') {
+                $id = (int) ($_POST['id'] ?? 0);
+                if ($id > 0) {
+                    Database::execute('DELETE FROM email_templates WHERE id = :id', ['id' => $id]);
+                    flash('success', 'Email template deleted.');
+                }
+                redirect(admin_url('setup/email-templates'));
+            }
+
+            $editId = (int) ($_POST['id'] ?? 0);
+            $type   = preg_replace('/[^a-z]/', '', strtolower(trim((string) ($_POST['type'] ?? 'general')))) ?: 'general';
+            $name   = trim((string) ($_POST['name'] ?? ''));
+            $sub    = trim((string) ($_POST['subject'] ?? ''));
+            $msg    = trim((string) ($_POST['message'] ?? ''));
+            $dis    = !empty($_POST['disabled']) ? 1 : 0;
             if ($name !== '' && $sub !== '') {
-                Database::execute(
-                    'INSERT INTO email_templates (type, name, subject, message) VALUES (:t, :n, :s, :m)
-                     ON DUPLICATE KEY UPDATE subject = VALUES(subject), message = VALUES(message)',
-                    ['t' => trim((string) ($_POST['type'] ?? 'general')), 'n' => $name, 's' => $sub, 'm' => $msg]
-                );
-                flash('success', 'Email template saved.');
+                if ($editId > 0) {
+                    Database::execute(
+                        'UPDATE email_templates SET type = :t, name = :n, subject = :s, message = :m, disabled = :d WHERE id = :id',
+                        ['t' => $type, 'n' => $name, 's' => $sub, 'm' => $msg, 'd' => $dis, 'id' => $editId]
+                    );
+                } else {
+                    Database::execute(
+                        'INSERT INTO email_templates (type, name, subject, message, disabled) VALUES (:t, :n, :s, :m, :d)
+                         ON DUPLICATE KEY UPDATE type = VALUES(type), subject = VALUES(subject), message = VALUES(message), disabled = VALUES(disabled)',
+                        ['t' => $type, 'n' => $name, 's' => $sub, 'm' => $msg, 'd' => $dis]
+                    );
+                }
+                flash('success', "Email template '{$name}' saved.");
             }
             redirect(admin_url('setup/email-templates'));
         }
-        $items = Database::fetchAll('SELECT * FROM email_templates ORDER BY id DESC');
-        view('admin/extras/email_templates', $this->baseData('Email Templates') + ['items' => $items]);
+
+        $editId  = (int) ($_GET['edit'] ?? 0);
+        $editing = $editId > 0 ? Database::fetchOne('SELECT * FROM email_templates WHERE id = :id LIMIT 1', ['id' => $editId]) : null;
+        $items   = Database::fetchAll('SELECT * FROM email_templates ORDER BY type ASC, name ASC');
+        view('admin/extras/email_templates', $this->baseData('Email Templates') + [
+            'items'   => $items,
+            'editing' => $editing,
+        ]);
     }
 
     public function departments(): void

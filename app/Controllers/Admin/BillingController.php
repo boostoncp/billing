@@ -287,6 +287,10 @@ final class BillingController
                     );
                     Database::execute('UPDATE invoices SET status = "Refunded" WHERE id = :id', ['id' => $id]);
                 });
+                \App\Services\MailerService::sendTemplate('Invoice Refund Confirmation', (int) $invoice['client_id'], [
+                    'invoice_num' => $invoice['invoice_num'] ?: (string) $id,
+                    'amount'      => format_currency($amt),
+                ]);
                 flash('success', 'Refund recorded.');
             }
         } elseif ($action === 'send_email' && !empty($invoice['email'])) {

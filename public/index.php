@@ -54,6 +54,7 @@ $router->get('/client/invoices/{id}/print', [ClientPortalController::class, 'pri
 $router->get('/client/add-funds', [ClientPortalController::class, 'addFunds']);
 $router->post('/client/add-funds', [ClientPortalController::class, 'addFunds']);
 $router->get('/client/quotes', [ClientPortalController::class, 'quotes']);
+$router->post('/client/quotes/{id}/accept', [ClientPortalController::class, 'acceptQuote']);
 $router->get('/client/transactions', [ClientPortalController::class, 'transactions']);
 $router->get('/client/affiliates', [ClientPortalController::class, 'affiliates']);
 $router->post('/client/affiliates', [ClientPortalController::class, 'affiliates']);

@@ -183,6 +183,28 @@ final class OrderCartController
 
         Cache::forget('admin:dashboard:stats');
         HookEngine::run('AfterShoppingCartCheckout', ['invoice_id' => $invoiceId]);
+        $invNum = 'INV-' . str_pad((string) $invoiceId, 5, '0', STR_PAD_LEFT);
+        $ordDesc = ($mode === 'transfer' ? 'Domain Transfer' : 'Domain Registration') . " - {$domain} ({$years} Year" . ($years > 1 ? 's' : '') . ')';
+        MailerService::sendTemplate('Order Confirmation', $clientId, [
+            'order_num'      => $orderNum,
+            'order_details'  => $ordDesc,
+            'order_amount'   => format_currency($total),
+            'payment_method' => ucfirst($gateway),
+            'invoice_url'    => app_url("client/invoices/{$invoiceId}"),
+        ]);
+        MailerService::sendTemplate('Invoice Created', $clientId, [
+            'invoice_num' => $invNum,
+            'total'       => format_currency($total),
+            'due_date'    => format_date(date('Y-m-d', strtotime("+{$invDueDays} days")), true),
+            'invoice_url' => app_url("client/invoices/{$invoiceId}"),
+        ]);
+        MailerService::sendAdminTemplate('Admin: New Order Notification', [
+            'order_num'      => $orderNum,
+            'customer_name'  => (string) ($client['email'] ?? ("Client #{$clientId}")),
+            'order_details'  => $ordDesc,
+            'order_amount'   => format_currency($total),
+            'payment_method' => ucfirst($gateway),
+        ]);
         if ($total <= 0) {
             ProvisioningService::provisionPaidInvoice($invoiceId);
         }
@@ -568,11 +590,26 @@ final class OrderCartController
                 ['cid' => $clientId, 'd' => "Order #{$orderNum} notes: " . substr($orderNotes, 0, 420), 'ip' => client_ip()]
             );
         }
+        $ordDesc = $product['name'] . ($domain !== '' ? " - {$domain}" : '') . " ({$cycle})";
+        MailerService::sendTemplate('Order Confirmation', $clientId, [
+            'order_num'      => $orderNum,
+            'order_details'  => $ordDesc,
+            'order_amount'   => format_currency($finalAmount),
+            'payment_method' => ucfirst($gateway),
+            'invoice_url'    => app_url("client/invoices/{$invoiceId}"),
+        ]);
         MailerService::sendTemplate('Invoice Created', $clientId, [
             'invoice_num' => $invNum,
             'total'       => format_currency($finalAmount),
             'due_date'    => format_date(date('Y-m-d', strtotime("+{$invDueDays} days")), true),
             'invoice_url' => app_url("client/invoices/{$invoiceId}"),
+        ]);
+        MailerService::sendAdminTemplate('Admin: New Order Notification', [
+            'order_num'      => $orderNum,
+            'customer_name'  => (string) ($client['email'] ?? ("Client #{$clientId}")),
+            'order_details'  => $ordDesc,
+            'order_amount'   => format_currency($finalAmount),
+            'payment_method' => ucfirst($gateway),
         ]);
         $redirMode = Settings::get('auto_redirect_checkout', 'invoice');
         if ($redirMode === 'complete') {

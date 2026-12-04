@@ -134,13 +134,28 @@ final class ClientPortalController
             flash('error', 'Online cancellation requests are disabled. Please open a support ticket.');
             redirect(app_url("client/services/{$id}"));
         }
-        $service = Database::fetchOne('SELECT id FROM hosting_services WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $id, 'cid' => (int) $c['id']]);
+        $service = Database::fetchOne(
+            'SELECT hs.id, hs.domain, p.name AS product_name FROM hosting_services hs LEFT JOIN products p ON p.id = hs.product_id WHERE hs.id = :id AND hs.client_id = :cid LIMIT 1',
+            ['id' => $id, 'cid' => (int) $c['id']]
+        );
         if ($service) {
             $type = ($_POST['type'] ?? '') === 'Immediate' ? 'Immediate' : 'End of Billing Period';
+            $reason = trim((string) ($_POST['reason'] ?? ''));
             Database::execute(
                 'INSERT INTO cancellation_requests (client_id, service_id, type, reason) VALUES (:cid, :sid, :t, :r)',
-                ['cid' => (int) $c['id'], 'sid' => $id, 't' => $type, 'r' => trim((string) ($_POST['reason'] ?? ''))]
+                ['cid' => (int) $c['id'], 'sid' => $id, 't' => $type, 'r' => $reason]
             );
+            MailerService::sendTemplate('Cancellation Request Confirmation', (int) $c['id'], [
+                'product_name' => (string) ($service['product_name'] ?: 'Hosting Service'),
+                'domain'       => (string) ($service['domain'] ?: '—'),
+                'cancel_type'  => $type,
+            ]);
+            MailerService::sendAdminTemplate('Admin: New Cancellation Request', [
+                'service_id'  => (string) $id,
+                'domain'      => (string) ($service['domain'] ?: '—'),
+                'cancel_type' => $type,
+                'reason'      => $reason !== '' ? $reason : 'No reason provided',
+            ]);
             flash('success', 'Cancellation request submitted.');
         }
         redirect(app_url("client/services/{$id}"));
@@ -492,7 +507,60 @@ final class ClientPortalController
     {
         $c = Auth::requireClient();
         $quotes = Database::fetchAll('SELECT * FROM quotes WHERE client_id = :id ORDER BY id DESC', ['id' => (int) $c['id']]);
-        Theme::client('quotes', ['pageTitle' => 'My Quotes', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'quotes' => $quotes]);
+        Theme::client('quotes', [
+            'pageTitle'   => 'My Quotes',
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'quotes'      => $quotes,
+            'success'     => flash('success'),
+            'error'       => flash('error'),
+        ]);
+    }
+
+    public function acceptQuote(array $params): void
+    {
+        $c = Auth::requireClient();
+        if (!\App\Core\Csrf::verify()) {
+            flash('error', 'Invalid CSRF token.');
+            redirect(app_url('client/quotes'));
+        }
+        $qid = (int) ($params['id'] ?? 0);
+        $cid = (int) $c['id'];
+        $q = Database::fetchOne('SELECT * FROM quotes WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $qid, 'cid' => $cid]);
+        if (!$q || !in_array($q['stage'], ['Draft', 'Delivered', 'On Hold'], true)) {
+            flash('error', 'Quote cannot be accepted.');
+            redirect(app_url('client/quotes'));
+        }
+
+        $amt = max(0.0, (float) ($q['total'] ?? 0));
+        $dueDays = max(0, (int) Settings::get('invoice_due_days', '7'));
+        $invId = Database::transaction(static function () use ($cid, $qid, $q, $amt, $dueDays): int {
+            Database::execute(
+                'INSERT INTO invoices (client_id, date_created, due_date, subtotal, total, payment_method, status)
+                 VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL :due DAY), :sub, :tot, "banktransfer", :st)',
+                ['cid' => $cid, 'due' => $dueDays, 'sub' => $amt, 'tot' => $amt, 'st' => $amt <= 0 ? 'Paid' : 'Unpaid']
+            );
+            $id = (int) Database::lastInsertId();
+            $invNum = 'INV-' . str_pad((string) $id, 5, '0', STR_PAD_LEFT);
+            Database::execute('UPDATE invoices SET invoice_num = :n WHERE id = :id', ['n' => $invNum, 'id' => $id]);
+            Database::execute(
+                'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed)
+                 VALUES (:iid, :cid, "Quote", :qid, :desc, :amt, 0)',
+                ['iid' => $id, 'cid' => $cid, 'qid' => $qid, 'desc' => 'Quote #' . $qid . ': ' . $q['subject'], 'amt' => $amt]
+            );
+            Database::execute("UPDATE quotes SET stage = 'Accepted' WHERE id = :id", ['id' => $qid]);
+            return $id;
+        });
+
+        $invNum = 'INV-' . str_pad((string) $invId, 5, '0', STR_PAD_LEFT);
+        MailerService::sendTemplate('Quote Accepted', $cid, [
+            'quote_id'    => (string) $qid,
+            'subject'     => (string) $q['subject'],
+            'invoice_num' => $invNum,
+            'total'       => format_currency($amt),
+            'invoice_url' => app_url("client/invoices/{$invId}"),
+        ]);
+        flash('success', "Quote #{$qid} accepted and invoice #{$invNum} created.");
+        redirect(app_url("client/invoices/{$invId}"));
     }
 
     public function transactions(): void

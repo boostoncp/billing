@@ -134,16 +134,35 @@ final class ProvisioningService
                     if (!empty($dRow['order_id'])) {
                         Database::execute("UPDATE orders SET status = 'Active' WHERE id = :oid", ['oid' => (int) $dRow['order_id']]);
                     }
+                    MailerService::sendTemplate(
+                        $isTransfer ? 'Domain Transfer Initiated' : 'Domain Registration Confirmation',
+                        (int) $dRow['client_id'],
+                        [
+                            'domain'     => (string) $dRow['domain'],
+                            'reg_period' => (string) ($dRow['registration_period'] ?? 1),
+                        ]
+                    );
                 }
             } elseif (Settings::get('auto_renew_on_payment', '1') === '1' && in_array($dRow['status'] ?? '', ['Active', 'Expired'], true)) {
                 $dRes = ModuleLoader::runRegistrarAction($dRow, 'RenewDomain');
-                $yrs = max(1, (int) ($dRow['registration_period'] ?? 1));
-                $baseExp = (!empty($dRow['expiry_date']) && $dRow['expiry_date'] > date('Y-m-d')) ? (string) $dRow['expiry_date'] : date('Y-m-d');
-                $newExp = date('Y-m-d', strtotime($baseExp . " +{$yrs} year"));
-                Database::execute(
-                    "UPDATE domains SET expiry_date = :exp, next_due_date = :due, status = 'Active' WHERE id = :id",
-                    ['exp' => $newExp, 'due' => $newExp, 'id' => (int) $dRow['id']]
-                );
+                if (!empty($dRes['ok'])) {
+                    $yrs = max(1, (int) ($dRow['registration_period'] ?? 1));
+                    $baseExp = (!empty($dRow['expiry_date']) && $dRow['expiry_date'] > date('Y-m-d')) ? (string) $dRow['expiry_date'] : date('Y-m-d');
+                    $newExp = date('Y-m-d', strtotime($baseExp . " +{$yrs} year"));
+                    Database::execute(
+                        "UPDATE domains SET expiry_date = :exp, next_due_date = :due, status = 'Active' WHERE id = :id",
+                        ['exp' => $newExp, 'due' => $newExp, 'id' => (int) $dRow['id']]
+                    );
+                    MailerService::sendTemplate('Domain Renewal Confirmation', (int) $dRow['client_id'], [
+                        'domain'      => (string) $dRow['domain'],
+                        'expiry_date' => $newExp,
+                    ]);
+                } else {
+                    MailerService::sendAdminTemplate('Admin: Domain Renewal Failed', [
+                        'domain'        => (string) $dRow['domain'],
+                        'error_message' => (string) ($dRes['error'] ?? 'Registrar renewal failed'),
+                    ]);
+                }
             }
         }
     }
@@ -151,7 +170,7 @@ final class ProvisioningService
     public static function runAction(int $serviceId, string $action, ?int $adminId = null): array
     {
         $service = Database::fetchOne(
-            'SELECT hs.*, p.name AS product_name, p.server_module, p.server_group_id, p.module_config, s.hostname, s.ip_address AS server_ip, s.port, s.use_ssl, s.username AS server_user, s.password_enc AS server_pass_enc, s.api_token_enc, c.email AS client_email, c.first_name AS client_first, c.last_name AS client_last, c.phone AS client_phone, c.address1 AS client_addr1, c.city AS client_city, c.country AS client_country
+            'SELECT hs.*, p.name AS product_name, p.type AS product_type, p.server_module, p.server_group_id, p.module_config, s.hostname, s.ip_address AS server_ip, s.port, s.use_ssl, s.username AS server_user, s.password_enc AS server_pass_enc, s.api_token_enc, c.email AS client_email, c.first_name AS client_first, c.last_name AS client_last, c.phone AS client_phone, c.address1 AS client_addr1, c.city AS client_city, c.country AS client_country
              FROM hosting_services hs
              LEFT JOIN products p ON p.id = hs.product_id
              LEFT JOIN servers s ON s.id = hs.server_id
@@ -277,13 +296,39 @@ final class ProvisioningService
             }
             HookEngine::run('AfterModule' . $action, ['service_id' => $serviceId]);
             if ($action === 'CreateAccount') {
-                MailerService::sendTemplate('Hosting Account Welcome Email', (int) $service['client_id'], [
+                $customTpl = trim((string) ($modCfg['welcome_email'] ?? ''));
+                $defaultTplByType = match ((string) ($service['product_type'] ?? 'hostingaccount')) {
+                    'server'          => 'Dedicated/VPS Server Welcome Email',
+                    'reselleraccount' => 'Reseller Account Welcome Email',
+                    'other'           => 'Other Product/Service Welcome Email',
+                    default           => 'Hosting Account Welcome Email',
+                };
+                $tplToSend = $customTpl !== '' ? $customTpl : $defaultTplByType;
+                MailerService::sendTemplate($tplToSend, (int) $service['client_id'], [
                     'product_name'    => (string) ($service['product_name'] ?: 'Hosting Service'),
                     'domain'          => (string) ($service['domain'] ?: '—'),
                     'username'        => (string) ($service['username'] ?: '—'),
                     'server_hostname' => (string) ($service['hostname'] ?: '—'),
                 ]);
+            } elseif ($action === 'SuspendAccount' && Settings::get('cron_send_suspend_email', '1') === '1') {
+                MailerService::sendTemplate('Service Suspension Notification', (int) $service['client_id'], [
+                    'product_name'   => (string) ($service['product_name'] ?: 'Hosting Service'),
+                    'domain'         => (string) ($service['domain'] ?: '—'),
+                    'suspend_reason' => (string) ($service['suspend_reason'] ?: 'Overdue on Payment'),
+                ]);
+            } elseif ($action === 'UnsuspendAccount' && Settings::get('cron_send_unsuspend_email', '1') === '1') {
+                MailerService::sendTemplate('Service Unsuspension Notification', (int) $service['client_id'], [
+                    'product_name' => (string) ($service['product_name'] ?: 'Hosting Service'),
+                    'domain'       => (string) ($service['domain'] ?: '—'),
+                ]);
             }
+        } elseif ($action === 'CreateAccount') {
+            MailerService::sendAdminTemplate('Admin: Automatic Setup Failed', [
+                'service_id'    => (string) $serviceId,
+                'product_name'  => (string) ($service['product_name'] ?: 'Hosting Service'),
+                'domain'        => (string) ($service['domain'] ?: '—'),
+                'error_message' => $result,
+            ]);
         }
 
         Database::execute(

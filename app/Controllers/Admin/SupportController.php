@@ -133,7 +133,12 @@ final class SupportController
         });
 
         if ($client && !empty($client['email'])) {
-            MailerService::send((int) $client['id'], (string) $client['email'], "[Ticket #{$tid}] {$subject}", nl2br(e($message)));
+            MailerService::sendTemplate('Support Ticket Opened by Admin', (int) $client['id'], [
+                'tid'        => $tid,
+                'subject'    => $subject,
+                'message'    => $message,
+                'ticket_url' => app_url("client/tickets/{$ticketId}"),
+            ]);
         }
 
         Cache::forget('admin:dashboard:stats');

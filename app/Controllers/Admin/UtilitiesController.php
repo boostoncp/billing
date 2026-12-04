@@ -76,13 +76,19 @@ final class UtilitiesController
             redirect(admin_url('utilities/automation'));
         }
         Settings::set('cron_invoice_days', (string) max(1, (int) ($_POST['cron_invoice_days'] ?? 7)));
+        Settings::set('cron_unpaid_reminder_days', (string) max(0, (int) ($_POST['cron_unpaid_reminder_days'] ?? 7)));
         Settings::set('cron_suspend_days', (string) max(1, (int) ($_POST['cron_suspend_days'] ?? 5)));
         Settings::set('cron_terminate_days', (string) max(7, (int) ($_POST['cron_terminate_days'] ?? 30)));
         Settings::set('cron_close_tickets_days', (string) max(0, (int) ($_POST['cron_close_tickets_days'] ?? 7)));
         Settings::set('cron_auto_suspend', isset($_POST['cron_auto_suspend']) ? '1' : '0');
         Settings::set('cron_auto_terminate', isset($_POST['cron_auto_terminate']) ? '1' : '0');
+        Settings::set('cron_process_cancellations', isset($_POST['cron_process_cancellations']) ? '1' : '0');
         Settings::set('cron_send_emails', isset($_POST['cron_send_emails']) ? '1' : '0');
+        Settings::set('cron_send_suspend_email', isset($_POST['cron_send_suspend_email']) ? '1' : '0');
+        Settings::set('cron_send_unsuspend_email', isset($_POST['cron_send_unsuspend_email']) ? '1' : '0');
         Settings::set('cron_auto_apply_credit', isset($_POST['cron_auto_apply_credit']) ? '1' : '0');
+        Settings::set('cron_sync_exchange_rates', isset($_POST['cron_sync_exchange_rates']) ? '1' : '0');
+        Settings::set('cron_update_client_status', isset($_POST['cron_update_client_status']) ? '1' : '0');
         flash('success', 'Automation settings saved.');
         redirect(admin_url('utilities/automation'));
     }

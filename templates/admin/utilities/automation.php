@@ -63,15 +63,19 @@ ob_start();
               <input type="number" min="1" max="90" name="cron_invoice_days" class="form-control form-control-sm" value="<?= e($settings['cron_invoice_days'] ?? '7') ?>">
             </div>
             <div class="col-sm-6">
+              <label class="form-label small">Payment Reminder Days Before Due (0=Off)</label>
+              <input type="number" min="0" max="60" name="cron_unpaid_reminder_days" class="form-control form-control-sm" value="<?= e($settings['cron_unpaid_reminder_days'] ?? '7') ?>">
+            </div>
+            <div class="col-sm-4">
               <label class="form-label small">Auto-Suspend Days After Due</label>
               <input type="number" min="1" max="90" name="cron_suspend_days" class="form-control form-control-sm" value="<?= e($settings['cron_suspend_days'] ?? '5') ?>">
             </div>
-            <div class="col-sm-6">
+            <div class="col-sm-4">
               <label class="form-label small">Auto-Terminate Days After Due</label>
               <input type="number" min="7" max="365" name="cron_terminate_days" class="form-control form-control-sm" value="<?= e($settings['cron_terminate_days'] ?? '30') ?>">
             </div>
-            <div class="col-sm-6">
-              <label class="form-label small">Auto-Close Answered Tickets (Days, 0=Off)</label>
+            <div class="col-sm-4">
+              <label class="form-label small">Close Inactive Tickets (Days, 0=Off)</label>
               <input type="number" min="0" max="180" name="cron_close_tickets_days" class="form-control form-control-sm" value="<?= e($settings['cron_close_tickets_days'] ?? '7') ?>">
             </div>
           </div>
@@ -86,12 +90,32 @@ ob_start();
               <span class="form-check-label small text-danger">Enable Automatic Service Termination (Permanent delete after grace period)</span>
             </label>
             <label class="form-check form-switch mb-0">
+              <input class="form-check-input" type="checkbox" name="cron_process_cancellations" value="1" <?= ($settings['cron_process_cancellations'] ?? '1') === '1' ? 'checked' : '' ?>>
+              <span class="form-check-label small">Process Pending Cancellation Requests Automatically</span>
+            </label>
+            <label class="form-check form-switch mb-0">
               <input class="form-check-input" type="checkbox" name="cron_auto_apply_credit" value="1" <?= ($settings['cron_auto_apply_credit'] ?? '1') === '1' ? 'checked' : '' ?>>
               <span class="form-check-label small">Auto-Apply Client Credit Balance to Renewal Invoices</span>
             </label>
             <label class="form-check form-switch mb-0">
               <input class="form-check-input" type="checkbox" name="cron_send_emails" value="1" <?= ($settings['cron_send_emails'] ?? '1') === '1' ? 'checked' : '' ?>>
-              <span class="form-check-label small">Send Invoice Created &amp; Overdue Reminder Emails</span>
+              <span class="form-check-label small">Send Billing, Domain &amp; Ticket Reminder Emails</span>
+            </label>
+            <label class="form-check form-switch mb-0">
+              <input class="form-check-input" type="checkbox" name="cron_send_suspend_email" value="1" <?= ($settings['cron_send_suspend_email'] ?? '1') === '1' ? 'checked' : '' ?>>
+              <span class="form-check-label small">Send Service Suspension Email</span>
+            </label>
+            <label class="form-check form-switch mb-0">
+              <input class="form-check-input" type="checkbox" name="cron_send_unsuspend_email" value="1" <?= ($settings['cron_send_unsuspend_email'] ?? '1') === '1' ? 'checked' : '' ?>>
+              <span class="form-check-label small">Send Service Unsuspension Email</span>
+            </label>
+            <label class="form-check form-switch mb-0">
+              <input class="form-check-input" type="checkbox" name="cron_sync_exchange_rates" value="1" <?= ($settings['cron_sync_exchange_rates'] ?? '1') === '1' ? 'checked' : '' ?>>
+              <span class="form-check-label small">Daily Auto-Sync Currency Exchange Rates</span>
+            </label>
+            <label class="form-check form-switch mb-0">
+              <input class="form-check-input" type="checkbox" name="cron_update_client_status" value="1" <?= ($settings['cron_update_client_status'] ?? '1') === '1' ? 'checked' : '' ?>>
+              <span class="form-check-label small">Auto-Update Client Status (Active / Inactive)</span>
             </label>
           </div>
 

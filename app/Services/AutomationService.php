@@ -216,38 +216,73 @@ final class AutomationService
             }
         }
 
-        // 2c. Send Overdue Invoice Reminder emails (max once per invoice every 3 days)
+        // 2c. Send Upcoming Payment Reminder + 3-Step Overdue Invoice Notices
         if ($sendEmails) {
+            $unpaidDays = max(0, (int) Settings::get('cron_unpaid_reminder_days', '7'));
+            if ($unpaidDays > 0) {
+                $upcomingInv = Database::fetchAll(
+                    "SELECT i.id, i.invoice_num, i.total, i.due_date, i.client_id
+                     FROM invoices i
+                     JOIN clients c ON c.id = i.client_id
+                     WHERE i.status = 'Unpaid'
+                       AND i.due_date >= CURDATE()
+                       AND i.due_date <= DATE_ADD(CURDATE(), INTERVAL :days DAY)
+                       AND (c.overdue_notices IS NULL OR c.overdue_notices = 1)
+                     ORDER BY i.id ASC LIMIT 25",
+                    ['days' => $unpaidDays]
+                );
+                foreach ($upcomingInv as $ui) {
+                    $invNum = (string) ($ui['invoice_num'] ?: $ui['id']);
+                    $sent = Database::fetchColumn(
+                        "SELECT id FROM email_logs WHERE client_id = :cid AND subject LIKE :sub LIMIT 1",
+                        ['cid' => (int) $ui['client_id'], 'sub' => '%Upcoming Payment Reminder%' . $invNum . '%']
+                    );
+                    if (!$sent && MailerService::sendTemplate('Invoice Payment Reminder', (int) $ui['client_id'], [
+                        'invoice_num' => $invNum,
+                        'total'       => format_currency($ui['total']),
+                        'due_date'    => (string) $ui['due_date'],
+                        'invoice_url' => app_url('client/invoices/' . (int) $ui['id']),
+                    ])) {
+                        $stats['emails_sent']++;
+                    }
+                }
+            }
+
+            $overdueStages = [
+                ['days' => max(1, (int) Settings::get('cron_overdue_1_days', '1')), 'tpl' => 'First Invoice Overdue Notice',  'match' => 'First Overdue Notice%'],
+                ['days' => max(2, (int) Settings::get('cron_overdue_2_days', '2')), 'tpl' => 'Second Invoice Overdue Notice', 'match' => 'Second Overdue Notice%'],
+                ['days' => max(3, (int) Settings::get('cron_overdue_3_days', '3')), 'tpl' => 'Third Invoice Overdue Notice',  'match' => 'Final Overdue Notice%'],
+            ];
             $overdueNotices = Database::fetchAll(
-                "SELECT i.id, i.invoice_num, i.total, i.due_date, i.client_id, c.overdue_notices
+                "SELECT i.id, i.invoice_num, i.total, i.due_date, i.client_id, DATEDIFF(CURDATE(), i.due_date) AS days_past
                  FROM invoices i
                  JOIN clients c ON c.id = i.client_id
                  WHERE i.status = 'Overdue'
                    AND (c.overdue_notices IS NULL OR c.overdue_notices = 1)
-                 ORDER BY i.id ASC
-                 LIMIT 25"
+                 ORDER BY i.id ASC LIMIT 30"
             );
             foreach ($overdueNotices as $ov) {
                 $invNum = (string) ($ov['invoice_num'] ?: $ov['id']);
-                $recentlySent = Database::fetchColumn(
-                    "SELECT id FROM email_logs
-                     WHERE client_id = :cid
-                       AND subject LIKE :sub
-                       AND created_at >= DATE_SUB(NOW(), INTERVAL 3 DAY)
-                     LIMIT 1",
-                    ['cid' => (int) $ov['client_id'], 'sub' => '%' . $invNum . '%']
-                );
-                if ($recentlySent) {
-                    continue;
-                }
-                $ok = MailerService::sendTemplate('Invoice Overdue Notice', (int) $ov['client_id'], [
-                    'invoice_num' => $invNum,
-                    'total'       => format_currency($ov['total']),
-                    'due_date'    => (string) $ov['due_date'],
-                    'invoice_url' => app_url('client/invoices/' . (int) $ov['id']),
-                ]);
-                if ($ok) {
-                    $stats['emails_sent']++;
+                $daysPast = (int) ($ov['days_past'] ?? 0);
+                foreach ($overdueStages as $st) {
+                    if ($daysPast < $st['days']) {
+                        continue;
+                    }
+                    $already = Database::fetchColumn(
+                        "SELECT id FROM email_logs WHERE client_id = :cid AND subject LIKE :m AND subject LIKE :n LIMIT 1",
+                        ['cid' => (int) $ov['client_id'], 'm' => $st['match'], 'n' => '%' . $invNum . '%']
+                    );
+                    if (!$already) {
+                        if (MailerService::sendTemplate($st['tpl'], (int) $ov['client_id'], [
+                            'invoice_num' => $invNum,
+                            'total'       => format_currency($ov['total']),
+                            'due_date'    => (string) $ov['due_date'],
+                            'invoice_url' => app_url('client/invoices/' . (int) $ov['id']),
+                        ])) {
+                            $stats['emails_sent']++;
+                        }
+                        break; // send at most 1 escalation email per invoice per run
+                    }
                 }
             }
         }
@@ -282,6 +317,26 @@ final class AutomationService
             foreach ($termServices as $ts) {
                 $res = ProvisioningService::runAction((int) $ts['id'], 'TerminateAccount', null);
                 if ($res['ok']) {
+                    $stats['services_terminated']++;
+                }
+            }
+        }
+
+        // 3c. Process Client Cancellation Requests (Immediate or End of Billing Period when due)
+        if (Settings::get('cron_process_cancellations', '1') === '1') {
+            $cancels = Database::fetchAll(
+                "SELECT cr.id AS req_id, cr.type, hs.id AS svc_id, hs.status AS svc_status, hs.next_due_date
+                 FROM cancellation_requests cr
+                 INNER JOIN hosting_services hs ON hs.id = cr.service_id
+                 WHERE cr.status = 'Pending'
+                   AND hs.status IN ('Active', 'Suspended')
+                   AND (cr.type = 'Immediate' OR hs.next_due_date IS NULL OR hs.next_due_date <= CURDATE())
+                 ORDER BY cr.id ASC LIMIT 25"
+            );
+            foreach ($cancels as $cr) {
+                $res = ProvisioningService::runAction((int) $cr['svc_id'], 'TerminateAccount', null);
+                if (!empty($res['ok'])) {
+                    Database::execute("UPDATE cancellation_requests SET status = 'Completed' WHERE id = :id", ['id' => (int) $cr['req_id']]);
                     $stats['services_terminated']++;
                 }
             }
@@ -336,14 +391,113 @@ final class AutomationService
             }
         }
 
-        // 5. Auto-close inactive answered support tickets
+        // 4b. Domain Upcoming Renewal & Expired Notices
+        if ($sendEmails) {
+            $domAlerts = Database::fetchAll(
+                "SELECT id, client_id, domain, expiry_date, DATEDIFF(expiry_date, CURDATE()) AS days_left
+                 FROM domains
+                 WHERE status IN ('Active','Expired')
+                   AND expiry_date IS NOT NULL
+                   AND (do_not_renew IS NULL OR do_not_renew = 0)
+                   AND expiry_date <= DATE_ADD(CURDATE(), INTERVAL 30 DAY)
+                 ORDER BY id ASC LIMIT 25"
+            );
+            foreach ($domAlerts as $da) {
+                $daysLeft = (int) ($da['days_left'] ?? 0);
+                $isExpired = $daysLeft < 0;
+                $tplName = $isExpired ? 'Expired Domain Notice' : 'Upcoming Domain Renewal Notice';
+                if (!$isExpired && $daysLeft > 7 && $daysLeft !== 30) {
+                    // Send at <=30d once, and <=7d once
+                    if ($daysLeft > 7) {
+                        $tag = '%Upcoming Domain Renewal Notice%' . $da['domain'] . '%';
+                    }
+                }
+                $window = $isExpired ? 14 : ($daysLeft <= 7 ? 6 : 20);
+                $sent = Database::fetchColumn(
+                    "SELECT id FROM email_logs
+                     WHERE client_id = :cid AND subject LIKE :dom AND created_at >= DATE_SUB(NOW(), INTERVAL :w DAY)
+                     LIMIT 1",
+                    ['cid' => (int) $da['client_id'], 'dom' => '%' . $da['domain'] . '%', 'w' => $window]
+                );
+                if (!$sent) {
+                    if (MailerService::sendTemplate($tplName, (int) $da['client_id'], [
+                        'domain'      => (string) $da['domain'],
+                        'expiry_date' => (string) $da['expiry_date'],
+                        'days_until'  => (string) max(0, $daysLeft),
+                        'domain_url'  => app_url('client/domains/' . (int) $da['id']),
+                    ])) {
+                        $stats['emails_sent']++;
+                    }
+                }
+            }
+        }
+
+        // 5. Auto-close inactive answered support tickets + notify client
         if ($closeTicketDays > 0) {
-            $stats['tickets_closed'] = Database::execute(
-                "UPDATE tickets
-                 SET status = 'Closed', updated_at = NOW()
+            $closingTickets = Database::fetchAll(
+                "SELECT id, tid, client_id, subject FROM tickets
                  WHERE status = 'Answered'
-                   AND updated_at <= DATE_SUB(NOW(), INTERVAL :days DAY)",
+                   AND updated_at <= DATE_SUB(NOW(), INTERVAL :days DAY)
+                 LIMIT 50",
                 ['days' => $closeTicketDays]
+            );
+            foreach ($closingTickets as $ct) {
+                Database::execute("UPDATE tickets SET status = 'Closed', updated_at = NOW() WHERE id = :id", ['id' => (int) $ct['id']]);
+                $stats['tickets_closed']++;
+                if ($sendEmails && !empty($ct['client_id'])) {
+                    if (MailerService::sendTemplate('Support Ticket Auto Close Notification', (int) $ct['client_id'], [
+                        'tid'        => (string) $ct['tid'],
+                        'subject'    => (string) $ct['subject'],
+                        'ticket_url' => app_url('client/tickets/' . (int) $ct['id']),
+                    ])) {
+                        $stats['emails_sent']++;
+                    }
+                }
+            }
+        }
+
+        // 6. Daily Currency Exchange Rate Auto-Sync (once per 24h)
+        if (Settings::get('cron_sync_exchange_rates', '1') === '1' && Settings::get('cron_fx_last_sync', '') < date('Y-m-d')) {
+            try {
+                $defCur = Database::fetchOne('SELECT code FROM currencies WHERE is_default = 1 LIMIT 1');
+                $baseCode = strtoupper(trim((string) ($defCur['code'] ?? 'USD'))) ?: 'USD';
+                $nonDef = Database::fetchAll('SELECT id, code FROM currencies WHERE is_default = 0');
+                if (!empty($nonDef)) {
+                    $ch = curl_init('https://open.er-api.com/v6/latest/' . urlencode($baseCode));
+                    if ($ch !== false) {
+                        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 8, CURLOPT_HTTPHEADER => ['Accept: application/json']]);
+                        $raw = curl_exec($ch);
+                        $fx = is_string($raw) ? json_decode($raw, true) : null;
+                        if (is_array($fx) && ($fx['result'] ?? '') === 'success' && is_array($fx['rates'] ?? null)) {
+                            foreach ($nonDef as $nc) {
+                                $cCode = strtoupper(trim((string) $nc['code']));
+                                if (isset($fx['rates'][$cCode]) && (float) $fx['rates'][$cCode] > 0) {
+                                    Database::execute('UPDATE currencies SET rate = :r WHERE id = :id', ['r' => round((float) $fx['rates'][$cCode], 6), 'id' => (int) $nc['id']]);
+                                }
+                            }
+                            Cache::forget('system:currencies:all');
+                            Settings::set('cron_fx_last_sync', date('Y-m-d'));
+                        }
+                    }
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        // 7. Client Status Auto-Update (Active vs Inactive based on active services/domains)
+        if (Settings::get('cron_update_client_status', '1') === '1') {
+            Database::execute(
+                "UPDATE clients c SET c.status = 'Active'
+                 WHERE c.status = 'Inactive'
+                   AND (EXISTS (SELECT 1 FROM hosting_services hs WHERE hs.client_id = c.id AND hs.status = 'Active')
+                        OR EXISTS (SELECT 1 FROM domains d WHERE d.client_id = c.id AND d.status = 'Active'))"
+            );
+            Database::execute(
+                "UPDATE clients c SET c.status = 'Inactive'
+                 WHERE c.status = 'Active'
+                   AND c.created_at < DATE_SUB(NOW(), INTERVAL 7 DAY)
+                   AND NOT EXISTS (SELECT 1 FROM hosting_services hs WHERE hs.client_id = c.id AND hs.status = 'Active')
+                   AND NOT EXISTS (SELECT 1 FROM domains d WHERE d.client_id = c.id AND d.status = 'Active')"
             );
         }
 

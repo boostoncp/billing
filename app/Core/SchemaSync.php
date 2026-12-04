@@ -217,7 +217,7 @@ final class SchemaSync
             ]);
         }
 
-        Cache::set('system:schema_sync:v7', true, 86400);
+        Cache::set('system:schema_sync:v8', true, 86400);
     }
 
     private static function addColumnIfMissing(\PDO $pdo, string $table, string $col, string $def): void
