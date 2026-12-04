@@ -293,10 +293,10 @@ final class OrderCartController
 
         $modCfg = json_decode((string) ($product['module_config'] ?? '{}'), true) ?: [];
         $assignedCogIds = array_map('intval', (array) ($modCfg['config_option_groups'] ?? []));
-        // Also scan configurable_option_groups where assigned_products includes $id
+        // Also scan configurable_option_groups where assigned_products includes $pid
         foreach (Database::fetchAll('SELECT id, assigned_products FROM configurable_option_groups') as $cgRow) {
             $ap = json_decode((string) ($cgRow['assigned_products'] ?? '[]'), true);
-            if (is_array($ap) && in_array($id, array_map('intval', $ap), true)) {
+            if (is_array($ap) && in_array($pid, array_map('intval', $ap), true)) {
                 $assignedCogIds[] = (int) $cgRow['id'];
             }
         }
@@ -307,7 +307,7 @@ final class OrderCartController
         } else {
             $configOptions = [];
         }
-        $customFields = Database::fetchAll('SELECT * FROM product_custom_fields WHERE product_id = :pid AND admin_only = 0 AND show_order = 1 ORDER BY sort_order ASC, id ASC', ['pid' => $id]);
+        $customFields = Database::fetchAll('SELECT * FROM product_custom_fields WHERE product_id = :pid AND admin_only = 0 AND show_order = 1 ORDER BY sort_order ASC, id ASC', ['pid' => $pid]);
         $addons = Database::fetchAll('SELECT * FROM product_addons WHERE hidden = 0 ORDER BY id ASC');
         $client = Auth::client();
         $taxRule = $this->resolveTaxRule($client ? (int) $client['id'] : 0);
