@@ -2,7 +2,10 @@
 ob_start();
 $preDomain = trim((string) ($_GET['domain'] ?? ''));
 ?>
-<h1 class="h4 fw-semibold mb-3">Order Hosting &amp; Services</h1>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h4 fw-semibold mb-0">Order Hosting &amp; Services</h1>
+  <a href="<?= e(app_url('cart/domains')) ?>" class="btn btn-outline-primary btn-sm"><i class="bi bi-globe me-1"></i> Register / Transfer a Domain</a>
+</div>
 
 <div class="card mb-4">
   <div class="card-body">
@@ -15,6 +18,15 @@ $preDomain = trim((string) ($_GET['domain'] ?? ''));
       </div>
     </form>
     <div id="bb-domain-result" class="mt-2 small d-none"></div>
+    <?php if (!empty($tlds)): ?>
+      <div class="d-flex flex-wrap gap-2 mt-2 pt-2 border-top small">
+        <?php foreach ($tlds as $tl): ?>
+          <a href="<?= e(app_url('cart/domains?tld=' . urlencode($tl['tld']))) ?>" class="badge text-bg-secondary-subtle text-body border text-decoration-none">
+            <?= e($tl['tld']) ?> &middot; <?= e(format_price($tl['register_price'])) ?>/yr
+          </a>
+        <?php endforeach; ?>
+      </div>
+    <?php endif; ?>
   </div>
 </div>
 
@@ -34,9 +46,9 @@ $preDomain = trim((string) ($_GET['domain'] ?? ''));
       <div class="card h-100">
         <div class="card-header"><h3 class="card-title"><?= e($p['name']) ?></h3></div>
         <div class="card-body d-flex flex-column">
-          <div class="fs-4 fw-semibold text-primary mb-2"><?= e(format_currency($p['monthly'] ?? 0)) ?> <span class="fs-6 text-secondary fw-normal">/mo</span></div>
+          <div class="fs-4 fw-semibold text-primary mb-2"><?= e(format_price($p['monthly'] ?? 0)) ?> <span class="fs-6 text-secondary fw-normal">/mo</span></div>
           <?php if ((float) ($p['annually'] ?? -1) >= 0): ?>
-            <div class="small text-secondary mb-3">or <?= e(format_currency($p['annually'])) ?> /yr</div>
+            <div class="small text-secondary mb-3">or <?= e(format_price($p['annually'])) ?> /yr</div>
           <?php endif; ?>
           <p class="small text-secondary flex-fill"><?= nl2br(e($p['description'] ?? 'High-performance NVMe hosting')) ?></p>
           <a href="<?= e(app_url('cart/configure/' . $p['id'] . ($preDomain !== '' ? '?domain=' . urlencode($preDomain) : ''))) ?>" class="btn btn-primary w-100 mt-2">Order Now</a>

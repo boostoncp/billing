@@ -103,20 +103,23 @@ ob_start();
   <div class="card-header"><h3 class="card-title">Configured Products</h3></div>
   <div class="table-responsive">
     <table class="table table-hover align-middle mb-0">
-      <thead><tr><th>ID</th><th>Group</th><th>Product Name</th><th>Type</th><th>Module</th><th>Monthly</th><th>Annually</th></tr></thead>
+      <thead><tr><th>ID</th><th>Group</th><th>Product Name</th><th>Type</th><th>Module</th><th>Monthly</th><th>Annually</th><th class="text-end">Actions</th></tr></thead>
       <tbody>
         <?php foreach (($products ?? []) as $p): ?>
           <tr>
             <td>#<?= (int) $p['id'] ?></td>
             <td><?= e($p['group_name'] ?? '') ?></td>
-            <td class="fw-medium"><?= e($p['name']) ?></td>
+            <td class="fw-medium"><a href="<?= e(admin_url('setup/products/' . $p['id'])) ?>" class="text-decoration-none"><?= e($p['name']) ?></a></td>
             <td><?= e($p['type']) ?></td>
-            <td><span class="badge text-bg-light border"><?= e($p['server_module']) ?></span></td>
+            <td><span class="badge text-bg-secondary-subtle text-body border"><?= e($p['server_module']) ?></span></td>
             <td><?= e(format_currency($p['monthly'] ?? 0)) ?></td>
             <td><?= (float) ($p['annually'] ?? -1) >= 0 ? e(format_currency($p['annually'])) : '-' ?></td>
+            <td class="text-end text-nowrap">
+              <a href="<?= e(admin_url('setup/products/' . $p['id'])) ?>" class="btn btn-sm btn-outline-primary">Edit</a>
+            </td>
           </tr>
         <?php endforeach; ?>
-        <?php if (empty($products)): ?><tr><td colspan="7" class="text-center text-secondary py-4">No products configured yet.</td></tr><?php endif; ?>
+        <?php if (empty($products)): ?><tr><td colspan="8" class="text-center text-secondary py-4">No products configured yet.</td></tr><?php endif; ?>
       </tbody>
     </table>
   </div>

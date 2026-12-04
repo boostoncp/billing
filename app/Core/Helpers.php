@@ -80,12 +80,124 @@ if (!function_exists('flash')) {
     }
 }
 
-if (!function_exists('format_currency')) {
-    function format_currency(float|int|string $amount, string $prefix = '$', string $suffix = ' USD'): string
+if (!function_exists('all_currencies')) {
+    function all_currencies(): array
     {
+        return \App\Core\Cache::remember('system:currencies:all', 300, static function (): array {
+            try {
+                $rows = \App\Core\Database::fetchAll('SELECT id, code, prefix, suffix, rate, is_default FROM currencies ORDER BY is_default DESC, id ASC');
+                if (!empty($rows)) {
+                    return $rows;
+                }
+            } catch (\Throwable) {
+            }
+            return [['id' => 1, 'code' => 'USD', 'prefix' => '$', 'suffix' => ' USD', 'rate' => 1.0, 'is_default' => 1]];
+        });
+    }
+}
+
+if (!function_exists('active_currency')) {
+    function active_currency(?int $currencyId = null): array
+    {
+        $list = all_currencies();
+        if ($currencyId !== null && $currencyId > 0) {
+            foreach ($list as $c) {
+                if ((int) $c['id'] === $currencyId) {
+                    return $c;
+                }
+            }
+        }
+        $sessId = (int) ($_SESSION['_bb_currency_id'] ?? 0);
+        if ($sessId > 0) {
+            foreach ($list as $c) {
+                if ((int) $c['id'] === $sessId) {
+                    return $c;
+                }
+            }
+        }
+        $client = \App\Core\Auth::client();
+        if ($client && !empty($client['id'])) {
+            static $clientCurrencyCache = [];
+            $cid = (int) $client['id'];
+            if (!array_key_exists($cid, $clientCurrencyCache)) {
+                $row = \App\Core\Database::fetchOne('SELECT currency_id FROM clients WHERE id = :id LIMIT 1', ['id' => $cid]);
+                $clientCurrencyCache[$cid] = (int) ($row['currency_id'] ?? 0);
+            }
+            if ($clientCurrencyCache[$cid] > 0) {
+                foreach ($list as $c) {
+                    if ((int) $c['id'] === $clientCurrencyCache[$cid]) {
+                        return $c;
+                    }
+                }
+            }
+        }
+        foreach ($list as $c) {
+            if (!empty($c['is_default'])) {
+                return $c;
+            }
+        }
+        return $list[0];
+    }
+}
+
+if (!function_exists('convert_currency')) {
+    function convert_currency(float|int|string $baseAmount, ?int $currencyId = null): float
+    {
+        $cur = active_currency($currencyId);
+        $rate = max(0.000001, (float) ($cur['rate'] ?? 1.0));
+        return round(((float) $baseAmount) * $rate, 2);
+    }
+}
+
+if (!function_exists('format_currency')) {
+    function format_currency(float|int|string $amount, ?string $prefix = null, ?string $suffix = null, ?int $currencyId = null): string
+    {
+        if ($prefix === null && $suffix === null) {
+            $cur = active_currency($currencyId);
+            $prefix = (string) ($cur['prefix'] ?? '$');
+            $suffix = (string) ($cur['suffix'] ?? ' USD');
+        } else {
+            $prefix ??= '$';
+            $suffix ??= ' USD';
+        }
         $num = (float) $amount;
         $neg = $num < 0 ? '-' : '';
         return $neg . $prefix . number_format(abs($num), 2, '.', ',') . $suffix;
+    }
+}
+
+if (!function_exists('format_price')) {
+    function format_price(float|int|string $baseAmount, ?int $currencyId = null): string
+    {
+        return format_currency(convert_currency($baseAmount, $currencyId), null, null, $currencyId);
+    }
+}
+
+if (!function_exists('gateway_fee_for')) {
+    function gateway_fee_for(string $gateway, float $amount): array
+    {
+        $gw = preg_replace('/[^a-z0-9_]/i', '', strtolower($gateway));
+        if ($gw === '' || $amount <= 0 || !\App\Services\ModuleLoader::isAddonActive('gateway_fees')) {
+            return ['enabled' => false, 'fee' => 0.0, 'label' => ''];
+        }
+        $file = base_path('modules/addons/gateway_fees/gateway_fees.php');
+        \App\Core\WhmcsBridge::includeModule($file);
+        $cfg = \App\Services\ModuleLoader::getAddonSettings('gateway_fees');
+        if (empty($cfg['auto_apply'])) {
+            return ['enabled' => false, 'fee' => 0.0, 'label' => ''];
+        }
+        $rawRules = (string) ($cfg['gateway_rules'] ?? '');
+        $rules = function_exists('gateway_fees_parse_rules') ? gateway_fees_parse_rules($rawRules) : [];
+        if (!isset($rules[$gw])) {
+            return ['enabled' => false, 'fee' => 0.0, 'label' => ''];
+        }
+        $r = $rules[$gw];
+        $fee = round($amount * ((float) $r['percent'] / 100) + (float) $r['fixed'], 2);
+        return [
+            'enabled' => $fee > 0,
+            'fee'     => $fee,
+            'label'   => trim((string) ($cfg['fee_label'] ?? 'Payment Gateway Processing Fee')) ?: 'Payment Gateway Processing Fee',
+        ];
     }
 }
 

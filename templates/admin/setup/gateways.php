@@ -20,14 +20,20 @@ ob_start();
       $isActive = (($activeMap[$id]['active'] ?? '0') === '1');
       $fields = $schemaFields[$id] ?? [];
       $vals   = $decValues[$id] ?? [];
+      $isConfigured = !empty(array_filter($vals, static fn($x) => (string) $x !== ''));
+      $feeSample = function_exists('gateway_fee_for') ? gateway_fee_for($id, 100.0) : ['enabled' => false, 'fee' => 0.0];
     ?>
     <div class="col-md-6 bb-gw-card" data-gw-search="<?= e(strtolower($id . ' ' . $gw['name'] . ' ' . $gw['desc'])) ?>">
       <div class="card h-100 <?= $isActive ? 'border-primary' : '' ?>">
         <div class="card-header d-flex justify-content-between align-items-center gap-2">
           <div>
-            <h3 class="card-title mb-0">
-              <?= e($gw['name']) ?>
-              <?php if ($isActive): ?><span class="badge bg-success-lt ms-1">Active</span><?php endif; ?>
+            <h3 class="card-title mb-0 d-flex flex-wrap align-items-center gap-1">
+              <span><?= e($gw['name']) ?></span>
+              <?php if ($isActive): ?><span class="badge text-bg-success-subtle text-success border border-success-subtle">Active</span><?php endif; ?>
+              <?php if ($isConfigured): ?><span class="badge text-bg-primary-subtle text-primary border border-primary-subtle">Configured</span><?php endif; ?>
+              <?php if (!empty($feeSample['enabled']) && (float) ($feeSample['fee'] ?? 0) > 0): ?>
+                <span class="badge text-bg-warning-subtle text-warning border border-warning-subtle" title="Gateway Fees Addon Active">Surcharge Active</span>
+              <?php endif; ?>
             </h3>
             <div class="small text-secondary"><?= e($gw['desc']) ?></div>
           </div>
@@ -65,8 +71,13 @@ ob_start();
                       <?php endforeach; ?>
                     </select>
                   <?php elseif ($f['type'] === 'password'): ?>
-                    <label class="form-label small mb-1"><?= e($f['label']) ?></label>
-                    <input type="password" name="cfg[<?= e($k) ?>]" class="form-control form-control-sm" placeholder="<?= $cur !== '' ? '•••••••• (saved, leave blank to keep)' : 'Enter secret...' ?>">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                      <label class="form-label small mb-0"><?= e($f['label']) ?></label>
+                      <?php if ($cur !== ''): ?>
+                        <span class="badge text-bg-success-subtle text-success border border-success-subtle" style="font-size:10px;">Saved &bull;&bull;&bull;&bull;</span>
+                      <?php endif; ?>
+                    </div>
+                    <input type="password" name="cfg[<?= e($k) ?>]" class="form-control form-control-sm" placeholder="<?= $cur !== '' ? '•••••••••••• (Saved — leave blank to keep)' : 'Enter secret...' ?>">
                   <?php else: ?>
                     <label class="form-label small mb-1"><?= e($f['label']) ?></label>
                     <input type="text" name="cfg[<?= e($k) ?>]" class="form-control form-control-sm" value="<?= e((string) $cur) ?>">

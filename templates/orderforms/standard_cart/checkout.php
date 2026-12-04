@@ -1,8 +1,10 @@
 <?php
 ob_start();
 $preDomain = trim((string) ($_GET['domain'] ?? ''));
-$monthlyPrice = max(0.0, (float) ($product['monthly'] ?? 0));
-$annuallyPrice = (float) ($product['annually'] ?? -1);
+$cyclesList = $cycles ?? [['name' => 'Monthly', 'price' => (float) ($product['monthly'] ?? 0), 'mult' => 1]];
+$setupFeeVal = (float) ($setupFee ?? 0);
+$curPrefix = (string) ($currency['prefix'] ?? '$');
+$curSuffix = (string) ($currency['suffix'] ?? ' USD');
 $taxRate = (float) ($taxRule['rate'] ?? 0);
 $taxName = (string) ($taxRule['name'] ?? 'Tax');
 ?>
@@ -24,10 +26,11 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
           <div class="col-md-6">
             <label class="form-label">Billing Cycle</label>
             <select name="billing_cycle" id="bb-cycle" class="form-select">
-              <option value="Monthly" data-price="<?= $monthlyPrice ?>" data-mult="1">Monthly — <?= e(format_currency($monthlyPrice)) ?></option>
-              <?php if ($annuallyPrice >= 0): ?>
-                <option value="Annually" data-price="<?= $annuallyPrice ?>" data-mult="12">Annually — <?= e(format_currency($annuallyPrice)) ?></option>
-              <?php endif; ?>
+              <?php foreach ($cyclesList as $cy): ?>
+                <option value="<?= e($cy['name']) ?>" data-price="<?= (float) $cy['price'] ?>" data-mult="<?= (int) $cy['mult'] ?>">
+                  <?= e($cy['name']) ?> — <?= e(format_currency((float) $cy['price'], $curPrefix, $curSuffix)) ?>
+                </option>
+              <?php endforeach; ?>
             </select>
           </div>
 
@@ -116,8 +119,11 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
           <div class="fw-semibold mb-1"><?= e($product['name']) ?></div>
           <div class="text-secondary mb-3"><?= e($product['group_name'] ?? 'Service') ?></div>
 
-          <div class="d-flex justify-content-between mb-1"><span>Base Plan</span><span id="sum-base">$0.00</span></div>
-          <div class="d-flex justify-content-between mb-1"><span>Options &amp; Addons</span><span id="sum-extras">$0.00</span></div>
+          <div class="d-flex justify-content-between mb-1"><span>Base Plan</span><span id="sum-base"><?= e(format_currency(0, $curPrefix, $curSuffix)) ?></span></div>
+          <?php if ($setupFeeVal > 0): ?>
+            <div class="d-flex justify-content-between mb-1"><span>Setup Fee</span><span><?= e(format_currency($setupFeeVal, $curPrefix, $curSuffix)) ?></span></div>
+          <?php endif; ?>
+          <div class="d-flex justify-content-between mb-1"><span>Options &amp; Addons</span><span id="sum-extras"><?= e(format_currency(0, $curPrefix, $curSuffix)) ?></span></div>
           <div class="d-flex justify-content-between mb-1 text-success" id="sum-disc-row" style="display:none !important;"><span>Discount</span><span id="sum-disc">-$0.00</span></div>
           <?php if ($taxRate > 0): ?>
             <div class="d-flex justify-content-between mb-1"><span><?= e($taxName) ?> (<?= e((string) $taxRate) ?>%)</span><span id="sum-tax">$0.00</span></div>
@@ -156,7 +162,13 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
 <script>
 (function () {
   const taxRate = <?= json_encode($taxRate) ?>;
+  const setupFee = <?= json_encode($setupFeeVal) ?>;
+  const curPrefix = <?= json_encode($curPrefix) ?>;
+  const curSuffix = <?= json_encode($curSuffix) ?>;
+  const curRate = <?= json_encode((float) ($currency['rate'] ?? 1.0)) ?>;
   let activePromo = null;
+
+  function fmtCur(v) { return curPrefix + Number(v).toFixed(2) + curSuffix; }
 
   function calc() {
     const cycleSel = document.getElementById('bb-cycle');
@@ -166,18 +178,18 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
 
     let extras = 0;
     document.querySelectorAll('.bb-opt-input:checked').forEach(el => {
-      extras += parseFloat(el.dataset.price || '0') * mult;
+      extras += parseFloat(el.dataset.price || '0') * curRate * mult;
     });
     document.querySelectorAll('.bb-opt-qty').forEach(el => {
       const q = Math.max(0, parseInt(el.value || '0', 10));
-      extras += parseFloat(el.dataset.price || '0') * q * mult;
+      extras += parseFloat(el.dataset.price || '0') * curRate * q * mult;
     });
     document.querySelectorAll('.bb-opt-select').forEach(el => {
       const q = Math.max(0, parseInt(el.value || '0', 10));
-      extras += parseFloat(el.dataset.price || '0') * q * mult;
+      extras += parseFloat(el.dataset.price || '0') * curRate * q * mult;
     });
     document.querySelectorAll('.bb-addon-check:checked').forEach(el => {
-      extras += parseFloat(el.dataset.price || '0');
+      extras += parseFloat(el.dataset.price || '0') * curRate;
     });
 
     let discount = 0;
@@ -185,26 +197,26 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
       if (activePromo.type === 'Percentage') {
         discount = +(base * (activePromo.value / 100)).toFixed(2);
       } else if (activePromo.type === 'Fixed Amount') {
-        discount = Math.min(base, activePromo.value);
+        discount = Math.min(base, +(activePromo.value * curRate).toFixed(2));
       }
     }
 
-    const subtotal = Math.max(0, base - discount) + extras;
+    const subtotal = Math.max(0, base - discount) + setupFee + extras;
     const tax = taxRate > 0 ? +(subtotal * (taxRate / 100)).toFixed(2) : 0;
     const total = +(subtotal + tax).toFixed(2);
 
-    document.getElementById('sum-base').textContent = '$' + base.toFixed(2);
-    document.getElementById('sum-extras').textContent = '$' + extras.toFixed(2);
+    document.getElementById('sum-base').textContent = fmtCur(base);
+    document.getElementById('sum-extras').textContent = fmtCur(extras);
     const discRow = document.getElementById('sum-disc-row');
     if (discount > 0) {
       discRow.style.removeProperty('display');
-      document.getElementById('sum-disc').textContent = '-$' + discount.toFixed(2);
+      document.getElementById('sum-disc').textContent = '-' + fmtCur(discount);
     } else {
       discRow.style.setProperty('display', 'none', 'important');
     }
     const taxEl = document.getElementById('sum-tax');
-    if (taxEl) taxEl.textContent = '$' + tax.toFixed(2);
-    document.getElementById('sum-total').textContent = '$' + total.toFixed(2);
+    if (taxEl) taxEl.textContent = fmtCur(tax);
+    document.getElementById('sum-total').textContent = fmtCur(total);
   }
 
   document.getElementById('bb-promo-btn')?.addEventListener('click', function () {

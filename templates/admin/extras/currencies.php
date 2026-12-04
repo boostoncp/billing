@@ -21,11 +21,29 @@ ob_start();
   <div class="col-md-8">
     <div class="card"><div class="card-header"><h3 class="card-title">Configured Currencies</h3></div>
       <div class="table-responsive">
-        <table class="table table-sm mb-0">
-          <thead><tr><th>Code</th><th>Format</th><th>Rate</th><th>Default</th></tr></thead>
+        <table class="table table-sm align-middle mb-0">
+          <thead><tr><th>Code</th><th>Prefix</th><th>Suffix</th><th>Rate</th><th>Default</th><th class="text-end">Actions</th></tr></thead>
           <tbody>
             <?php foreach ($items as $c): ?>
-              <tr><td class="fw-semibold"><?= e($c['code']) ?></td><td><?= e($c['prefix'] . '100.00' . $c['suffix']) ?></td><td><?= e((string) $c['rate']) ?></td><td><?= $c['is_default'] ? '<span class="badge bg-success-lt">Default</span>' : '-' ?></td></tr>
+              <tr>
+                <form method="post" action="<?= e(admin_url('setup/currencies')) ?>">
+                  <?= \App\Core\Csrf::field() ?>
+                  <input type="hidden" name="action" value="update_rate">
+                  <input type="hidden" name="id" value="<?= (int) $c['id'] ?>">
+                  <td class="fw-semibold"><?= e($c['code']) ?></td>
+                  <td style="max-width:90px;"><input type="text" name="prefix" class="form-control form-control-sm" value="<?= e($c['prefix']) ?>"></td>
+                  <td style="max-width:100px;"><input type="text" name="suffix" class="form-control form-control-sm" value="<?= e($c['suffix']) ?>"></td>
+                  <td style="max-width:120px;"><input type="number" step="0.000001" name="rate" class="form-control form-control-sm" value="<?= e((string) $c['rate']) ?>" <?= !empty($c['is_default']) ? 'readonly' : '' ?>></td>
+                  <td><?= !empty($c['is_default']) ? '<span class="badge text-bg-success-subtle text-success border border-success-subtle">Default</span>' : '-' ?></td>
+                  <td class="text-end text-nowrap">
+                    <button type="submit" class="btn btn-sm btn-outline-primary">Update</button>
+                    <?php if (empty($c['is_default'])): ?>
+                      <button type="submit" name="action" value="make_default" class="btn btn-sm btn-outline-secondary">Set Default</button>
+                      <button type="submit" name="action" value="delete" class="btn btn-sm btn-outline-danger" onclick="return confirm('Delete currency <?= e($c['code']) ?>?')">&times;</button>
+                    <?php endif; ?>
+                  </td>
+                </form>
+              </tr>
             <?php endforeach; ?>
           </tbody>
         </table>

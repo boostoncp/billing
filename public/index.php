@@ -74,7 +74,10 @@ $router->get('/announcements', [ClientPortalController::class, 'announcements'])
 $router->get('/kb', [ClientPortalController::class, 'knowledgebase']);
 $router->get('/network-issues', [ClientPortalController::class, 'networkIssues']);
 
+$router->get('/currency/{code}', [OrderCartController::class, 'switchCurrency']);
 $router->get('/cart', [OrderCartController::class, 'index']);
+$router->get('/cart/domains', [OrderCartController::class, 'domains']);
+$router->post('/cart/domains/checkout', [OrderCartController::class, 'checkoutDomain']);
 $router->get('/cart/domain-check', [OrderCartController::class, 'checkDomain']);
 $router->get('/cart/promo-check', [OrderCartController::class, 'checkPromo']);
 $router->get('/cart/configure/{id}', [OrderCartController::class, 'configure']);
@@ -133,6 +136,9 @@ $router->get('/admin/setup/products', [SetupController::class, 'products']);
 $router->post('/admin/setup/products/group', [SetupController::class, 'storeProductGroup']);
 $router->post('/admin/setup/products/create', [SetupController::class, 'storeProduct']);
 $router->get('/admin/setup/products/remote-packages', [SetupController::class, 'remotePackages']);
+$router->get('/admin/setup/products/{id}', [SetupController::class, 'editProduct']);
+$router->post('/admin/setup/products/{id}', [SetupController::class, 'updateProduct']);
+$router->post('/admin/setup/products/{id}/delete', [SetupController::class, 'deleteProduct']);
 $router->get('/admin/setup/servers', [SetupController::class, 'servers']);
 $router->post('/admin/setup/servers', [SetupController::class, 'storeServer']);
 $router->post('/admin/setup/servers/test-draft', [SetupController::class, 'testDraftServer']);
@@ -206,6 +212,7 @@ $router->get('/admin/billing/gateway-log', [ExtrasController::class, 'gatewayLog
 
 $router->get('/admin/utilities/module-queue', [ExtrasController::class, 'moduleQueue']);
 $router->get('/admin/utilities/tld-sync', [ExtrasController::class, 'tldSync']);
+$router->post('/admin/utilities/tld-sync', [ExtrasController::class, 'tldSync']);
 $router->get('/admin/utilities/email-campaigns', [ExtrasController::class, 'emailCampaigns']);
 $router->post('/admin/utilities/email-campaigns', [ExtrasController::class, 'emailCampaigns']);
 $router->get('/admin/utilities/calendar', [ExtrasController::class, 'calendar']);

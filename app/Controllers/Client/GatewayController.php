@@ -38,6 +38,45 @@ final class GatewayController
         $invNum = $invoice['invoice_num'] ?: (string) $id;
         $instructions = 'Please complete payment using ' . ucfirst($gateway) . '.';
 
+        // Recompute optional gateway surcharge cleanly on the base unpaid invoice amount
+        Database::execute("DELETE FROM invoice_items WHERE invoice_id = :id AND rel_type = 'GatewayFee'", ['id' => $id]);
+        $itemCount = (int) (Database::fetchValue('SELECT COUNT(*) FROM invoice_items WHERE invoice_id = :id', ['id' => $id]) ?? 0);
+        if ($itemCount > 0) {
+            $baseSubtotal = (float) (Database::fetchValue('SELECT COALESCE(SUM(amount), 0) FROM invoice_items WHERE invoice_id = :id', ['id' => $id]) ?? 0);
+            $baseTotal    = round(max(0.0, $baseSubtotal + (float) ($invoice['tax'] ?? 0)), 2);
+        } else {
+            $baseTotal = round(max(0.0, (float) $invoice['total']), 2);
+        }
+
+        $feeInfo = function_exists('gateway_fee_for')
+            ? gateway_fee_for($gateway, $baseTotal)
+            : ['enabled' => false, 'fee' => 0.0, 'label' => 'Gateway Processing Fee'];
+
+        $payableTotal = $baseTotal;
+        if (!empty($feeInfo['enabled']) && (float) ($feeInfo['fee'] ?? 0) > 0) {
+            $feeAmt = round((float) $feeInfo['fee'], 2);
+            $payableTotal = round($baseTotal + $feeAmt, 2);
+            Database::execute(
+                'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed)
+                 VALUES (:iid, :cid, "GatewayFee", 0, :desc, :amt, 0)',
+                [
+                    'iid'  => $id,
+                    'cid'  => (int) $fullClient['id'],
+                    'desc' => (string) ($feeInfo['label'] ?? 'Gateway Processing Fee') . ' (' . ucfirst($gateway) . ')',
+                    'amt'  => $feeAmt,
+                ]
+            );
+        }
+
+        Database::execute(
+            'UPDATE invoices SET payment_method = :gw, total = :tot WHERE id = :id',
+            ['gw' => $gateway, 'tot' => $payableTotal, 'id' => $id]
+        );
+        $invoice['total'] = $payableTotal;
+
+        $activeCur = active_currency((int) ($fullClient['currency_id'] ?? 1));
+        $currencyCode = strtoupper((string) ($activeCur['code'] ?? 'USD')) ?: 'USD';
+
         if (WhmcsBridge::includeModule($gwFile)) {
             $fn = $gateway . '_link';
             if (function_exists($fn)) {
@@ -45,14 +84,14 @@ final class GatewayController
                     // Booston Native
                     'invoice_id'    => $id,
                     'invoice_num'   => $invNum,
-                    'amount'        => number_format((float) $invoice['total'], 2, '.', ''),
+                    'amount'        => number_format($payableTotal, 2, '.', ''),
                     'client'        => $fullClient,
                     'config'        => $gwCfg,
                     'callback'      => app_url("gateway/callback/{$gateway}"),
                     // WHMCS Compat
                     'invoiceid'     => $id,
                     'description'   => "{$companyName} - Invoice #{$invNum}",
-                    'currency'      => 'USD',
+                    'currency'      => $currencyCode,
                     'companyname'   => $companyName,
                     'systemurl'     => $systemUrl,
                     'returnurl'     => app_url("client/invoices/{$id}"),

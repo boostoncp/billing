@@ -233,14 +233,142 @@ final class ExtrasController
 
     public function tldSync(): void
     {
-        view('admin/extras/list', $this->baseData('Registrar TLD Sync') + [
-            'headers' => ['TLD', 'Registrar', 'Register', 'Renew', 'Status'],
-            'rows'    => [
-                ['.com', 'Manual / Registrar API', '$12.99', '$12.99', '<span class="badge bg-success-lt">Active</span>'],
-                ['.net', 'Manual / Registrar API', '$14.99', '$14.99', '<span class="badge bg-success-lt">Active</span>'],
-                ['.org', 'Manual / Registrar API', '$13.99', '$13.99', '<span class="badge bg-success-lt">Active</span>'],
-            ],
-            'empty'   => 'No TLDs configured.',
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            if (!\App\Core\Csrf::verify()) {
+                flash('error', 'Invalid CSRF token.');
+                redirect(admin_url('utilities/tld-sync'));
+            }
+
+            $act = (string) ($_POST['action'] ?? 'sync_tlds');
+            if ($act === 'sync_domains') {
+                $singleId = (int) ($_POST['domain_id'] ?? 0);
+                $doms = $singleId > 0
+                    ? Database::fetchAll("SELECT d.* FROM domains d WHERE d.id = :id LIMIT 1", ['id' => $singleId])
+                    : Database::fetchAll("SELECT d.* FROM domains d WHERE d.status IN ('Active','Pending') AND d.registrar IS NOT NULL AND d.registrar != '' AND d.registrar != 'manual' ORDER BY d.id ASC LIMIT 100");
+
+                $synced = 0;
+                $failed = 0;
+                $lastErr = '';
+                foreach ($doms as $dom) {
+                    $slug = preg_replace('/[^a-z0-9_]/i', '', (string) ($dom['registrar'] ?? ''));
+                    if ($slug === '') {
+                        continue;
+                    }
+                    $caps = ModuleLoader::registrarCapabilities($slug);
+                    if (empty($caps['Sync'])) {
+                        $failed++;
+                        $lastErr = ucfirst($slug) . ' module does not implement _Sync().';
+                        continue;
+                    }
+                    $res = ModuleLoader::runRegistrarAction($dom, 'Sync');
+                    if (!empty($res['ok']) && is_array($res['data'] ?? null)) {
+                        $d = $res['data'];
+                        $exp = trim((string) ($d['expirydate'] ?? ''));
+                        $newStatus = !empty($d['expired']) ? 'Expired' : (!empty($d['active']) ? 'Active' : (string) $dom['status']);
+                        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $exp)) {
+                            Database::execute(
+                                'UPDATE domains SET expiry_date = :exp, status = :st WHERE id = :id',
+                                ['exp' => $exp, 'st' => $newStatus, 'id' => (int) $dom['id']]
+                            );
+                        } else {
+                            Database::execute('UPDATE domains SET status = :st WHERE id = :id', ['st' => $newStatus, 'id' => (int) $dom['id']]);
+                        }
+                        $synced++;
+                    } else {
+                        $failed++;
+                        $lastErr = (string) ($res['error'] ?? 'Sync failed');
+                    }
+                }
+                if ($synced > 0) {
+                    flash('success', "Domain sync completed: {$synced} updated" . ($failed > 0 ? ", {$failed} skipped/failed ({$lastErr})." : '.'));
+                } else {
+                    flash('error', $failed > 0 ? "No domains synced ({$lastErr})." : 'No active registrar domains found to sync.');
+                }
+                redirect(admin_url('utilities/tld-sync'));
+            }
+
+            // Sync TLD wholesale pricing from Porkbun Public Pricing API v3 + markup
+            $scope = (string) ($_POST['scope'] ?? 'popular');
+            $registrar = preg_replace('/[^a-z0-9_]/i', '', strtolower(trim((string) ($_POST['registrar'] ?? 'porkbun')))) ?: 'porkbun';
+            $markup = max(0.0, min(500.0, (float) ($_POST['markup_percent'] ?? 15)));
+            $mult = 1.0 + ($markup / 100.0);
+
+            $ch = curl_init('https://api.porkbun.com/api/json/v3/pricing/get');
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT        => 20,
+                CURLOPT_HTTPHEADER     => ['Accept: application/json', 'User-Agent: BoostonBilling/1.0'],
+            ]);
+            $raw = curl_exec($ch);
+            $err = curl_error($ch);
+            curl_close($ch);
+
+            $json = is_string($raw) ? json_decode($raw, true) : null;
+            if (!is_array($json) || strtoupper((string) ($json['status'] ?? '')) !== 'SUCCESS' || !is_array($json['pricing'] ?? null)) {
+                flash('error', 'Failed to fetch live registrar pricing: ' . ($err ?: 'Invalid API response'));
+                redirect(admin_url('utilities/tld-sync'));
+            }
+
+            $pricingMap = $json['pricing'];
+            $popularList = ['com', 'net', 'org', 'info', 'biz', 'xyz', 'io', 'co', 'ai', 'me', 'dev', 'app', 'shop', 'online', 'site', 'store', 'cloud', 'top', 'tech', 'club'];
+            $existingRows = Database::fetchAll('SELECT tld FROM domain_pricing');
+            $existingList = array_map(static fn($r) => ltrim(strtolower((string) $r['tld']), '.'), $existingRows);
+
+            if ($scope === 'existing') {
+                $targets = $existingList;
+            } elseif ($scope === 'all') {
+                $targets = array_slice(array_keys($pricingMap), 0, 250);
+            } else {
+                $targets = array_values(array_unique(array_merge($popularList, $existingList)));
+            }
+
+            $updated = 0;
+            foreach ($targets as $idx => $tldBare) {
+                $tldBare = ltrim(strtolower((string) $tldBare), '.');
+                if ($tldBare === '' || !isset($pricingMap[$tldBare]) || !is_array($pricingMap[$tldBare])) {
+                    continue;
+                }
+                $p = $pricingMap[$tldBare];
+                $reg = round(max(0.0, (float) ($p['registration'] ?? 0) * $mult), 2);
+                $ren = round(max(0.0, (float) ($p['renewal'] ?? ($p['registration'] ?? 0)) * $mult), 2);
+                $trn = round(max(0.0, (float) ($p['transfer'] ?? ($p['registration'] ?? 0)) * $mult), 2);
+                if ($reg <= 0) {
+                    continue;
+                }
+                $tldDot = '.' . $tldBare;
+                Database::execute(
+                    'INSERT INTO domain_pricing (tld, registrar, register_price, transfer_price, renew_price, sort_order)
+                     VALUES (:tld, :regmod, :rp, :tp, :rnp, :so)
+                     ON DUPLICATE KEY UPDATE registrar = VALUES(registrar), register_price = VALUES(register_price), transfer_price = VALUES(transfer_price), renew_price = VALUES(renew_price)',
+                    [
+                        'tld'    => $tldDot,
+                        'regmod' => $registrar,
+                        'rp'     => $reg,
+                        'tp'     => $trn,
+                        'rnp'    => $ren,
+                        'so'     => (int) $idx + 1,
+                    ]
+                );
+                $updated++;
+            }
+
+            flash('success', "Synced {$updated} TLDs from live registrar pricing with {$markup}% markup (registrar: {$registrar}).");
+            redirect(admin_url('utilities/tld-sync'));
+        }
+
+        $tlds = Database::fetchAll('SELECT * FROM domain_pricing ORDER BY sort_order ASC, tld ASC');
+        $domains = Database::fetchAll(
+            'SELECT d.id, d.client_id, d.domain, d.registrar, d.status, d.expiry_date, d.next_due_date, c.first_name, c.last_name
+             FROM domains d
+             LEFT JOIN clients c ON c.id = d.client_id
+             ORDER BY d.id DESC LIMIT 30'
+        );
+        $registrars = ModuleLoader::listRegistrarModules();
+
+        view('admin/extras/tld_sync', $this->baseData('Registrar TLD & Domain Sync') + [
+            'tlds'       => $tlds,
+            'domains'    => $domains,
+            'registrars' => $registrars,
         ]);
     }
 
@@ -413,13 +541,53 @@ final class ExtrasController
     public function currencies(): void
     {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $code = strtoupper(substr(trim((string) ($_POST['code'] ?? '')), 0, 3));
-            if ($code !== '') {
-                Database::execute(
-                    'INSERT INTO currencies (code, prefix, suffix, rate) VALUES (:c, :p, :s, :r)',
-                    ['c' => $code, 'p' => trim((string) ($_POST['prefix'] ?? '$')), 's' => trim((string) ($_POST['suffix'] ?? ' ' . $code)), 'r' => (float) ($_POST['rate'] ?? 1)]
-                );
-                flash('success', "Currency {$code} added.");
+            $act = (string) ($_POST['action'] ?? 'add');
+            if ($act === 'make_default') {
+                $id = (int) ($_POST['id'] ?? 0);
+                if ($id > 0) {
+                    Database::execute('UPDATE currencies SET is_default = 0');
+                    Database::execute('UPDATE currencies SET is_default = 1, rate = 1.000000 WHERE id = :id', ['id' => $id]);
+                    Cache::forget('system:currencies:all');
+                    flash('success', 'Default currency updated.');
+                }
+            } elseif ($act === 'delete') {
+                $id = (int) ($_POST['id'] ?? 0);
+                if ($id > 1) {
+                    Database::execute('DELETE FROM currencies WHERE id = :id AND is_default = 0', ['id' => $id]);
+                    Cache::forget('system:currencies:all');
+                    flash('success', 'Currency removed.');
+                }
+            } elseif ($act === 'update_rate') {
+                $id = (int) ($_POST['id'] ?? 0);
+                if ($id > 0) {
+                    Database::execute(
+                        'UPDATE currencies SET prefix = :p, suffix = :s, rate = :r WHERE id = :id',
+                        [
+                            'p'  => trim((string) ($_POST['prefix'] ?? '$')),
+                            's'  => (string) ($_POST['suffix'] ?? ''),
+                            'r'  => max(0.000001, (float) ($_POST['rate'] ?? 1)),
+                            'id' => $id,
+                        ]
+                    );
+                    Cache::forget('system:currencies:all');
+                    flash('success', 'Currency updated.');
+                }
+            } else {
+                $code = strtoupper(substr(trim((string) ($_POST['code'] ?? '')), 0, 3));
+                if ($code !== '') {
+                    Database::execute(
+                        'INSERT INTO currencies (code, prefix, suffix, rate) VALUES (:c, :p, :s, :r)
+                         ON DUPLICATE KEY UPDATE prefix=VALUES(prefix), suffix=VALUES(suffix), rate=VALUES(rate)',
+                        [
+                            'c' => $code,
+                            'p' => trim((string) ($_POST['prefix'] ?? '$')),
+                            's' => (string) ($_POST['suffix'] ?? ' ' . $code),
+                            'r' => max(0.000001, (float) ($_POST['rate'] ?? 1)),
+                        ]
+                    );
+                    Cache::forget('system:currencies:all');
+                    flash('success', "Currency {$code} saved.");
+                }
             }
             redirect(admin_url('setup/currencies'));
         }

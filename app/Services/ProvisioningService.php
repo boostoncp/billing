@@ -71,12 +71,34 @@ final class ProvisioningService
             }
         }
 
-        if (Settings::get('auto_renew_on_payment', '1') === '1') {
-            $domItems = Database::fetchAll(
-                "SELECT d.* FROM invoice_items ii INNER JOIN domains d ON d.id = ii.rel_id WHERE ii.invoice_id = :iid AND ii.rel_type = 'Domain' AND ii.rel_id > 0",
-                ['iid' => $invoiceId]
-            );
-            foreach ($domItems as $dRow) {
+        // Auto-provision Pending Domains (Registration / Transfer)
+        $pendingDomains = Database::fetchAll(
+            "SELECT ii.description, d.*
+             FROM invoice_items ii
+             INNER JOIN domains d ON d.id = ii.rel_id
+             WHERE ii.invoice_id = :iid AND ii.rel_type = 'Domain' AND ii.rel_id > 0",
+            ['iid' => $invoiceId]
+        );
+        foreach ($pendingDomains as $dRow) {
+            if (($dRow['status'] ?? '') === 'Pending') {
+                $isTransfer = stripos((string) ($dRow['description'] ?? ''), 'transfer') !== false;
+                $cmd = $isTransfer ? 'TransferDomain' : 'RegisterDomain';
+                $extra = [];
+                if ($isTransfer && !empty($dRow['order_id'])) {
+                    $ord = Database::fetchOne('SELECT notes FROM orders WHERE id = :oid LIMIT 1', ['oid' => (int) $dRow['order_id']]);
+                    if ($ord && preg_match('/EPP:([^\s|]+)/', (string) ($ord['notes'] ?? ''), $em)) {
+                        $extra['transfersecret'] = $em[1];
+                        $extra['eppcode']        = $em[1];
+                    }
+                }
+                $dRes = ModuleLoader::runRegistrarAction($dRow, $cmd, $extra);
+                if (!empty($dRes['ok'])) {
+                    Database::execute("UPDATE domains SET status = 'Active' WHERE id = :id", ['id' => (int) $dRow['id']]);
+                    if (!empty($dRow['order_id'])) {
+                        Database::execute("UPDATE orders SET status = 'Active' WHERE id = :oid", ['oid' => (int) $dRow['order_id']]);
+                    }
+                }
+            } elseif (Settings::get('auto_renew_on_payment', '1') === '1' && ($dRow['status'] ?? '') === 'Active') {
                 ModuleLoader::runRegistrarAction($dRow, 'RenewDomain');
             }
         }

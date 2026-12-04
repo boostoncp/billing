@@ -16,6 +16,23 @@ use App\Services\ProvisioningService;
 
 final class OrderCartController
 {
+    public function switchCurrency(array $params): void
+    {
+        $code = strtoupper(trim((string) ($params['code'] ?? '')));
+        foreach (all_currencies() as $cur) {
+            if (strtoupper((string) $cur['code']) === $code) {
+                $_SESSION['_bb_currency_id'] = (int) $cur['id'];
+                $cl = Auth::client();
+                if ($cl && !empty($cl['id'])) {
+                    Database::execute('UPDATE clients SET currency_id = :cid WHERE id = :id', ['cid' => (int) $cur['id'], 'id' => (int) $cl['id']]);
+                }
+                break;
+            }
+        }
+        $ref = (string) ($_SERVER['HTTP_REFERER'] ?? '');
+        redirect($ref !== '' && str_starts_with($ref, app_url()) ? $ref : app_url('cart'));
+    }
+
     public function index(): void
     {
         $groupId = (int) ($_GET['group'] ?? 0);
@@ -30,6 +47,7 @@ final class OrderCartController
                 ['gid' => $groupId]
             )
             : [];
+        $tlds = Database::fetchAll('SELECT * FROM domain_pricing ORDER BY sort_order ASC, id ASC LIMIT 12');
 
         Theme::orderform('index', [
             'pageTitle'   => 'Order Products & Services',
@@ -37,7 +55,139 @@ final class OrderCartController
             'groups'      => $groups,
             'activeGroup' => $groupId,
             'products'    => $products,
+            'tlds'        => $tlds,
         ]);
+    }
+
+    public function domains(): void
+    {
+        $tlds = Database::fetchAll('SELECT * FROM domain_pricing ORDER BY sort_order ASC, id ASC');
+        $client = Auth::client();
+        Theme::orderform('domains', [
+            'pageTitle'   => 'Domain Registration & Transfer',
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'tlds'        => $tlds,
+            'client'      => $client,
+            'gateways'    => $this->activeGateways(),
+            'taxRule'     => $this->resolveTaxRule($client ? (int) $client['id'] : 0),
+            'error'       => flash('error'),
+        ]);
+    }
+
+    public function checkoutDomain(): void
+    {
+        $domain = strtolower(trim((string) ($_POST['domain'] ?? '')));
+        $mode   = ($_POST['mode'] ?? 'register') === 'transfer' ? 'transfer' : 'register';
+        $years  = max(1, min(5, (int) ($_POST['years'] ?? 1)));
+        $epp    = trim((string) ($_POST['epp_code'] ?? ''));
+        $gateway = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['payment_method'] ?? 'banktransfer'));
+
+        if (!preg_match('/^[a-z0-9-]+(\.[a-z]{2,})+$/i', $domain)) {
+            flash('error', 'Please enter a valid domain name.');
+            redirect(app_url('cart/domains'));
+        }
+        if ($mode === 'register' && Settings::get('allow_domain_register', '1') !== '1') {
+            flash('error', 'Domain registration is currently disabled.');
+            redirect(app_url('cart/domains'));
+        }
+        if ($mode === 'transfer' && Settings::get('allow_domain_transfer', '1') !== '1') {
+            flash('error', 'Domain transfer is currently disabled.');
+            redirect(app_url('cart/domains'));
+        }
+        if (Settings::get('enable_tos', '0') === '1' && empty($_POST['tos_agreed'])) {
+            flash('error', 'You must accept the Terms of Service before completing your order.');
+            redirect(app_url('cart/domains'));
+        }
+
+        $parts = explode('.', $domain, 2);
+        $tld = '.' . ($parts[1] ?? 'com');
+        $tldRow = Database::fetchOne('SELECT * FROM domain_pricing WHERE LOWER(tld) = :t LIMIT 1', ['t' => strtolower($tld)]);
+        $regSlug = (string) ($tldRow['registrar'] ?? 'manual');
+        $baseUnit = $mode === 'transfer'
+            ? (float) ($tldRow['transfer_price'] ?? 12.99)
+            : (float) ($tldRow['register_price'] ?? 12.99);
+        $renewUnit = (float) ($tldRow['renew_price'] ?? $baseUnit);
+
+        $unitPrice  = convert_currency($baseUnit);
+        $renewPrice = convert_currency($renewUnit);
+        $subtotal   = round($unitPrice * $years, 2);
+
+        $client = Auth::client();
+        $clientId = $client ? (int) $client['id'] : 0;
+        if ($clientId === 0) {
+            $first = trim((string) ($_POST['first_name'] ?? ''));
+            $last  = trim((string) ($_POST['last_name'] ?? ''));
+            $email = trim((string) ($_POST['email'] ?? ''));
+            $pass  = (string) ($_POST['password'] ?? '');
+            $pwErr = check_password_policy($pass);
+            if ($first === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || $pwErr !== null) {
+                flash('error', $pwErr ?: 'Please sign in or enter valid registration details.');
+                redirect(app_url('cart/domains?domain=' . urlencode($domain)));
+            }
+            if (Database::fetchColumn('SELECT id FROM clients WHERE email = :e LIMIT 1', ['e' => $email])) {
+                flash('error', 'An account with this email already exists. Please sign in first.');
+                redirect(app_url('login'));
+            }
+            $curId = (int) (active_currency()['id'] ?? 1);
+            Database::execute(
+                'INSERT INTO clients (first_name, last_name, email, password_hash, currency_id, status, created_at) VALUES (:fn, :ln, :em, :pw, :cur, "Active", NOW())',
+                ['fn' => $first, 'ln' => $last, 'em' => $email, 'pw' => Auth::hashPassword($pass), 'cur' => $curId]
+            );
+            $clientId = (int) Database::lastInsertId();
+            MailerService::sendTemplate('Client Signup Welcome Email', $clientId);
+            Auth::loginClientById($clientId);
+        }
+
+        $taxRule  = $this->resolveTaxRule($clientId);
+        $taxRate  = (float) $taxRule['rate'];
+        $taxAmt   = $taxRate > 0 ? round($subtotal * ($taxRate / 100), 2) : 0.0;
+        $total    = round($subtotal + $taxAmt, 2);
+        $orderNum = (string) random_int(10000000, 99999999);
+        $dueDays  = max(0, (int) Settings::get('invoice_due_days', '7'));
+        $ns1 = trim((string) ($_POST['ns1'] ?? Settings::get('default_ns1', '')));
+        $ns2 = trim((string) ($_POST['ns2'] ?? Settings::get('default_ns2', '')));
+        $ns3 = trim(Settings::get('default_ns3', ''));
+        $ns4 = trim(Settings::get('default_ns4', ''));
+
+        $invoiceId = Database::transaction(static function () use ($clientId, $domain, $mode, $years, $epp, $gateway, $regSlug, $renewPrice, $subtotal, $taxAmt, $taxRate, $total, $orderNum, $dueDays, $ns1, $ns2, $ns3, $ns4): int {
+            Database::execute(
+                'INSERT INTO invoices (client_id, date_created, due_date, subtotal, tax, tax_rate, total, payment_method, status)
+                 VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL :dueDays DAY), :sub, :tax, :tr, :tot, :pm, :st)',
+                ['cid' => $clientId, 'dueDays' => $dueDays, 'sub' => $subtotal, 'tax' => $taxAmt, 'tr' => $taxRate, 'tot' => $total, 'pm' => $gateway, 'st' => $total <= 0 ? 'Paid' : 'Unpaid']
+            );
+            $invId = (int) Database::lastInsertId();
+            $invNum = 'INV-' . str_pad((string) $invId, 5, '0', STR_PAD_LEFT);
+            Database::execute('UPDATE invoices SET invoice_num = :n WHERE id = :id', ['n' => $invNum, 'id' => $invId]);
+
+            Database::execute(
+                'INSERT INTO orders (order_num, client_id, invoice_id, payment_method, amount, status, ip_address, notes)
+                 VALUES (:num, :cid, :iid, :pm, :amt, "Pending", :ip, :notes)',
+                ['num' => $orderNum, 'cid' => $clientId, 'iid' => $invId, 'pm' => $gateway, 'amt' => $total, 'ip' => client_ip(), 'notes' => $epp !== '' ? "EPP:{$epp}" : '']
+            );
+            $orderId = (int) Database::lastInsertId();
+
+            Database::execute(
+                'INSERT INTO domains (client_id, order_id, domain, registrar, registration_period, recurring_amount, registration_date, expiry_date, next_due_date, status, ns1, ns2, ns3, ns4, registrar_lock)
+                 VALUES (:cid, :oid, :dom, :reg, :yrs, :rec, CURDATE(), DATE_ADD(CURDATE(), INTERVAL :yrs2 YEAR), DATE_ADD(CURDATE(), INTERVAL :yrs3 YEAR), "Pending", :n1, :n2, :n3, :n4, 1)',
+                ['cid' => $clientId, 'oid' => $orderId, 'dom' => $domain, 'reg' => $regSlug, 'yrs' => $years, 'rec' => $renewPrice, 'yrs2' => $years, 'yrs3' => $years, 'n1' => $ns1, 'n2' => $ns2, 'n3' => $ns3, 'n4' => $ns4]
+            );
+            $domId = (int) Database::lastInsertId();
+
+            $desc = ($mode === 'transfer' ? 'Domain Transfer' : 'Domain Registration') . " - {$domain} ({$years} Year" . ($years > 1 ? 's' : '') . ')';
+            Database::execute(
+                'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed) VALUES (:iid, :cid, "Domain", :did, :d, :a, 1)',
+                ['iid' => $invId, 'cid' => $clientId, 'did' => $domId, 'd' => $desc, 'a' => $subtotal]
+            );
+            return $invId;
+        });
+
+        Cache::forget('admin:dashboard:stats');
+        HookEngine::run('AfterShoppingCartCheckout', ['invoice_id' => $invoiceId]);
+        if ($total <= 0) {
+            ProvisioningService::provisionPaidInvoice($invoiceId);
+        }
+        flash('success', "Domain order #{$orderNum} placed.");
+        redirect(app_url("client/invoices/{$invoiceId}"));
     }
 
     public function checkDomain(): void
@@ -46,25 +196,78 @@ final class OrderCartController
         if (!preg_match('/^[a-z0-9-]+(\.[a-z]{2,})+$/i', $domain)) {
             json_response(['ok' => false, 'message' => 'Enter a valid domain name (e.g. example.com).']);
         }
+        $tld = '.' . (explode('.', $domain, 2)[1] ?? 'com');
+        $tldRow = Database::fetchOne('SELECT * FROM domain_pricing WHERE LOWER(tld) = :t LIMIT 1', ['t' => strtolower($tld)]);
+        $regPrice = convert_currency((float) ($tldRow['register_price'] ?? 12.99));
+        $trnPrice = convert_currency((float) ($tldRow['transfer_price'] ?? 12.99));
+
         $hasDns = checkdnsrr($domain, 'ANY') || checkdnsrr($domain, 'NS') || checkdnsrr($domain, 'A');
         json_response([
-            'ok'        => true,
-            'domain'    => $domain,
-            'available' => !$hasDns,
-            'message'   => $hasDns ? "{$domain} is already registered." : "Congratulations! {$domain} appears available!",
+            'ok'             => true,
+            'domain'         => $domain,
+            'available'      => !$hasDns,
+            'register_price' => format_currency($regPrice),
+            'transfer_price' => format_currency($trnPrice),
+            'message'        => $hasDns
+                ? "{$domain} is already registered (Transfer available: " . format_currency($trnPrice) . '/yr).'
+                : "Congratulations! {$domain} appears available (" . format_currency($regPrice) . '/yr)!',
         ]);
     }
 
     public function configure(array $params): void
     {
         $pid = (int) ($params['id'] ?? 0);
+        $cur = active_currency();
+        $curId = (int) ($cur['id'] ?? 1);
         $product = Database::fetchOne(
-            'SELECT p.*, pg.name AS group_name, pp.monthly, pp.annually FROM products p LEFT JOIN product_groups pg ON pg.id = p.group_id LEFT JOIN product_pricing pp ON pp.product_id = p.id AND pp.currency_id = 1 WHERE p.id = :id LIMIT 1',
-            ['id' => $pid]
+            'SELECT p.*, pg.name AS group_name,
+                    pp.setup_fee, pp.monthly, pp.quarterly, pp.semiannually, pp.annually, pp.biennially, pp.triennially,
+                    pp_c.setup_fee AS c_setup, pp_c.monthly AS c_monthly, pp_c.quarterly AS c_quarterly, pp_c.semiannually AS c_semiannually, pp_c.annually AS c_annually, pp_c.biennially AS c_biennially, pp_c.triennially AS c_triennially
+             FROM products p
+             LEFT JOIN product_groups pg ON pg.id = p.group_id
+             LEFT JOIN product_pricing pp ON pp.product_id = p.id AND pp.currency_id = 1
+             LEFT JOIN product_pricing pp_c ON pp_c.product_id = p.id AND pp_c.currency_id = :cid
+             WHERE p.id = :id LIMIT 1',
+            ['id' => $pid, 'cid' => $curId]
         );
         if (!$product) {
             redirect(app_url('cart'));
         }
+
+        $resolveCycle = static function (string $col) use ($product, $curId): float {
+            $cVal = $product['c_' . $col] ?? null;
+            if ($curId !== 1 && $cVal !== null && (float) $cVal >= 0) {
+                return (float) $cVal;
+            }
+            $base = (float) ($product[$col] ?? -1);
+            return $base >= 0 ? convert_currency($base) : -1.0;
+        };
+
+        $cycles = [];
+        if (($product['pay_type'] ?? 'recurring') === 'free') {
+            $cycles[] = ['name' => 'Free Account', 'price' => 0.0, 'mult' => 1];
+        } elseif (($product['pay_type'] ?? 'recurring') === 'onetime') {
+            $m = max(0.0, $resolveCycle('monthly'));
+            $cycles[] = ['name' => 'One Time', 'price' => $m, 'mult' => 1];
+        } else {
+            foreach ([
+                'Monthly'       => ['col' => 'monthly', 'mult' => 1],
+                'Quarterly'     => ['col' => 'quarterly', 'mult' => 3],
+                'Semi-Annually' => ['col' => 'semiannually', 'mult' => 6],
+                'Annually'      => ['col' => 'annually', 'mult' => 12],
+                'Biennially'    => ['col' => 'biennially', 'mult' => 24],
+                'Triennially'   => ['col' => 'triennially', 'mult' => 36],
+            ] as $cName => $cMeta) {
+                $val = $resolveCycle($cMeta['col']);
+                if ($val >= 0) {
+                    $cycles[] = ['name' => $cName, 'price' => $val, 'mult' => $cMeta['mult']];
+                }
+            }
+            if (empty($cycles)) {
+                $cycles[] = ['name' => 'Monthly', 'price' => 0.0, 'mult' => 1];
+            }
+        }
+        $setupFee = max(0.0, $resolveCycle('setup_fee'));
 
         $configOptions = Database::fetchAll('SELECT * FROM configurable_options ORDER BY group_name ASC, id ASC');
         $addons = Database::fetchAll('SELECT * FROM product_addons WHERE hidden = 0 ORDER BY id ASC');
@@ -77,6 +280,9 @@ final class OrderCartController
             'pageTitle'     => 'Configure & Checkout — ' . $product['name'],
             'companyName'   => Settings::get('company_name', 'Booston Billing'),
             'product'       => $product,
+            'cycles'        => $cycles,
+            'setupFee'      => $setupFee,
+            'currency'      => $cur,
             'client'        => $client,
             'configOptions' => $configOptions,
             'addons'        => $addonsList,
@@ -149,13 +355,20 @@ final class OrderCartController
     {
         $pid     = (int) ($_POST['product_id'] ?? 0);
         $domain  = trim((string) ($_POST['domain'] ?? ''));
-        $cycle   = ($_POST['billing_cycle'] ?? 'Monthly') === 'Annually' ? 'Annually' : 'Monthly';
+        $cycle   = trim((string) ($_POST['billing_cycle'] ?? 'Monthly'));
         $promo   = strtoupper(trim((string) ($_POST['promo_code'] ?? '')));
         $gateway = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['payment_method'] ?? 'banktransfer'));
 
+        $cur = active_currency();
+        $curId = (int) ($cur['id'] ?? 1);
         $product = Database::fetchOne(
-            'SELECT p.*, pp.monthly, pp.annually FROM products p LEFT JOIN product_pricing pp ON pp.product_id = p.id AND pp.currency_id = 1 WHERE p.id = :id LIMIT 1',
-            ['id' => $pid]
+            'SELECT p.*, pp.setup_fee, pp.monthly, pp.quarterly, pp.semiannually, pp.annually, pp.biennially, pp.triennially,
+                    pp_c.setup_fee AS c_setup, pp_c.monthly AS c_monthly, pp_c.quarterly AS c_quarterly, pp_c.semiannually AS c_semiannually, pp_c.annually AS c_annually, pp_c.biennially AS c_biennially, pp_c.triennially AS c_triennially
+             FROM products p
+             LEFT JOIN product_pricing pp ON pp.product_id = p.id AND pp.currency_id = 1
+             LEFT JOIN product_pricing pp_c ON pp_c.product_id = p.id AND pp_c.currency_id = :cid
+             WHERE p.id = :id LIMIT 1',
+            ['id' => $pid, 'cid' => $curId]
         );
         if (!$product) {
             redirect(app_url('cart'));
@@ -195,17 +408,41 @@ final class OrderCartController
                 redirect(app_url('login'));
             }
             Database::execute(
-                'INSERT INTO clients (first_name, last_name, email, password_hash, status, created_at) VALUES (:fn, :ln, :em, :pw, "Active", NOW())',
-                ['fn' => $first, 'ln' => $last, 'em' => $email, 'pw' => Auth::hashPassword($pass)]
+                'INSERT INTO clients (first_name, last_name, email, password_hash, currency_id, status, created_at) VALUES (:fn, :ln, :em, :pw, :cur, "Active", NOW())',
+                ['fn' => $first, 'ln' => $last, 'em' => $email, 'pw' => Auth::hashPassword($pass), 'cur' => $curId]
             );
             $clientId = (int) Database::lastInsertId();
             MailerService::sendTemplate('Client Signup Welcome Email', $clientId);
             Auth::loginClientById($clientId);
         }
 
-        $baseAmount = $cycle === 'Annually'
-            ? max(0.0, (float) ($product['annually'] >= 0 ? $product['annually'] : $product['monthly']))
-            : max(0.0, (float) ($product['monthly'] ?? 0));
+        $cycleMap = [
+            'Monthly'       => ['col' => 'monthly', 'mult' => 1, 'due' => '+1 month'],
+            'Quarterly'     => ['col' => 'quarterly', 'mult' => 3, 'due' => '+3 months'],
+            'Semi-Annually' => ['col' => 'semiannually', 'mult' => 6, 'due' => '+6 months'],
+            'Annually'      => ['col' => 'annually', 'mult' => 12, 'due' => '+1 year'],
+            'Biennially'    => ['col' => 'biennially', 'mult' => 24, 'due' => '+2 years'],
+            'Triennially'   => ['col' => 'triennially', 'mult' => 36, 'due' => '+3 years'],
+            'One Time'      => ['col' => 'monthly', 'mult' => 1, 'due' => '+10 years'],
+            'Free Account'  => ['col' => 'free', 'mult' => 1, 'due' => '+10 years'],
+        ];
+        if (!isset($cycleMap[$cycle])) {
+            $cycle = 'Monthly';
+        }
+        $meta = $cycleMap[$cycle];
+        $resolvePrice = static function (string $col) use ($product, $curId): float {
+            if ($col === 'free') {
+                return 0.0;
+            }
+            $cVal = $product['c_' . $col] ?? null;
+            if ($curId !== 1 && $cVal !== null && (float) $cVal >= 0) {
+                return (float) $cVal;
+            }
+            $base = (float) ($product[$col] ?? -1);
+            return $base >= 0 ? convert_currency($base) : 0.0;
+        };
+        $baseAmount = ($product['pay_type'] ?? 'recurring') === 'free' ? 0.0 : $resolvePrice($meta['col']);
+        $setupFee   = ($product['pay_type'] ?? 'recurring') === 'free' ? 0.0 : max(0.0, $resolvePrice('setup_fee'));
 
         $discount = 0.0;
         if ($promo !== '') {
@@ -214,15 +451,23 @@ final class OrderCartController
                 if ($pRow['type'] === 'Percentage') {
                     $discount = round($baseAmount * ((float) $pRow['value'] / 100), 2);
                 } elseif ($pRow['type'] === 'Fixed Amount') {
-                    $discount = min($baseAmount, (float) $pRow['value']);
+                    $discount = min($baseAmount, convert_currency((float) $pRow['value']));
                 }
                 Database::execute('UPDATE promotions SET uses = uses + 1 WHERE id = :id', ['id' => (int) $pRow['id']]);
             }
         }
 
         // Configurable options & product addons
-        $cycleMult = ($cycle === 'Annually') ? 12 : 1;
+        $cycleMult = $meta['mult'];
         $extraItems = [];
+        if ($setupFee > 0) {
+            $extraItems[] = [
+                'rel_type' => 'SetupFee',
+                'rel_id'   => $pid,
+                'desc'     => $product['name'] . ' — One-Time Setup Fee',
+                'amount'   => $setupFee,
+            ];
+        }
         $postedOpts = is_array($_POST['config_opt'] ?? null) ? $_POST['config_opt'] : [];
         if (!empty($postedOpts)) {
             $allOpts = Database::fetchAll('SELECT * FROM configurable_options');
@@ -230,7 +475,7 @@ final class OrderCartController
                 $oid = (int) $opt['id'];
                 $qty = (int) ($postedOpts[$oid] ?? 0);
                 if ($qty > 0 && (float) $opt['monthly_price'] >= 0) {
-                    $lineAmt = round((float) $opt['monthly_price'] * $qty * $cycleMult, 2);
+                    $lineAmt = round(convert_currency((float) $opt['monthly_price']) * $qty * $cycleMult, 2);
                     $extraItems[] = [
                         'rel_type' => 'ConfigOption',
                         'rel_id'   => $oid,
@@ -250,7 +495,7 @@ final class OrderCartController
                         'rel_type' => 'Addon',
                         'rel_id'   => (int) $ad['id'],
                         'desc'     => 'Addon: ' . $ad['name'] . ' (' . $ad['billing_cycle'] . ')',
-                        'amount'   => (float) $ad['price'],
+                        'amount'   => convert_currency((float) $ad['price']),
                     ];
                 }
             }
@@ -265,7 +510,7 @@ final class OrderCartController
         $finalAmount = round($subtotal + $taxAmt, 2);
 
         $orderNum = (string) random_int(10000000, 99999999);
-        $dueDate  = date('Y-m-d', strtotime($cycle === 'Annually' ? '+1 year' : '+1 month'));
+        $dueDate  = date('Y-m-d', strtotime($meta['due']));
         $invDueDays = max(0, (int) Settings::get('invoice_due_days', '7'));
         $orderNotes = trim((string) ($_POST['order_notes'] ?? ''));
 

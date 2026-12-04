@@ -61,6 +61,22 @@ if ($showSidebar) {
         </ul>
 
         <ul class="navbar-nav flex-row flex-wrap align-items-center justify-content-start justify-content-lg-end gap-2 mt-2 mt-lg-0 pt-2 pt-lg-0 bb-nav-utility">
+          <?php $allCur = all_currencies(); $actCur = active_currency(); if (count($allCur) > 1): ?>
+            <li class="nav-item dropdown">
+              <a class="nav-link dropdown-toggle py-1 px-2 border rounded small" href="#" data-bs-toggle="dropdown" title="Switch Currency">
+                <?= e($actCur['code']) ?>
+              </a>
+              <ul class="dropdown-menu dropdown-menu-end">
+                <?php foreach ($allCur as $curItem): ?>
+                  <li>
+                    <a class="dropdown-item <?= (int) $curItem['id'] === (int) $actCur['id'] ? 'active' : '' ?>" href="<?= e(app_url('currency/' . urlencode($curItem['code']))) ?>">
+                      <?= e($curItem['code']) ?> (<?= e(trim($curItem['prefix'] . ' ' . $curItem['suffix'])) ?>)
+                    </a>
+                  </li>
+                <?php endforeach; ?>
+              </ul>
+            </li>
+          <?php endif; ?>
           <li class="nav-item">
             <button type="button" id="bb-theme-toggle" class="nav-link border-0 bg-transparent" title="Toggle Theme">
               <span id="bb-theme-icon">🌙</span>

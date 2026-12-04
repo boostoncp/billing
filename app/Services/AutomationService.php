@@ -138,6 +138,49 @@ final class AutomationService
             }
         }
 
+        // 4. Registrar Domain Expiry & Status Sync
+        $domainsSynced = 0;
+        if (Settings::get('domain_sync_enabled', '1') === '1') {
+            $syncDomains = Database::fetchAll(
+                "SELECT * FROM domains
+                 WHERE status = 'Active'
+                   AND registrar IS NOT NULL
+                   AND registrar != ''
+                   AND registrar != 'manual'
+                 ORDER BY id ASC
+                 LIMIT 25"
+            );
+            foreach ($syncDomains as $dom) {
+                try {
+                    $slug = preg_replace('/[^a-z0-9_]/i', '', (string) ($dom['registrar'] ?? ''));
+                    if ($slug === '') {
+                        continue;
+                    }
+                    $caps = \App\Services\ModuleLoader::registrarCapabilities($slug);
+                    if (empty($caps['Sync'])) {
+                        continue;
+                    }
+                    $res = \App\Services\ModuleLoader::runRegistrarAction($dom, 'Sync');
+                    if (!empty($res['ok']) && is_array($res['data'] ?? null)) {
+                        $d = $res['data'];
+                        $exp = trim((string) ($d['expirydate'] ?? ''));
+                        $newStatus = !empty($d['expired']) ? 'Expired' : (string) $dom['status'];
+                        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $exp)) {
+                            Database::execute(
+                                'UPDATE domains SET expiry_date = :exp, status = :st WHERE id = :id',
+                                ['exp' => $exp, 'st' => $newStatus, 'id' => (int) $dom['id']]
+                            );
+                        } else {
+                            Database::execute('UPDATE domains SET status = :st WHERE id = :id', ['st' => $newStatus, 'id' => (int) $dom['id']]);
+                        }
+                        $domainsSynced++;
+                    }
+                } catch (\Throwable) {
+                }
+            }
+        }
+        $stats['domains_synced'] = $domainsSynced;
+
         Settings::set('cron_last_run', date('Y-m-d H:i:s'));
         Settings::set('cron_last_summary', json_encode($stats));
         Cache::forget('admin:dashboard:stats');
@@ -146,10 +189,11 @@ final class AutomationService
             'INSERT INTO activity_logs (description, ip_address, created_at) VALUES (:desc, :ip, NOW())',
             [
                 'desc' => sprintf(
-                    'Cron Run: %d invoices created, %d overdue, %d suspended',
+                    'Cron Run: %d invoices created, %d overdue, %d suspended, %d domains synced',
                     $stats['invoices_generated'],
                     $stats['invoices_overdue'],
-                    $stats['services_suspended']
+                    $stats['services_suspended'],
+                    $domainsSynced
                 ),
                 'ip' => client_ip(),
             ]

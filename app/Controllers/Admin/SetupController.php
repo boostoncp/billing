@@ -316,6 +316,126 @@ final class SetupController
         redirect(admin_url('setup/products'));
     }
 
+    public function editProduct(array $params): void
+    {
+        $admin = Auth::requireAdmin();
+        $id = (int) ($params['id'] ?? 0);
+        $product = Database::fetchOne('SELECT * FROM products WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$product) {
+            redirect(admin_url('setup/products'));
+        }
+        $currencies = all_currencies();
+        $pricingRows = Database::fetchAll('SELECT * FROM product_pricing WHERE product_id = :pid', ['pid' => $id]);
+        $pricingByCur = [];
+        foreach ($pricingRows as $pr) {
+            $pricingByCur[(int) $pr['currency_id']] = $pr;
+        }
+        $modCfg = json_decode((string) ($product['module_config'] ?? '{}'), true) ?: [];
+
+        view('admin/setup/product_edit', [
+            'pageTitle'     => 'Edit Product — ' . $product['name'],
+            'admin'         => $admin,
+            'companyName'   => Settings::get('company_name', 'Booston Billing'),
+            'version'       => Settings::get('version', '1.0.0'),
+            'cacheDriver'   => Cache::driver(),
+            'product'       => $product,
+            'modCfg'        => $modCfg,
+            'groups'        => Database::fetchAll('SELECT * FROM product_groups ORDER BY sort_order ASC, id ASC'),
+            'serverGroups'  => Database::fetchAll('SELECT * FROM server_groups ORDER BY id ASC'),
+            'serverModules' => ModuleLoader::listServerModules(),
+            'currencies'    => $currencies,
+            'pricingByCur'  => $pricingByCur,
+            'emailTpls'     => Database::fetchAll("SELECT id, name FROM email_templates WHERE type IN ('product','general') ORDER BY name ASC"),
+            'activeTab'     => (string) ($_GET['tab'] ?? 'details'),
+            'success'       => flash('success'),
+            'error'         => flash('error'),
+        ]);
+    }
+
+    public function updateProduct(array $params): void
+    {
+        Auth::requireAdmin();
+        $id = (int) ($params['id'] ?? 0);
+        $product = Database::fetchOne('SELECT * FROM products WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$product) {
+            redirect(admin_url('setup/products'));
+        }
+
+        $groupId   = max(1, (int) ($_POST['group_id'] ?? $product['group_id']));
+        $type      = in_array($_POST['type'] ?? 'hostingaccount', ['hostingaccount', 'reselleraccount', 'server', 'other'], true)
+            ? (string) $_POST['type'] : 'hostingaccount';
+        $payType   = in_array($_POST['pay_type'] ?? 'recurring', ['free', 'onetime', 'recurring'], true)
+            ? (string) $_POST['pay_type'] : 'recurring';
+        $autoSetup = in_array($_POST['auto_setup'] ?? 'on_payment', ['on_order', 'on_payment', 'on_accept', 'manual'], true)
+            ? (string) $_POST['auto_setup'] : 'on_payment';
+        $srvGroup  = (int) ($_POST['server_group_id'] ?? 0);
+        $modCfg    = json_encode([
+            'package'       => trim((string) ($_POST['package_name'] ?? 'default')),
+            'welcome_email' => trim((string) ($_POST['welcome_email'] ?? '')),
+        ]);
+
+        Database::transaction(static function () use ($id, $groupId, $type, $payType, $autoSetup, $srvGroup, $modCfg): void {
+            Database::execute(
+                'UPDATE products SET group_id=:gid, type=:ty, name=:nm, description=:ds, pay_type=:pt, server_module=:sm, server_group_id=:sg, module_config=:mc, auto_setup=:as, stock_control=:sc, qty=:qt, hidden=:hd, sort_order=:so WHERE id=:id',
+                [
+                    'gid' => $groupId,
+                    'ty'  => $type,
+                    'nm'  => trim((string) ($_POST['name'] ?? '')),
+                    'ds'  => trim((string) ($_POST['description'] ?? '')),
+                    'pt'  => $payType,
+                    'sm'  => preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['server_module'] ?? 'boostoncp')),
+                    'sg'  => $srvGroup > 0 ? $srvGroup : null,
+                    'mc'  => $modCfg,
+                    'as'  => $autoSetup,
+                    'sc'  => !empty($_POST['stock_control']) ? 1 : 0,
+                    'qt'  => max(0, (int) ($_POST['qty'] ?? 0)),
+                    'hd'  => !empty($_POST['hidden']) ? 1 : 0,
+                    'so'  => (int) ($_POST['sort_order'] ?? 0),
+                    'id'  => $id,
+                ]
+            );
+
+            $postedPricing = is_array($_POST['pricing'] ?? null) ? $_POST['pricing'] : [];
+            foreach ($postedPricing as $curId => $cols) {
+                $cid = (int) $curId;
+                if ($cid <= 0 || !is_array($cols)) {
+                    continue;
+                }
+                Database::execute(
+                    'INSERT INTO product_pricing (product_id, currency_id, setup_fee, monthly, quarterly, semiannually, annually, biennially, triennially)
+                     VALUES (:pid, :cid, :sf, :m, :q, :s, :a, :b, :t)
+                     ON DUPLICATE KEY UPDATE setup_fee=VALUES(setup_fee), monthly=VALUES(monthly), quarterly=VALUES(quarterly), semiannually=VALUES(semiannually), annually=VALUES(annually), biennially=VALUES(biennially), triennially=VALUES(triennially)',
+                    [
+                        'pid' => $id,
+                        'cid' => $cid,
+                        'sf'  => (float) ($cols['setup_fee'] ?? 0),
+                        'm'   => (float) ($cols['monthly'] ?? -1),
+                        'q'   => (float) ($cols['quarterly'] ?? -1),
+                        's'   => (float) ($cols['semiannually'] ?? -1),
+                        'a'   => (float) ($cols['annually'] ?? -1),
+                        'b'   => (float) ($cols['biennially'] ?? -1),
+                        't'   => (float) ($cols['triennially'] ?? -1),
+                    ]
+                );
+            }
+        });
+
+        $tab = preg_replace('/[^a-z]/', '', (string) ($_POST['_active_tab'] ?? 'details')) ?: 'details';
+        flash('success', 'Product settings & pricing updated.');
+        redirect(admin_url("setup/products/{$id}?tab={$tab}"));
+    }
+
+    public function deleteProduct(array $params): void
+    {
+        Auth::requireAdmin();
+        $id = (int) ($params['id'] ?? 0);
+        if ($id > 0) {
+            Database::execute('DELETE FROM products WHERE id = :id', ['id' => $id]);
+            flash('success', "Product #{$id} deleted.");
+        }
+        redirect(admin_url('setup/products'));
+    }
+
     public function servers(): void
     {
         $admin = Auth::requireAdmin();
