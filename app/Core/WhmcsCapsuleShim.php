@@ -320,3 +320,203 @@ namespace WHMCS\Domain\Registrar {
         }
     }
 }
+
+namespace {
+    if (!function_exists('libxml_use_internal_errors')) {
+        function libxml_use_internal_errors(?bool $use_errors = null): bool
+        {
+            return true;
+        }
+    }
+    if (!function_exists('libxml_clear_errors')) {
+        function libxml_clear_errors(): void
+        {
+        }
+    }
+
+    if (!class_exists('SimpleXMLElement', false)) {
+        class SimpleXMLElement implements \IteratorAggregate, \Countable, \ArrayAccess
+        {
+            private string $_tag = '';
+            private array $_attrs = [];
+            private array $_children = [];
+            private string $_text = '';
+
+            public function __construct(string $data = '')
+            {
+                if ($data === '') {
+                    return;
+                }
+                $parsed = self::parseRoot($data);
+                if ($parsed === null) {
+                    throw new \Exception('String could not be parsed as XML');
+                }
+                $this->_tag = $parsed->_tag;
+                $this->_attrs = $parsed->_attrs;
+                $this->_children = $parsed->_children;
+                $this->_text = $parsed->_text;
+            }
+
+            public static function parseRoot(string $xml): ?self
+            {
+                $xml = trim($xml);
+                if ($xml === '' || !str_contains($xml, '<')) {
+                    return null;
+                }
+                $xml = preg_replace('/<\?xml[\s\S]*?\?>/i', '', $xml) ?? $xml;
+                $xml = preg_replace('/<!--[\s\S]*?-->/', '', $xml) ?? $xml;
+                $xml = trim($xml);
+
+                $tokens = preg_split(
+                    '/(<!\[CDATA\[[\s\S]*?\]\]>|<[^>]+>)/',
+                    $xml,
+                    -1,
+                    PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY
+                );
+                if (!is_array($tokens)) {
+                    return null;
+                }
+
+                $stack = [];
+                $root = null;
+
+                foreach ($tokens as $tok) {
+                    if (str_starts_with($tok, '<![CDATA[')) {
+                        $cdata = substr($tok, 9, -3);
+                        if (!empty($stack)) {
+                            $stack[count($stack) - 1]->_text .= $cdata;
+                        }
+                        continue;
+                    }
+                    if (str_starts_with($tok, '</')) {
+                        if (!empty($stack)) {
+                            array_pop($stack);
+                        }
+                        continue;
+                    }
+                    if (str_starts_with($tok, '<')) {
+                        if (str_starts_with($tok, '<?') || str_starts_with($tok, '<!')) {
+                            continue;
+                        }
+                        $selfClose = str_ends_with(rtrim($tok), '/>');
+                        $inner = trim(substr($tok, 1, $selfClose ? -2 : -1));
+                        if (!preg_match('/^([a-zA-Z_][a-zA-Z0-9_:-]*)(.*)$/s', $inner, $m)) {
+                            continue;
+                        }
+                        $node = new self('');
+                        $node->_tag = $m[1];
+                        $node->_attrs = [];
+                        $node->_children = [];
+                        $node->_text = '';
+                        $attrStr = $m[2];
+                        if ($attrStr !== '' && preg_match_all('/([a-zA-Z_][a-zA-Z0-9_:-]*)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/s', $attrStr, $am, PREG_SET_ORDER)) {
+                            foreach ($am as $pair) {
+                                $val = $pair[2] !== '' ? $pair[2] : ($pair[3] ?? '');
+                                $node->_attrs[$pair[1]] = html_entity_decode($val, ENT_QUOTES | ENT_XML1, 'UTF-8');
+                            }
+                        }
+                        if (empty($stack)) {
+                            if ($root === null) {
+                                $root = $node;
+                            }
+                        } else {
+                            $stack[count($stack) - 1]->_children[] = $node;
+                        }
+                        if (!$selfClose) {
+                            $stack[] = $node;
+                        }
+                        continue;
+                    }
+                    if (!empty($stack)) {
+                        $stack[count($stack) - 1]->_text .= html_entity_decode($tok, ENT_QUOTES | ENT_XML1, 'UTF-8');
+                    }
+                }
+                return $root;
+            }
+
+            public function getName(): string
+            {
+                return $this->_tag;
+            }
+
+            public function attributes(): \Traversable
+            {
+                return new \ArrayIterator($this->_attrs);
+            }
+
+            public function children(): \Traversable
+            {
+                foreach ($this->_children as $child) {
+                    yield $child->_tag => $child;
+                }
+            }
+
+            public function getIterator(): \Traversable
+            {
+                return $this->children();
+            }
+
+            public function count(): int
+            {
+                return count($this->_children);
+            }
+
+            public function __get(string $name): mixed
+            {
+                foreach ($this->_children as $child) {
+                    if ($child->_tag === $name) {
+                        return $child;
+                    }
+                }
+                return null;
+            }
+
+            public function __isset(string $name): bool
+            {
+                foreach ($this->_children as $child) {
+                    if ($child->_tag === $name) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            public function offsetExists(mixed $offset): bool
+            {
+                if (is_int($offset)) {
+                    return $offset === 0;
+                }
+                return isset($this->_attrs[(string) $offset]);
+            }
+
+            public function offsetGet(mixed $offset): mixed
+            {
+                if (is_int($offset)) {
+                    return $offset === 0 ? $this : null;
+                }
+                return $this->_attrs[(string) $offset] ?? null;
+            }
+
+            public function offsetSet(mixed $offset, mixed $value): void
+            {
+            }
+
+            public function offsetUnset(mixed $offset): void
+            {
+            }
+
+            public function __toString(): string
+            {
+                return $this->_text;
+            }
+        }
+    }
+
+    if (!function_exists('simplexml_load_string')) {
+        function simplexml_load_string(string $data): SimpleXMLElement|false
+        {
+            $root = SimpleXMLElement::parseRoot($data);
+            return $root ?? false;
+        }
+    }
+}
