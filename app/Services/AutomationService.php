@@ -33,6 +33,8 @@ final class AutomationService
                 'services_terminated' => 0,
                 'domains_synced'      => 0,
                 'tickets_closed'      => 0,
+                'tickets_escalated'   => 0,
+                'emails_imported'     => 0,
                 'emails_sent'         => 0,
                 'credits_applied'     => 0,
             ];
@@ -69,6 +71,8 @@ final class AutomationService
             'services_terminated' => 0,
             'domains_synced'      => 0,
             'tickets_closed'      => 0,
+            'tickets_escalated'   => 0,
+            'emails_imported'     => 0,
             'emails_sent'         => 0,
             'credits_applied'     => 0,
         ];
@@ -552,8 +556,15 @@ final class AutomationService
             Database::execute('DELETE FROM gateway_logs WHERE created_at < DATE_SUB(NOW(), INTERVAL :d DAY)', ['d' => $pruneDays]);
         }
 
+        // 9. POP3/IMAP Email-to-Ticket Importer (when PHP imap extension is enabled)
+        $stats['emails_imported'] = self::importSupportEmails($sendEmails, $stats);
+
+        // 10. Support Ticket Escalation Rules
+        $stats['tickets_escalated'] = self::runEscalationRules();
+
         Settings::set('cron_last_run', date('Y-m-d H:i:s'));
         Settings::set('cron_last_summary', json_encode($stats));
+        Settings::set('cron_last_stats', json_encode($stats));
         Cache::forget('admin:dashboard:stats');
 
         Database::execute(
@@ -672,5 +683,140 @@ final class AutomationService
         }
 
         return $invId > 0;
+    }
+
+    private static function importSupportEmails(bool $sendEmails, array &$stats): int
+    {
+        if (!function_exists('imap_open')) {
+            return 0;
+        }
+        $imported = 0;
+        $spamRules = Database::fetchAll('SELECT type, content FROM ticket_spam_filters');
+        $depts = Database::fetchAll('SELECT * FROM ticket_departments WHERE mail_config IS NOT NULL');
+        foreach ($depts as $dept) {
+            $mc = json_decode((string) ($dept['mail_config'] ?? '{}'), true);
+            if (!is_array($mc) || empty($mc['host']) || empty($mc['email']) || empty($mc['pass'])) {
+                continue;
+            }
+            $port = max(1, (int) ($mc['port'] ?? 993));
+            $proto = in_array($port, [110, 995], true) ? 'pop3' : 'imap';
+            $sslFlag = in_array($port, [993, 995], true) ? '/ssl' : '';
+            $mboxStr = '{' . $mc['host'] . ':' . $port . '/' . $proto . $sslFlag . '/novalidate-cert}INBOX';
+            $inbox = @imap_open($mboxStr, (string) $mc['email'], (string) $mc['pass'], 0, 1);
+            if (!$inbox) {
+                continue;
+            }
+            $emails = @imap_search($inbox, 'UNSEEN');
+            if (is_array($emails)) {
+                foreach (array_slice($emails, 0, 20) as $msgNo) {
+                    $hdr = @imap_headerinfo($inbox, $msgNo);
+                    $fromAddr = isset($hdr->from[0]->mailbox, $hdr->from[0]->host) ? strtolower($hdr->from[0]->mailbox . '@' . $hdr->from[0]->host) : '';
+                    $fromName = trim((string) ($hdr->from[0]->personal ?? $fromAddr));
+                    $subj = trim((string) (function_exists('imap_utf8') ? imap_utf8((string) ($hdr->subject ?? '')) : ($hdr->subject ?? 'Support Request')));
+                    $body = trim(strip_tags((string) (@imap_fetchbody($inbox, $msgNo, '1') ?: '')));
+                    @imap_setflag_full($inbox, (string) $msgNo, '\\Seen');
+                    if ($fromAddr === '' || $body === '') continue;
+
+                    $blocked = false;
+                    foreach ($spamRules as $sr) {
+                        $n = strtolower(trim((string) $sr['content']));
+                        if ($n === '') continue;
+                        if (($sr['type'] === 'sender' && str_contains($fromAddr, $n))
+                            || ($sr['type'] === 'subject' && str_contains(strtolower($subj), $n))
+                            || ($sr['type'] === 'phrase' && str_contains(strtolower($subj . ' ' . $body), $n))) {
+                            $blocked = true;
+                            break;
+                        }
+                    }
+                    if ($blocked) continue;
+
+                    $client = Database::fetchOne('SELECT id, first_name, last_name FROM clients WHERE LOWER(email) = :e LIMIT 1', ['e' => $fromAddr]);
+                    if (!empty($dept['clients_only']) && !$client) {
+                        continue;
+                    }
+                    $cid = $client ? (int) $client['id'] : null;
+
+                    if (preg_match('/\[Ticket #([A-Z0-9-]+)\]/i', $subj, $m)) {
+                        $tRow = Database::fetchOne('SELECT id FROM tickets WHERE tid = :tid LIMIT 1', ['tid' => strtoupper($m[1])]);
+                        if ($tRow) {
+                            Database::execute('INSERT INTO ticket_replies (ticket_id, client_id, message) VALUES (:tid, :cid, :msg)', ['tid' => (int) $tRow['id'], 'cid' => $cid, 'msg' => $body]);
+                            Database::execute("UPDATE tickets SET status = 'Customer-Reply', last_reply_at = NOW() WHERE id = :id", ['id' => (int) $tRow['id']]);
+                            $imported++;
+                            continue;
+                        }
+                    }
+
+                    $tid = generate_ticket_tid();
+                    Database::execute(
+                        'INSERT INTO tickets (tid, department_id, client_id, name, email, subject, priority, status, last_reply_at) VALUES (:tid, :did, :cid, :nm, :em, :sub, "Medium", "Open", NOW())',
+                        ['tid' => $tid, 'did' => (int) $dept['id'], 'cid' => $cid, 'nm' => $fromName, 'em' => $fromAddr, 'sub' => substr($subj, 0, 200)]
+                    );
+                    $newTicketId = (int) Database::lastInsertId();
+                    Database::execute('INSERT INTO ticket_replies (ticket_id, client_id, message) VALUES (:tid, :cid, :msg)', ['tid' => $newTicketId, 'cid' => $cid, 'msg' => $body]);
+                    $imported++;
+                    if ($sendEmails && empty($dept['no_autoresponder']) && $cid) {
+                        if (MailerService::sendTemplate('Support Ticket Opened', $cid, ['tid' => $tid, 'subject' => $subj])) {
+                            $stats['emails_sent']++;
+                        }
+                    }
+                }
+            }
+            @imap_close($inbox);
+        }
+        return $imported;
+    }
+
+    private static function runEscalationRules(): int
+    {
+        $rules = Database::fetchAll('SELECT * FROM ticket_escalation_rules ORDER BY id ASC');
+        if (empty($rules)) {
+            return 0;
+        }
+        $escalated = 0;
+        foreach ($rules as $r) {
+            $mins = max(5, (int) ($r['elapsed_minutes'] ?? 60));
+            $where = ["status != 'Closed'", 'COALESCE(last_reply_at, created_at) <= DATE_SUB(NOW(), INTERVAL :mins MINUTE)'];
+            $params = ['mins' => $mins];
+            if ((int) $r['department_id'] > 0) {
+                $where[] = 'department_id = :did';
+                $params['did'] = (int) $r['department_id'];
+            }
+            if ((string) $r['match_status'] !== '') {
+                $where[] = 'status = :ms';
+                $params['ms'] = (string) $r['match_status'];
+            }
+            if ((string) $r['match_priority'] !== '') {
+                $where[] = 'priority = :mp';
+                $params['mp'] = (string) $r['match_priority'];
+            }
+            $matches = Database::fetchAll('SELECT id, tid, subject FROM tickets WHERE ' . implode(' AND ', $where) . ' LIMIT 25', $params);
+            foreach ($matches as $tk) {
+                $sets = [];
+                $uParams = ['id' => (int) $tk['id']];
+                if ((string) $r['new_priority'] !== '') {
+                    $sets[] = 'priority = :np';
+                    $uParams['np'] = (string) $r['new_priority'];
+                }
+                if ((int) $r['new_department_id'] > 0) {
+                    $sets[] = 'department_id = :nd';
+                    $uParams['nd'] = (int) $r['new_department_id'];
+                }
+                if ((string) $r['new_status'] !== '') {
+                    $sets[] = 'status = :ns';
+                    $uParams['ns'] = (string) $r['new_status'];
+                }
+                if (!empty($sets)) {
+                    Database::execute('UPDATE tickets SET ' . implode(', ', $sets) . ' WHERE id = :id', $uParams);
+                    $escalated++;
+                    if (!empty($r['notify_admins'])) {
+                        MailerService::sendAdminTemplate('Admin: Escalation Rule Notification', [
+                            'tid'     => (string) $tk['tid'],
+                            'subject' => (string) $tk['subject'] . ' (' . $r['name'] . ')',
+                        ]);
+                    }
+                }
+            }
+        }
+        return $escalated;
     }
 }

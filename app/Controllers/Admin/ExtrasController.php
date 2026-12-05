@@ -1037,4 +1037,107 @@ final class ExtrasController
             'counts' => $counts,
         ]);
     }
+
+    public function clientGroups(): void
+    {
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $act = (string) ($_POST['action'] ?? 'add');
+            if ($act === 'delete') {
+                $gid = (int) ($_POST['id'] ?? 0);
+                if ($gid > 0) {
+                    Database::execute('UPDATE clients SET group_id = NULL WHERE group_id = :gid', ['gid' => $gid]);
+                    Database::execute('DELETE FROM client_groups WHERE id = :id', ['id' => $gid]);
+                    flash('success', 'Client group deleted.');
+                }
+            } else {
+                $name = trim((string) ($_POST['group_name'] ?? ''));
+                $color = preg_match('/^#[0-9a-f]{6}$/i', (string) ($_POST['group_colour'] ?? '')) ? (string) $_POST['group_colour'] : '#1858a8';
+                $disc = max(0.0, min(100.0, (float) ($_POST['discount_percent'] ?? 0)));
+                if ($name !== '') {
+                    Database::execute('INSERT INTO client_groups (group_name, group_colour, discount_percent) VALUES (:n, :c, :d)', ['n' => $name, 'c' => $color, 'd' => $disc]);
+                    flash('success', "Client group '{$name}' created.");
+                }
+            }
+            redirect(admin_url('setup/client-groups'));
+        }
+        $items = Database::fetchAll('SELECT cg.*, (SELECT COUNT(*) FROM clients c WHERE c.group_id = cg.id) AS member_count FROM client_groups cg ORDER BY cg.id ASC');
+        view('admin/extras/client_groups', $this->baseData('Client Groups') + ['items' => $items]);
+    }
+
+    public function customClientFields(): void
+    {
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $act = (string) ($_POST['action'] ?? 'add');
+            if ($act === 'delete') {
+                $fid = (int) ($_POST['id'] ?? 0);
+                if ($fid > 0) {
+                    Database::execute('DELETE FROM custom_client_fields WHERE id = :id', ['id' => $fid]);
+                    flash('success', 'Custom client field deleted.');
+                }
+            } else {
+                $name = trim((string) ($_POST['field_name'] ?? ''));
+                $type = in_array($_POST['field_type'] ?? 'text', ['text', 'dropdown', 'tickbox', 'textarea', 'password'], true) ? (string) $_POST['field_type'] : 'text';
+                if ($name !== '') {
+                    Database::execute(
+                        'INSERT INTO custom_client_fields (field_name, field_type, description, field_options, reg_expr, admin_only, required, show_order, show_invoice, sort_order)
+                         VALUES (:fn, :ft, :d, :fo, :rx, :ao, :rq, :so, :si, :ord)',
+                        [
+                            'fn'  => $name,
+                            'ft'  => $type,
+                            'd'   => trim((string) ($_POST['description'] ?? '')),
+                            'fo'  => trim((string) ($_POST['field_options'] ?? '')),
+                            'rx'  => trim((string) ($_POST['reg_expr'] ?? '')),
+                            'ao'  => !empty($_POST['admin_only']) ? 1 : 0,
+                            'rq'  => !empty($_POST['required']) ? 1 : 0,
+                            'so'  => !empty($_POST['show_order']) ? 1 : 0,
+                            'si'  => !empty($_POST['show_invoice']) ? 1 : 0,
+                            'ord' => (int) ($_POST['sort_order'] ?? 0),
+                        ]
+                    );
+                    flash('success', "Custom field '{$name}' added.");
+                }
+            }
+            redirect(admin_url('setup/custom-fields'));
+        }
+        $items = Database::fetchAll('SELECT * FROM custom_client_fields ORDER BY sort_order ASC, id ASC');
+        view('admin/extras/custom_client_fields', $this->baseData('Custom Client Fields') + ['items' => $items]);
+    }
+
+    public function escalationRules(): void
+    {
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $act = (string) ($_POST['action'] ?? 'add');
+            if ($act === 'delete') {
+                $rid = (int) ($_POST['id'] ?? 0);
+                if ($rid > 0) {
+                    Database::execute('DELETE FROM ticket_escalation_rules WHERE id = :id', ['id' => $rid]);
+                    flash('success', 'Escalation rule deleted.');
+                }
+            } else {
+                $name = trim((string) ($_POST['name'] ?? ''));
+                if ($name !== '') {
+                    Database::execute(
+                        'INSERT INTO ticket_escalation_rules (name, department_id, match_status, match_priority, elapsed_minutes, new_priority, new_department_id, new_status, notify_admins)
+                         VALUES (:n, :did, :ms, :mp, :em, :np, :ndid, :ns, :na)',
+                        [
+                            'n'    => $name,
+                            'did'  => (int) ($_POST['department_id'] ?? 0),
+                            'ms'   => (string) ($_POST['match_status'] ?? ''),
+                            'mp'   => (string) ($_POST['match_priority'] ?? ''),
+                            'em'   => max(5, (int) ($_POST['elapsed_minutes'] ?? 60)),
+                            'np'   => (string) ($_POST['new_priority'] ?? ''),
+                            'ndid' => (int) ($_POST['new_department_id'] ?? 0),
+                            'ns'   => (string) ($_POST['new_status'] ?? ''),
+                            'na'   => !empty($_POST['notify_admins']) ? 1 : 0,
+                        ]
+                    );
+                    flash('success', "Escalation rule '{$name}' created.");
+                }
+            }
+            redirect(admin_url('setup/escalation-rules'));
+        }
+        $items = Database::fetchAll('SELECT * FROM ticket_escalation_rules ORDER BY id ASC');
+        $depts = Database::fetchAll('SELECT id, name FROM ticket_departments ORDER BY id ASC');
+        view('admin/extras/escalation_rules', $this->baseData('Ticket Escalation Rules') + ['items' => $items, 'depts' => $depts]);
+    }
 }

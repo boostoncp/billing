@@ -34,9 +34,10 @@ ob_start();
             <td><?= e(format_currency($q['total'])) ?></td>
             <td><?= e(substr((string) ($q['valid_until'] ?? '—'), 0, 10)) ?></td>
             <td><span class="badge bg-<?= $q['stage'] === 'Accepted' ? 'success' : ($q['stage'] === 'Delivered' ? 'primary' : 'secondary') ?>"><?= e($q['stage']) ?></span></td>
-            <td class="text-end">
+            <td class="text-end text-nowrap">
+              <a href="<?= e(app_url('client/quotes/' . (int) $q['id'] . '/print')) ?>" target="_blank" class="btn btn-outline-secondary btn-sm">Print / PDF</a>
               <?php if (in_array($q['stage'], ['Draft', 'Delivered', 'On Hold'], true)): ?>
-                <form method="post" action="<?= e(app_url('client/quotes/' . (int) $q['id'] . '/accept')) ?>" class="m-0">
+                <form method="post" action="<?= e(app_url('client/quotes/' . (int) $q['id'] . '/accept')) ?>" class="d-inline m-0">
                   <?= \App\Core\Csrf::field() ?>
                   <button type="submit" class="btn btn-sm btn-primary" onclick="return confirm('Accept this quote and generate an invoice?')">Accept Quote</button>
                 </form>

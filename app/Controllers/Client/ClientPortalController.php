@@ -601,6 +601,32 @@ final class ClientPortalController
         ]);
     }
 
+    public function printQuote(array $params): void
+    {
+        $c = Auth::requireClient();
+        $qid = (int) ($params['id'] ?? 0);
+        $q = Database::fetchOne('SELECT * FROM quotes WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $qid, 'cid' => (int) $c['id']]);
+        if (!$q) {
+            redirect(app_url('client/quotes'));
+        }
+        $co = Settings::get('company_name', 'Booston Billing');
+        $logo = trim(Settings::get('logo_url', '') ?: Settings::get('header_logo_url', ''));
+        $logoUrl = $logo !== '' ? (preg_match('#^https?://#i', $logo) ? $logo : app_url(ltrim($logo, '/'))) : '';
+        echo '<!doctype html><html><head><meta charset="utf-8"><title>Quote #' . (int) $q['id'] . '</title>'
+            . '<style>body{font-family:Inter,Arial,sans-serif;color:#1e293b;margin:32px;background:#fff} .box{max-width:740px;margin:0 auto;border:1px solid #cbd5e1;border-radius:8px;padding:28px} @media print{.no-print{display:none!important} body{margin:0} .box{border:none}}</style>'
+            . '</head><body><div class="box">'
+            . '<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f2c59;padding-bottom:14px;margin-bottom:18px;">'
+            . '<div>' . ($logoUrl !== '' ? '<img src="' . e($logoUrl) . '" style="max-height:42px;">' : '<strong style="font-size:20px;color:#0f2c59;">' . e($co) . '</strong>') . '</div>'
+            . '<div style="text-align:right;"><div style="font-size:18px;font-weight:700;color:#0f2c59;">QUOTE #' . (int) $q['id'] . '</div><div style="font-size:12px;color:#64748b;">Stage: ' . e($q['stage']) . ' &bull; Valid Until: ' . e(substr((string) ($q['valid_until'] ?? 'N/A'), 0, 10)) . '</div></div>'
+            . '</div>'
+            . '<div style="margin-bottom:14px;"><strong>Prepared For:</strong> ' . e(trim($c['first_name'] . ' ' . $c['last_name']) . ' (' . $c['email'] . ')') . '</div>'
+            . '<h3 style="margin:0 0 8px;">' . e($q['subject']) . '</h3>'
+            . '<div style="white-space:pre-wrap;line-height:1.6;padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">' . e((string) ($q['proposal'] ?? '')) . '</div>'
+            . '<div style="margin-top:18px;text-align:right;font-size:18px;font-weight:700;">Total: ' . e(format_currency($q['total'])) . '</div>'
+            . '<div class="no-print" style="margin-top:20px;text-align:right;"><button onclick="window.print()" style="background:#1858a8;color:#fff;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;">Print / Save as PDF</button></div>'
+            . '</div></body></html>';
+    }
+
     public function acceptQuote(array $params): void
     {
         $c = Auth::requireClient();

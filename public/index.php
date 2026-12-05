@@ -55,6 +55,7 @@ $router->get('/client/invoices/{id}/print', [ClientPortalController::class, 'pri
 $router->get('/client/add-funds', [ClientPortalController::class, 'addFunds']);
 $router->post('/client/add-funds', [ClientPortalController::class, 'addFunds']);
 $router->get('/client/quotes', [ClientPortalController::class, 'quotes']);
+$router->get('/client/quotes/{id}/print', [ClientPortalController::class, 'printQuote']);
 $router->post('/client/quotes/{id}/accept', [ClientPortalController::class, 'acceptQuote']);
 $router->get('/client/transactions', [ClientPortalController::class, 'transactions']);
 $router->get('/client/affiliates', [ClientPortalController::class, 'affiliates']);
@@ -253,6 +254,12 @@ $router->get('/admin/setup/departments', [ExtrasController::class, 'departments'
 $router->post('/admin/setup/departments', [ExtrasController::class, 'departments']);
 $router->get('/admin/setup/spam-control', [ExtrasController::class, 'spamControl']);
 $router->post('/admin/setup/spam-control', [ExtrasController::class, 'spamControl']);
+$router->get('/admin/setup/client-groups', [ExtrasController::class, 'clientGroups']);
+$router->post('/admin/setup/client-groups', [ExtrasController::class, 'clientGroups']);
+$router->get('/admin/setup/custom-fields', [ExtrasController::class, 'customClientFields']);
+$router->post('/admin/setup/custom-fields', [ExtrasController::class, 'customClientFields']);
+$router->get('/admin/setup/escalation-rules', [ExtrasController::class, 'escalationRules']);
+$router->post('/admin/setup/escalation-rules', [ExtrasController::class, 'escalationRules']);
 
 // Phase 6: External REST API v1, 2FA, Security, Domain Pricing, Config Options & Addons
 $router->post('/api/v1', [ApiController::class, 'handle']);

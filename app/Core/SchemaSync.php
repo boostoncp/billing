@@ -10,7 +10,7 @@ final class SchemaSync
 {
     public static function ensure(): void
     {
-        $done = Cache::get('system:schema_sync:v11', false);
+        $done = Cache::get('system:schema_sync:v12', false);
         if ($done === true) {
             return;
         }
@@ -224,6 +224,35 @@ final class SchemaSync
               PRIMARY KEY (`id`),
               KEY `idx_tsf_type` (`type`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS `custom_client_fields` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `field_name` VARCHAR(120) NOT NULL,
+              `field_type` ENUM('text','dropdown','tickbox','textarea','password') NOT NULL DEFAULT 'text',
+              `description` VARCHAR(255) NOT NULL DEFAULT '',
+              `field_options` TEXT NULL,
+              `reg_expr` VARCHAR(255) NOT NULL DEFAULT '',
+              `admin_only` TINYINT(1) NOT NULL DEFAULT 0,
+              `required` TINYINT(1) NOT NULL DEFAULT 0,
+              `show_order` TINYINT(1) NOT NULL DEFAULT 1,
+              `show_invoice` TINYINT(1) NOT NULL DEFAULT 0,
+              `sort_order` INT NOT NULL DEFAULT 0,
+              PRIMARY KEY (`id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS `ticket_escalation_rules` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `name` VARCHAR(120) NOT NULL,
+              `department_id` INT UNSIGNED NOT NULL DEFAULT 0,
+              `match_status` VARCHAR(40) NOT NULL DEFAULT '',
+              `match_priority` VARCHAR(20) NOT NULL DEFAULT '',
+              `elapsed_minutes` INT UNSIGNED NOT NULL DEFAULT 60,
+              `new_priority` VARCHAR(20) NOT NULL DEFAULT '',
+              `new_department_id` INT UNSIGNED NOT NULL DEFAULT 0,
+              `new_status` VARCHAR(40) NOT NULL DEFAULT '',
+              `notify_admins` TINYINT(1) NOT NULL DEFAULT 1,
+              PRIMARY KEY (`id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ];
 
         foreach ($queries as $sql) {
@@ -281,7 +310,7 @@ final class SchemaSync
             ]);
         }
 
-        Cache::set('system:schema_sync:v11', true, 86400);
+        Cache::set('system:schema_sync:v12', true, 86400);
     }
 
     private static function addColumnIfMissing(\PDO $pdo, string $table, string $col, string $def): void
