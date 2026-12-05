@@ -70,6 +70,39 @@ final class SupportController
         ]);
     }
 
+    public function bulkTickets(): void
+    {
+        Auth::requireAdmin();
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['ticket_ids'] ?? [])))));
+        $act = (string) ($_POST['bulk_action'] ?? '');
+        if (empty($ids)) {
+            flash('error', 'Select at least one ticket.');
+            redirect(admin_url('support/tickets'));
+        }
+        $inSql = implode(',', $ids);
+        if ($act === 'close') {
+            Database::execute("UPDATE tickets SET status = 'Closed' WHERE id IN ({$inSql})");
+        } elseif ($act === 'answered') {
+            Database::execute("UPDATE tickets SET status = 'Answered' WHERE id IN ({$inSql})");
+        } elseif ($act === 'on_hold') {
+            Database::execute("UPDATE tickets SET status = 'On Hold' WHERE id IN ({$inSql})");
+        } elseif ($act === 'high_priority') {
+            Database::execute("UPDATE tickets SET priority = 'High' WHERE id IN ({$inSql})");
+        } elseif ($act === 'delete') {
+            Database::execute("DELETE FROM ticket_replies WHERE ticket_id IN ({$inSql})");
+            Database::execute("DELETE FROM tickets WHERE id IN ({$inSql})");
+        }
+        Cache::forget('admin:dashboard:stats');
+        flash('success', 'Applied bulk action to ' . count($ids) . ' ticket(s).');
+        redirect(admin_url('support/tickets'));
+    }
+            'tickets'     => $tickets,
+            'status'      => $status,
+            'success'     => flash('success'),
+            'error'       => flash('error'),
+        ]);
+    }
+
     public function showOpen(): void
     {
         $admin = Auth::requireAdmin();

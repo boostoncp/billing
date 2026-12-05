@@ -303,10 +303,11 @@ final class ClientsController
                 break;
             case 'services':
                 $services = Database::fetchAll(
-                    'SELECT hs.*, p.name AS product_name, p.server_module, s.name AS server_name, s.hostname AS server_hostname
+                    'SELECT hs.*, p.name AS product_name, p.server_module, s.name AS server_name, s.hostname AS server_hostname, s.active_accounts AS srv_active, s.max_accounts AS srv_max, o.order_num, o.payment_method AS order_pm, o.promo_code AS order_promo
                      FROM hosting_services hs
                      LEFT JOIN products p ON p.id = hs.product_id
                      LEFT JOIN servers s ON s.id = hs.server_id
+                     LEFT JOIN orders o ON o.id = hs.order_id
                      WHERE hs.client_id = :cid ORDER BY hs.id DESC',
                     ['cid' => $clientId]
                 );
@@ -321,11 +322,24 @@ final class ClientsController
                 if (!$selected && !empty($services)) {
                     $selected = $services[0];
                 }
+                if ($selected) {
+                    $decPw = '';
+                    $encPw = (string) ($selected['password_enc'] ?? '');
+                    if ($encPw !== '' && defined('APP_KEY') && APP_KEY !== '') {
+                        try {
+                            $decPw = Crypto::decrypt($encPw, APP_KEY);
+                        } catch (\Throwable) {
+                            $decPw = $encPw;
+                        }
+                    }
+                    $selected['decrypted_password'] = $decPw;
+                }
                 $tabData['services']        = $services;
                 $tabData['selectedService'] = $selected;
                 $tabData['products']        = Database::fetchAll('SELECT id, name, server_module FROM products ORDER BY id ASC');
                 $tabData['servers']         = Database::fetchAll('SELECT id, name, module, hostname, active_accounts, max_accounts FROM servers WHERE disabled = 0 ORDER BY id ASC');
                 $tabData['gateways']        = ModuleLoader::listGatewayModules();
+                $tabData['promotions']      = Database::fetchAll('SELECT code FROM promotions ORDER BY id DESC');
                 break;
             case 'domains':
                 $domains = Database::fetchAll('SELECT * FROM domains WHERE client_id = :cid ORDER BY id DESC', ['cid' => $clientId]);
@@ -756,10 +770,17 @@ final class ClientsController
             $reason  = trim((string) ($_POST['suspend_reason'] ?? ''));
             $notes   = (string) ($_POST['notes'] ?? '');
             $newPw   = (string) ($_POST['service_password'] ?? '');
+            $firstAmt = (float) ($_POST['first_payment_amount'] ?? $amt);
+            $pm       = trim((string) ($_POST['payment_method'] ?? ''));
+            $pCode    = trim((string) ($_POST['promo_code'] ?? ''));
+            $subId    = trim((string) ($_POST['subscription_id'] ?? ''));
+            $ovrSusp  = !empty($_POST['override_autosuspend']) ? 1 : 0;
+            $ovrUntil = trim((string) ($_POST['override_suspend_until'] ?? '')) ?: null;
+            $autoTerm = !empty($_POST['auto_terminate_end']) ? 1 : 0;
 
             Database::execute(
-                'UPDATE hosting_services SET product_id=:pid, server_id=:srv, domain=:dom, dedicated_ip=:ip, username=:u, billing_cycle=:cyc, amount=:amt, next_due_date=:due, status=:st, suspend_reason=:sr, notes=:nt WHERE id=:id AND client_id=:cid',
-                ['pid' => $prodId, 'srv' => $srvId > 0 ? $srvId : null, 'dom' => $dom, 'ip' => $ip, 'u' => $user, 'cyc' => $cycle, 'amt' => $amt, 'due' => $due, 'st' => $st, 'sr' => $reason, 'nt' => $notes, 'id' => $sid, 'cid' => $clientId]
+                'UPDATE hosting_services SET product_id=:pid, server_id=:srv, domain=:dom, dedicated_ip=:ip, username=:u, billing_cycle=:cyc, amount=:amt, first_payment_amount=:fpa, payment_method=:pm, promo_code=:pc, subscription_id=:sub, override_autosuspend=:oa, override_suspend_until=:ou, auto_terminate_end=:at, next_due_date=:due, status=:st, suspend_reason=:sr, notes=:nt WHERE id=:id AND client_id=:cid',
+                ['pid' => $prodId, 'srv' => $srvId > 0 ? $srvId : null, 'dom' => $dom, 'ip' => $ip, 'u' => $user, 'cyc' => $cycle, 'amt' => $amt, 'fpa' => $firstAmt, 'pm' => $pm, 'pc' => $pCode, 'sub' => $subId, 'oa' => $ovrSusp, 'ou' => $ovrUntil, 'at' => $autoTerm, 'due' => $due, 'st' => $st, 'sr' => $reason, 'nt' => $notes, 'id' => $sid, 'cid' => $clientId]
             );
             if ($newPw !== '' && defined('APP_KEY') && APP_KEY !== '') {
                 Database::execute('UPDATE hosting_services SET password_enc = :p WHERE id = :id AND client_id = :cid', ['p' => Crypto::encrypt($newPw, APP_KEY), 'id' => $sid, 'cid' => $clientId]);
@@ -952,12 +973,41 @@ final class ClientsController
                     ProvisioningService::provisionPaidInvoice($iid);
                 } elseif (in_array($bulkAct, ['Unpaid', 'Cancelled'], true)) {
                     Database::execute('UPDATE invoices SET status = :st WHERE id = :id AND client_id = :cid', ['st' => $bulkAct, 'id' => $iid, 'cid' => $clientId]);
+                } elseif ($bulkAct === 'send_reminder') {
+                    $inv = Database::fetchOne('SELECT id, invoice_num, total, due_date FROM invoices WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $iid, 'cid' => $clientId]);
+                    if ($inv) {
+                        MailerService::sendTemplate('Invoice Payment Reminder', $clientId, ['invoice_num' => $inv['invoice_num'] ?: (string) $inv['id'], 'total' => format_currency($inv['total']), 'due_date' => $inv['due_date'], 'invoice_url' => app_url("client/invoices/{$iid}")]);
+                    }
+                } elseif ($bulkAct === 'duplicate') {
+                    $src = Database::fetchOne('SELECT * FROM invoices WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $iid, 'cid' => $clientId]);
+                    if ($src) {
+                        Database::execute('INSERT INTO invoices (client_id, date_created, due_date, subtotal, total, payment_method, status) VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 7 DAY), :s, :t, :pm, "Unpaid")', ['cid' => $clientId, 's' => $src['subtotal'], 't' => $src['total'], 'pm' => $src['payment_method']]);
+                        $nid = (int) Database::lastInsertId();
+                        Database::execute('UPDATE invoices SET invoice_num = :n WHERE id = :id', ['n' => 'INV-' . str_pad((string) $nid, 5, '0', STR_PAD_LEFT), 'id' => $nid]);
+                        foreach (Database::fetchAll('SELECT * FROM invoice_items WHERE invoice_id = :iid', ['iid' => $iid]) as $it) {
+                            Database::execute('INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed) VALUES (:iid, :cid, :rt, :rid, :d, :a, :tx)', ['iid' => $nid, 'cid' => $clientId, 'rt' => $it['rel_type'], 'rid' => $it['rel_id'], 'd' => $it['description'], 'a' => $it['amount'], 'tx' => $it['taxed']]);
+                        }
+                    }
                 }
             }
             if (!empty($ids)) {
                 flash('success', 'Updated ' . count($ids) . ' invoice(s).');
             }
             redirect(admin_url("clients/{$clientId}?tab=invoices"));
+        } elseif ($action === 'delete_email_log') {
+            $eid = (int) ($_POST['email_id'] ?? 0);
+            Database::execute('DELETE FROM email_logs WHERE id = :id AND client_id = :cid', ['id' => $eid, 'cid' => $clientId]);
+            flash('success', 'Email log deleted.');
+            redirect(admin_url("clients/{$clientId}?tab=emails"));
+        } elseif ($action === 'resend_email_log') {
+            $eid = (int) ($_POST['email_id'] ?? 0);
+            $em = Database::fetchOne('SELECT to_email, subject FROM email_logs WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $eid, 'cid' => $clientId]);
+            if ($em && MailerService::send($clientId, (string) $em['to_email'], (string) $em['subject'], '<p>Resent notification: <strong>' . e($em['subject']) . '</strong></p><p>Please check your <a href="' . e(app_url('client')) . '">Client Area</a> for full details.</p>')) {
+                flash('success', 'Email resent.');
+            } else {
+                flash('error', 'Failed to resend email.');
+            }
+            redirect(admin_url("clients/{$clientId}?tab=emails"));
         } elseif ($action === 'convert_quote') {
             $qid = (int) ($_POST['quote_id'] ?? 0);
             $q = Database::fetchOne('SELECT * FROM quotes WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $qid, 'cid' => $clientId]);

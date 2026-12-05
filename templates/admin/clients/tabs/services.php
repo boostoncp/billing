@@ -38,6 +38,17 @@ $servers  = $tabData['servers'] ?? [];
             <input type="hidden" name="service_id" value="<?= $sid ?>">
             <div class="row g-3 small">
               <div class="col-md-6">
+                <label class="form-label">Order #</label>
+                <div class="form-control form-control-sm bg-body-tertiary">
+                  <?php if (!empty($sel['order_id'])): ?>
+                    #<?= e($sel['order_num'] ?: $sel['order_id']) ?> &mdash; <a href="<?= e(admin_url('orders/' . (int) $sel['order_id'])) ?>" class="text-decoration-none">View Order</a>
+                  <?php else: ?>
+                    <span class="text-secondary">Manual / N/A</span>
+                  <?php endif; ?>
+                </div>
+              </div>
+              <div class="col-md-6"><label class="form-label">Registration Date</label><input type="text" class="form-control form-control-sm bg-body-tertiary" value="<?= e(substr((string) ($sel['created_at'] ?? ''), 0, 10)) ?>" readonly></div>
+              <div class="col-md-6">
                 <label class="form-label">Product / Service</label>
                 <select name="product_id" class="form-select form-select-sm">
                   <?php foreach ($products as $pr): ?>
@@ -59,7 +70,14 @@ $servers  = $tabData['servers'] ?? [];
               <div class="col-md-6"><label class="form-label">Domain</label><input type="text" name="domain" class="form-control form-control-sm" value="<?= e($sel['domain']) ?>"></div>
               <div class="col-md-6"><label class="form-label">Dedicated IP</label><input type="text" name="dedicated_ip" class="form-control form-control-sm" value="<?= e($sel['dedicated_ip'] ?? '') ?>"></div>
               <div class="col-md-6"><label class="form-label">Username</label><input type="text" name="username" class="form-control form-control-sm" value="<?= e($sel['username'] ?? '') ?>"></div>
-              <div class="col-md-6"><label class="form-label">Password (leave blank to keep)</label><input type="password" name="service_password" class="form-control form-control-sm" placeholder="Enter new password..."></div>
+              <div class="col-md-6">
+                <label class="form-label">Password</label>
+                <div class="input-group input-group-sm">
+                  <input type="text" name="service_password" id="bb-svc-pw" class="form-control font-monospace" value="<?= e($sel['decrypted_password'] ?? '') ?>" placeholder="No password saved — enter to set">
+                  <button type="button" class="btn btn-outline-secondary" title="Copy Password" onclick="navigator.clipboard?.writeText(document.getElementById('bb-svc-pw').value);"><i class="bi bi-clipboard"></i></button>
+                  <button type="button" class="btn btn-outline-secondary" title="Generate Random Password" onclick="document.getElementById('bb-svc-pw').value=Math.random().toString(36).slice(2,10)+'A1!';"><i class="bi bi-shuffle"></i></button>
+                </div>
+              </div>
               <div class="col-md-4">
                 <label class="form-label">Billing Cycle</label>
                 <select name="billing_cycle" class="form-select form-select-sm">
@@ -68,8 +86,26 @@ $servers  = $tabData['servers'] ?? [];
                   <?php endforeach; ?>
                 </select>
               </div>
+              <div class="col-md-4"><label class="form-label">First Payment Amount</label><input type="number" step="0.01" name="first_payment_amount" class="form-control form-control-sm" value="<?= e((string) ($sel['first_payment_amount'] > 0 ? $sel['first_payment_amount'] : $sel['amount'])) ?>"></div>
               <div class="col-md-4"><label class="form-label">Recurring Amount</label><input type="number" step="0.01" name="amount" class="form-control form-control-sm" value="<?= e((string) $sel['amount']) ?>"></div>
               <div class="col-md-4"><label class="form-label">Next Due Date</label><input type="date" name="next_due_date" class="form-control form-control-sm" value="<?= e(substr((string) ($sel['next_due_date'] ?? ''), 0, 10)) ?>"></div>
+              <div class="col-md-4">
+                <label class="form-label">Payment Method</label>
+                <select name="payment_method" class="form-select form-select-sm">
+                  <?php $curPm = $sel['payment_method'] ?: ($sel['order_pm'] ?? 'banktransfer'); foreach (($tabData['gateways'] ?? ['banktransfer']) as $gw): ?>
+                    <option value="<?= e($gw) ?>" <?= $curPm === $gw ? 'selected' : '' ?>><?= e(ucfirst($gw)) ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label">Promotion Code</label>
+                <select name="promo_code" class="form-select form-select-sm">
+                  <option value="">None</option>
+                  <?php $curPr = $sel['promo_code'] ?: ($sel['order_promo'] ?? ''); foreach (($tabData['promotions'] ?? []) as $prRow): ?>
+                    <option value="<?= e($prRow['code']) ?>" <?= $curPr === $prRow['code'] ? 'selected' : '' ?>><?= e($prRow['code']) ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
               <div class="col-md-4">
                 <label class="form-label">Status</label>
                 <select name="status" class="form-select form-select-sm">
@@ -78,7 +114,29 @@ $servers  = $tabData['servers'] ?? [];
                   <?php endforeach; ?>
                 </select>
               </div>
-              <div class="col-md-8"><label class="form-label">Suspend Reason</label><input type="text" name="suspend_reason" class="form-control form-control-sm" value="<?= e($sel['suspend_reason'] ?? '') ?>"></div>
+              <div class="col-md-4"><label class="form-label">Subscription ID</label><input type="text" name="subscription_id" class="form-control form-control-sm" value="<?= e($sel['subscription_id'] ?? '') ?>"></div>
+              <div class="col-md-4"><label class="form-label">Suspend Reason</label><input type="text" name="suspend_reason" class="form-control form-control-sm" value="<?= e($sel['suspend_reason'] ?? '') ?>"></div>
+              <div class="col-md-6">
+                <label class="form-check mt-1">
+                  <input type="checkbox" name="override_autosuspend" value="1" class="form-check-input" <?= !empty($sel['override_autosuspend']) ? 'checked' : '' ?>>
+                  <span class="form-check-label">Override Auto-Suspend (Do not suspend until)</span>
+                </label>
+                <input type="date" name="override_suspend_until" class="form-control form-control-sm mt-1" value="<?= e(substr((string) ($sel['override_suspend_until'] ?? ''), 0, 10)) ?>">
+              </div>
+              <div class="col-md-6">
+                <label class="form-check mt-1">
+                  <input type="checkbox" name="auto_terminate_end" value="1" class="form-check-input" <?= !empty($sel['auto_terminate_end']) ? 'checked' : '' ?>>
+                  <span class="form-check-label">Auto-Terminate End of Cycle</span>
+                </label>
+              </div>
+              <?php if (!empty($sel['server_name'])): ?>
+                <div class="col-12">
+                  <div class="border rounded p-2 bg-body-tertiary d-flex flex-wrap gap-3">
+                    <span><strong>Server Statistics:</strong> <?= e($sel['server_name']) ?> (<?= e($sel['server_hostname']) ?>)</span>
+                    <span>Total/Active Accounts: <strong><?= (int) ($sel['srv_active'] ?? 0) ?> / <?= (int) ($sel['srv_max'] ?? 200) ?></strong></span>
+                  </div>
+                </div>
+              <?php endif; ?>
               <div class="col-12"><label class="form-label">Admin Notes</label><textarea name="notes" rows="2" class="form-control form-control-sm"><?= e($sel['notes'] ?? '') ?></textarea></div>
             </div>
             <div class="mt-3 d-flex justify-content-between align-items-center">

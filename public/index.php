@@ -122,6 +122,7 @@ $router->get('/admin/orders/{id}', [OrdersController::class, 'show']);
 $router->post('/admin/orders/{id}/status', [OrdersController::class, 'updateStatus']);
 
 $router->get('/admin/billing/invoices', [BillingController::class, 'invoices']);
+$router->post('/admin/billing/invoices/bulk', [BillingController::class, 'bulkInvoices']);
 $router->get('/admin/billing/invoices/new', [BillingController::class, 'showNewInvoice']);
 $router->post('/admin/billing/invoices/new', [BillingController::class, 'storeInvoice']);
 $router->get('/admin/billing/invoices/{id}', [BillingController::class, 'showInvoice']);
@@ -168,6 +169,7 @@ $router->get('/admin/search', [SearchController::class, 'index']);
 // Phase 3: Support, Reports, Utilities, Logs, Admins, Account
 $router->get('/admin/support', [SupportController::class, 'overview']);
 $router->get('/admin/support/tickets', [SupportController::class, 'tickets']);
+$router->post('/admin/support/tickets/bulk', [SupportController::class, 'bulkTickets']);
 $router->get('/admin/support/tickets/open', [SupportController::class, 'showOpen']);
 $router->post('/admin/support/tickets/open', [SupportController::class, 'storeTicket']);
 $router->get('/admin/support/tickets/{id}', [SupportController::class, 'showTicket']);

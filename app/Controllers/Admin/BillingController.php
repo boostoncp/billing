@@ -17,12 +17,37 @@ final class BillingController
     {
         $admin = Auth::requireAdmin();
         $status = trim((string) ($_GET['status'] ?? ''));
+        $q      = trim((string) ($_GET['q'] ?? ''));
+        $gw     = trim((string) ($_GET['gateway'] ?? ''));
+        $page   = max(1, (int) ($_GET['page'] ?? 1));
+        $perPage = max(10, min(200, (int) Settings::get('records_per_page', '25')));
+        $offset = ($page - 1) * $perPage;
 
-        $whereSql = '';
+        $where = [];
         $params = [];
         if ($status !== '' && in_array($status, ['Draft', 'Unpaid', 'Paid', 'Overdue', 'Cancelled', 'Refunded'], true)) {
-            $whereSql = 'WHERE i.status = :status';
+            $where[] = 'i.status = :status';
             $params['status'] = $status;
+        }
+        if ($gw !== '') {
+            $where[] = 'i.payment_method = :gw';
+            $params['gw'] = $gw;
+        }
+        if ($q !== '') {
+            $where[] = '(i.invoice_num LIKE :q1 OR c.first_name LIKE :q2 OR c.last_name LIKE :q3 OR c.email LIKE :q4)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+            $params['q4'] = $like;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+        $total = (int) Database::fetchColumn("SELECT COUNT(*) FROM invoices i LEFT JOIN clients c ON c.id = i.client_id {$whereSql}", $params);
+        $totalPages = max(1, (int) ceil($total / $perPage));
+        if ($page > $totalPages) {
+            $page = $totalPages;
+            $offset = ($page - 1) * $perPage;
         }
 
         $invoices = Database::fetchAll(
@@ -30,8 +55,20 @@ final class BillingController
              FROM invoices i
              LEFT JOIN clients c ON c.id = i.client_id
              {$whereSql}
-             ORDER BY i.id DESC LIMIT 100",
+             ORDER BY i.id DESC LIMIT {$perPage} OFFSET {$offset}",
             $params
+        );
+
+        // Multi-currency Paid / Unpaid / Overdue summary
+        $curTotals = Database::fetchAll(
+            "SELECT COALESCE(cur.code, 'USD') AS code, COALESCE(cur.prefix, '$') AS prefix, COALESCE(cur.suffix, '') AS suffix,
+                    COALESCE(SUM(CASE WHEN i.status='Paid' THEN i.total ELSE 0 END), 0) AS paid_sum,
+                    COALESCE(SUM(CASE WHEN i.status='Unpaid' THEN i.total ELSE 0 END), 0) AS unpaid_sum,
+                    COALESCE(SUM(CASE WHEN i.status='Overdue' THEN i.total ELSE 0 END), 0) AS overdue_sum
+             FROM invoices i
+             LEFT JOIN clients c ON c.id = i.client_id
+             LEFT JOIN currencies cur ON cur.id = c.currency_id
+             GROUP BY code, prefix, suffix"
         );
 
         view('admin/billing/invoices', [
@@ -41,10 +78,98 @@ final class BillingController
             'version'     => Settings::get('version', '1.0.0'),
             'cacheDriver' => Cache::driver(),
             'invoices'    => $invoices,
+            'curTotals'   => $curTotals,
+            'total'       => $total,
+            'page'        => $page,
+            'totalPages'  => $totalPages,
             'status'      => $status,
+            'q'           => $q,
+            'gw'          => $gw,
+            'gateways'    => \App\Services\ModuleLoader::listGatewayModules(),
             'success'     => flash('success'),
             'error'       => flash('error'),
         ]);
+    }
+
+    public function bulkInvoices(): void
+    {
+        Auth::requireAdmin();
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['inv_ids'] ?? [])))));
+        $act = (string) ($_POST['bulk_action'] ?? '');
+        if (empty($ids)) {
+            flash('error', 'Select at least one invoice.');
+            redirect(admin_url('billing/invoices'));
+        }
+        $count = 0;
+        if ($act === 'merge' && count($ids) >= 2) {
+            $inSql = implode(',', $ids);
+            $rows = Database::fetchAll("SELECT * FROM invoices WHERE id IN ({$inSql}) ORDER BY id ASC");
+            $cids = array_unique(array_column($rows, 'client_id'));
+            if (count($cids) !== 1) {
+                flash('error', 'Merge requires all selected invoices to belong to the same client.');
+                redirect(admin_url('billing/invoices'));
+            }
+            $targetCid = (int) $cids[0];
+            $newId = Database::transaction(static function () use ($rows, $inSql, $targetCid): int {
+                $sub = array_sum(array_column($rows, 'subtotal'));
+                $tot = array_sum(array_column($rows, 'total'));
+                Database::execute('INSERT INTO invoices (client_id, date_created, due_date, subtotal, total, payment_method, status) VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 7 DAY), :s, :t, :pm, "Unpaid")', ['cid' => $targetCid, 's' => $sub, 't' => $tot, 'pm' => $rows[0]['payment_method'] ?: 'banktransfer']);
+                $nid = (int) Database::lastInsertId();
+                $num = 'INV-' . str_pad((string) $nid, 5, '0', STR_PAD_LEFT);
+                Database::execute('UPDATE invoices SET invoice_num = :n WHERE id = :id', ['n' => $num, 'id' => $nid]);
+                Database::execute("UPDATE invoice_items SET invoice_id = :nid WHERE invoice_id IN ({$inSql})", ['nid' => $nid]);
+                Database::execute("UPDATE invoices SET status = 'Cancelled' WHERE id IN ({$inSql})");
+                return $nid;
+            });
+            flash('success', "Merged " . count($rows) . " invoices into Invoice #{$newId}.");
+            redirect(admin_url("billing/invoices/{$newId}"));
+        }
+
+        foreach ($ids as $iid) {
+            if ($act === 'mark_paid') {
+                Database::execute('UPDATE invoices SET status = "Paid", date_paid = NOW() WHERE id = :id', ['id' => $iid]);
+                HookEngine::run('InvoicePaid', ['invoice_id' => $iid]);
+                ProvisioningService::provisionPaidInvoice($iid);
+                $count++;
+            } elseif ($act === 'mark_unpaid') {
+                Database::execute('UPDATE invoices SET status = "Unpaid", date_paid = NULL WHERE id = :id', ['id' => $iid]);
+                $count++;
+            } elseif ($act === 'mark_cancelled') {
+                Database::execute('UPDATE invoices SET status = "Cancelled" WHERE id = :id', ['id' => $iid]);
+                $count++;
+            } elseif ($act === 'duplicate') {
+                $src = Database::fetchOne('SELECT * FROM invoices WHERE id = :id LIMIT 1', ['id' => $iid]);
+                if ($src) {
+                    $newId = Database::transaction(static function () use ($src, $iid): int {
+                        Database::execute('INSERT INTO invoices (client_id, date_created, due_date, subtotal, tax, tax_rate, total, payment_method, status) VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 7 DAY), :sub, :tax, :tr, :tot, :pm, "Unpaid")', ['cid' => (int) $src['client_id'], 'sub' => $src['subtotal'], 'tax' => $src['tax'], 'tr' => $src['tax_rate'], 'tot' => $src['total'], 'pm' => $src['payment_method']]);
+                        $nid = (int) Database::lastInsertId();
+                        Database::execute('UPDATE invoices SET invoice_num = :n WHERE id = :id', ['n' => 'INV-' . str_pad((string) $nid, 5, '0', STR_PAD_LEFT), 'id' => $nid]);
+                        foreach (Database::fetchAll('SELECT * FROM invoice_items WHERE invoice_id = :iid', ['iid' => $iid]) as $it) {
+                            Database::execute('INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed) VALUES (:iid, :cid, :rt, :rid, :d, :a, :tx)', ['iid' => $nid, 'cid' => (int) $src['client_id'], 'rt' => $it['rel_type'], 'rid' => $it['rel_id'], 'd' => $it['description'], 'a' => $it['amount'], 'tx' => $it['taxed']]);
+                        }
+                        return $nid;
+                    });
+                    $count++;
+                }
+            } elseif ($act === 'send_reminder') {
+                $inv = Database::fetchOne('SELECT id, invoice_num, client_id, total, due_date FROM invoices WHERE id = :id LIMIT 1', ['id' => $iid]);
+                if ($inv && MailerService::sendTemplate('Invoice Payment Reminder', (int) $inv['client_id'], [
+                    'invoice_num' => $inv['invoice_num'] ?: (string) $inv['id'],
+                    'total'       => format_currency($inv['total']),
+                    'due_date'    => $inv['due_date'],
+                    'invoice_url' => app_url('client/invoices/' . $inv['id']),
+                ])) {
+                    $count++;
+                }
+            } elseif ($act === 'delete') {
+                Database::execute('DELETE FROM invoice_items WHERE invoice_id = :id', ['id' => $iid]);
+                Database::execute('DELETE FROM invoices WHERE id = :id', ['id' => $iid]);
+                $count++;
+            }
+        }
+        Cache::forget('admin:dashboard:stats');
+        flash('success', "Processed {$act} on {$count} invoice(s).");
+        redirect(admin_url('billing/invoices'));
     }
 
     public function showNewInvoice(): void
@@ -293,9 +418,27 @@ final class BillingController
                 ]);
                 flash('success', 'Refund recorded.');
             }
+        } elseif ($action === 'delete_items') {
+            $itemIds = array_values(array_filter(array_map('intval', (array) ($_POST['item_ids'] ?? []))));
+            if (!empty($itemIds)) {
+                $inSql = implode(',', $itemIds);
+                Database::transaction(static function () use ($id, $inSql): void {
+                    Database::execute("DELETE FROM invoice_items WHERE invoice_id = :iid AND id IN ({$inSql})", ['iid' => $id]);
+                    $sum = (float) Database::fetchColumn('SELECT COALESCE(SUM(amount), 0) FROM invoice_items WHERE invoice_id = :iid', ['iid' => $id]);
+                    Database::execute('UPDATE invoices SET subtotal = :s, total = GREATEST(0, :t - credit) WHERE id = :id', ['s' => $sum, 't' => $sum, 'id' => $id]);
+                });
+                flash('success', count($itemIds) . ' line item(s) deleted and invoice recalculated.');
+            }
         } elseif ($action === 'send_email' && !empty($invoice['email'])) {
-            \App\Services\MailerService::send((int) $invoice['client_id'], (string) $invoice['email'], 'Invoice #' . ($invoice['invoice_num'] ?: $id), 'Your invoice total is ' . format_currency($invoice['total']) . ' due on ' . $invoice['due_date'] . '.');
-            flash('success', 'Invoice email sent.');
+            $tplName = trim((string) ($_POST['email_template'] ?? 'Invoice Created')) ?: 'Invoice Created';
+            MailerService::sendTemplate($tplName, (int) $invoice['client_id'], [
+                'invoice_num' => $invoice['invoice_num'] ?: (string) $id,
+                'total'       => format_currency($invoice['total']),
+                'amount'      => format_currency($invoice['total']),
+                'due_date'    => $invoice['due_date'],
+                'invoice_url' => app_url("client/invoices/{$id}"),
+            ]);
+            flash('success', "Sent '{$tplName}' email to client.");
         }
 
         Cache::forget('admin:dashboard:stats');

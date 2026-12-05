@@ -8,13 +8,22 @@ $iid = (int) $invoice['id'];
     <div class="small text-secondary">Client: <a href="<?= e(admin_url('clients/' . $invoice['client_id'])) ?>"><?= e($invoice['first_name'] . ' ' . $invoice['last_name']) ?></a></div>
   </div>
   <div class="d-flex flex-wrap gap-2">
-    <form method="post" action="<?= e(admin_url("billing/invoices/{$iid}/update")) ?>" class="d-flex gap-1 m-0">
+    <form method="post" action="<?= e(admin_url("billing/invoices/{$iid}/update")) ?>" class="d-flex flex-wrap gap-1 m-0">
       <?= \App\Core\Csrf::field() ?>
       <button type="submit" name="action" value="mark_paid" class="btn btn-sm btn-outline-success">Mark Paid</button>
       <button type="submit" name="action" value="mark_unpaid" class="btn btn-sm btn-outline-secondary">Mark Unpaid</button>
       <button type="submit" name="action" value="mark_cancelled" class="btn btn-sm btn-outline-danger">Mark Cancelled</button>
+      <select name="email_template" class="form-select form-select-sm" style="width:auto;">
+        <option value="Invoice Created">Invoice Created</option>
+        <option value="Invoice Payment Reminder">Invoice Payment Reminder</option>
+        <option value="First Invoice Overdue Notice">First Overdue Notice</option>
+        <option value="Second Invoice Overdue Notice">Second Overdue Notice</option>
+        <option value="Third Invoice Overdue Notice">Third Overdue Notice</option>
+        <option value="Invoice Payment Confirmation">Invoice Payment Confirmation</option>
+      </select>
       <button type="submit" name="action" value="send_email" class="btn btn-sm btn-outline-primary">Send Email</button>
     </form>
+    <a href="<?= e(app_url("client/invoices/{$iid}/print")) ?>" target="_blank" class="btn btn-sm btn-outline-secondary">View as Client</a>
     <a href="<?= e(admin_url("billing/invoices/{$iid}/print")) ?>" target="_blank" class="btn btn-sm btn-outline-secondary"><i class="bi bi-printer me-1"></i> Print / PDF</a>
     <a href="<?= e(admin_url('billing/invoices')) ?>" class="btn btn-sm btn-outline-secondary">&larr; Invoices</a>
   </div>
@@ -53,20 +62,31 @@ $iid = (int) $invoice['id'];
         <strong>Date:</strong> <?= e($invoice['date_created']) ?> |
         <strong>Due Date:</strong> <?= e($invoice['due_date']) ?>
       </div>
-      <div class="table-responsive mb-3">
-        <table class="table table-sm mb-0">
-          <thead><tr><th>Description</th><th class="text-end">Amount</th></tr></thead>
-          <tbody>
-            <?php foreach (($items ?? []) as $it): ?>
-              <tr><td><?= e($it['description']) ?></td><td class="text-end"><?= e(format_currency($it['amount'])) ?></td></tr>
-            <?php endforeach; ?>
-            <?php if ((float) $invoice['credit'] > 0): ?>
-              <tr><td class="text-secondary">Credit Applied</td><td class="text-end text-success">-<?= e(format_currency($invoice['credit'])) ?></td></tr>
-            <?php endif; ?>
-            <tr class="fw-semibold"><td>Total</td><td class="text-end"><?= e(format_currency($invoice['total'])) ?></td></tr>
-          </tbody>
-        </table>
-      </div>
+      <form method="post" action="<?= e(admin_url("billing/invoices/{$iid}/update")) ?>">
+        <?= \App\Core\Csrf::field() ?>
+        <input type="hidden" name="action" value="delete_items">
+        <div class="table-responsive mb-2">
+          <table class="table table-sm mb-0">
+            <thead><tr><th style="width:32px;"></th><th>Description</th><th class="text-end">Amount</th></tr></thead>
+            <tbody>
+              <?php foreach (($items ?? []) as $it): ?>
+                <tr>
+                  <td><input type="checkbox" name="item_ids[]" value="<?= (int) $it['id'] ?>" class="form-check-input"></td>
+                  <td><?= e($it['description']) ?></td>
+                  <td class="text-end"><?= e(format_currency($it['amount'])) ?></td>
+                </tr>
+              <?php endforeach; ?>
+              <?php if ((float) $invoice['credit'] > 0): ?>
+                <tr><td></td><td class="text-secondary">Credit Applied</td><td class="text-end text-success">-<?= e(format_currency($invoice['credit'])) ?></td></tr>
+              <?php endif; ?>
+              <tr class="fw-semibold"><td></td><td>Total</td><td class="text-end"><?= e(format_currency($invoice['total'])) ?></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <?php if (!empty($items)): ?>
+          <div class="mb-3"><button type="submit" class="btn btn-outline-danger btn-sm py-0" onclick="return confirm('Delete selected line items?')">Delete Selected Items</button></div>
+        <?php endif; ?>
+      </form>
       <form method="post" action="<?= e(admin_url("billing/invoices/{$iid}/update")) ?>" class="row g-2 align-items-end">
         <?= \App\Core\Csrf::field() ?>
         <input type="hidden" name="action" value="add_item">

@@ -100,6 +100,8 @@
             <option value="Paid">Mark Paid</option>
             <option value="Unpaid">Mark Unpaid</option>
             <option value="Cancelled">Mark Cancelled</option>
+            <option value="duplicate">Duplicate Invoice</option>
+            <option value="send_reminder">Send Reminder</option>
             <option value="delete">Delete</option>
           </select>
           <button type="submit" class="btn btn-sm btn-outline-primary">Apply</button>
@@ -243,13 +245,26 @@
   <div class="card">
     <div class="card-header"><h3 class="card-title mb-0">Email History</h3></div>
     <div class="table-responsive">
-      <table class="table table-sm mb-0">
-        <thead><tr><th>Date</th><th>To</th><th>Subject</th><th>Status</th></tr></thead>
+      <table class="table table-sm align-middle mb-0">
+        <thead><tr><th>Date</th><th>To</th><th>Subject</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
         <tbody>
           <?php foreach (($tabData['emails'] ?? []) as $em): ?>
-            <tr><td><?= e($em['created_at']) ?></td><td><?= e($em['to_email']) ?></td><td class="fw-medium"><?= e($em['subject']) ?></td><td><span class="badge <?= $em['status'] === 'sent' ? 'bg-success-lt' : 'bg-danger-subtle text-danger' ?>"><?= e($em['status']) ?></span></td></tr>
+            <tr>
+              <td class="small"><?= e($em['created_at']) ?></td>
+              <td class="small"><?= e($em['to_email']) ?></td>
+              <td class="fw-medium"><?= e($em['subject']) ?></td>
+              <td><span class="badge <?= $em['status'] === 'sent' ? 'bg-success-lt' : 'bg-danger-subtle text-danger' ?>"><?= e($em['status']) ?></span></td>
+              <td class="text-end text-nowrap">
+                <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>" class="d-inline">
+                  <?= \App\Core\Csrf::field() ?>
+                  <input type="hidden" name="email_id" value="<?= (int) $em['id'] ?>">
+                  <button type="submit" name="action" value="resend_email_log" class="btn btn-outline-primary btn-sm py-0 px-2" title="Resend Email"><i class="bi bi-arrow-repeat"></i></button>
+                  <button type="submit" name="action" value="delete_email_log" class="btn btn-outline-danger btn-sm py-0 px-2" onclick="return confirm('Delete email log?')" title="Delete"><i class="bi bi-trash"></i></button>
+                </form>
+              </td>
+            </tr>
           <?php endforeach; ?>
-          <?php if (empty($tabData['emails'])): ?><tr><td colspan="4" class="text-center text-secondary py-3">No emails sent yet.</td></tr><?php endif; ?>
+          <?php if (empty($tabData['emails'])): ?><tr><td colspan="5" class="text-center text-secondary py-3">No emails sent yet.</td></tr><?php endif; ?>
         </tbody>
       </table>
     </div>
