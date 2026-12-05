@@ -252,8 +252,12 @@ $slabs = is_array($sc['slabs'] ?? null) ? $sc['slabs'] : [];
                   <td><?= e(format_currency($it['transfer_price'])) ?></td>
                   <td><?= e(format_currency($it['renew_price'])) ?></td>
                   <td class="text-end text-nowrap">
-                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2"
-                      onclick="document.getElementById('dp-tld').value=<?= json_encode($it['tld']) ?>;document.getElementById('dp-registrar').value=<?= json_encode($it['registrar']) ?>;document.getElementById('dp-reg').value=<?= json_encode((string)$it['register_price']) ?>;document.getElementById('dp-trn').value=<?= json_encode((string)$it['transfer_price']) ?>;document.getElementById('dp-ren').value=<?= json_encode((string)$it['renew_price']) ?>;">Edit</button>
+                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 dp-edit-btn"
+                      data-tld="<?= e((string) $it['tld']) ?>"
+                      data-registrar="<?= e((string) $it['registrar']) ?>"
+                      data-reg="<?= e((string) $it['register_price']) ?>"
+                      data-trn="<?= e((string) $it['transfer_price']) ?>"
+                      data-ren="<?= e((string) $it['renew_price']) ?>">Edit</button>
                   </td>
                 </tr>
               <?php endforeach; ?>
@@ -412,6 +416,17 @@ $slabs = is_array($sc['slabs'] ?? null) ? $sc['slabs'] : [];
     if (e.target.classList.contains('dp-chk')) syncSelection();
   });
 
+  document.getElementById('dp-tbody')?.addEventListener('click', function(e) {
+    const btn = e.target.closest('.dp-edit-btn');
+    if (!btn) return;
+    document.getElementById('dp-tld').value = btn.dataset.tld || '';
+    document.getElementById('dp-registrar').value = btn.dataset.registrar || 'manual';
+    document.getElementById('dp-reg').value = btn.dataset.reg || '0.00';
+    document.getElementById('dp-trn').value = btn.dataset.trn || '0.00';
+    document.getElementById('dp-ren').value = btn.dataset.ren || '0.00';
+    document.getElementById('dp-tld')?.focus();
+  });
+
   // Dry-Run Preview
   const syncForm = document.getElementById('dp-sync-form');
   document.getElementById('dp-btn-preview')?.addEventListener('click', async function() {
@@ -427,7 +442,13 @@ $slabs = is_array($sc['slabs'] ?? null) ? $sc['slabs'] : [];
       const fd = new FormData(syncForm);
       fd.set('action', 'sync_preview');
       const resp = await fetch(syncForm.action, { method: 'POST', body: fd, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
-      const data = await resp.json();
+      const rawTxt = await resp.text();
+      let data;
+      try {
+        data = JSON.parse(rawTxt);
+      } catch (parseErr) {
+        throw new Error('Invalid JSON from server (HTTP ' + resp.status + '): ' + rawTxt.replace(/<[^>]*>/g, ' ').trim().slice(0, 220));
+      }
       if (!data.ok) throw new Error(data.message || 'Preview failed');
 
       const diffs = data.diffs || [];

@@ -54,9 +54,13 @@ if (!function_exists('redirect')) {
 if (!function_exists('json_response')) {
     function json_response(array $data, int $status = 200): never
     {
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
         http_response_code($status);
         header('Content-Type: application/json; charset=utf-8');
-        echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        echo $json !== false ? $json : '{"ok":false,"message":"JSON encoding failed"}';
         exit;
     }
 }
