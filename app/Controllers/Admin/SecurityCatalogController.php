@@ -124,8 +124,12 @@ final class SecurityCatalogController
 
     public function domainPricing(): void
     {
+        Auth::requireAdmin();
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            \App\Core\Csrf::verifyRequest();
             $act = (string) ($_POST['action'] ?? 'save');
+            $dpIds = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['dp_ids'] ?? [])), static fn($v) => $v > 0)));
+
             if ($act === 'delete') {
                 $did = (int) ($_POST['id'] ?? 0);
                 if ($did > 0) {
@@ -134,6 +138,52 @@ final class SecurityCatalogController
                 }
                 redirect(admin_url('setup/domain-pricing'));
             }
+
+            if ($act === 'bulk_registrar') {
+                $newReg = preg_replace('/[^a-z0-9_]/i', '', strtolower(trim((string) ($_POST['bulk_registrar'] ?? ''))));
+                if (empty($dpIds) || $newReg === '') {
+                    flash('error', 'Select at least one TLD and a target registrar.');
+                } else {
+                    $inSql = implode(',', $dpIds);
+                    Database::execute("UPDATE domain_pricing SET registrar = :r WHERE id IN ({$inSql})", ['r' => $newReg]);
+                    flash('success', 'Updated registrar to "' . $newReg . '" for ' . count($dpIds) . ' TLD(s).');
+                }
+                redirect(admin_url('setup/domain-pricing'));
+            }
+
+            if ($act === 'bulk_adjust') {
+                $pct = (float) ($_POST['adjust_pct'] ?? 0);
+                if (empty($dpIds) || $pct < -90 || $pct > 500 || $pct == 0.0) {
+                    flash('error', 'Select TLDs and enter a non-zero percentage adjustment (-90 to +500).');
+                } else {
+                    $mult = 1 + ($pct / 100);
+                    $inSql = implode(',', $dpIds);
+                    Database::execute(
+                        "UPDATE domain_pricing SET
+                            register_price = ROUND(register_price * :m1, 2),
+                            transfer_price = ROUND(transfer_price * :m2, 2),
+                            renew_price    = ROUND(renew_price * :m3, 2)
+                         WHERE id IN ({$inSql})",
+                        ['m1' => $mult, 'm2' => $mult, 'm3' => $mult]
+                    );
+                    flash('success', 'Adjusted prices by ' . ($pct > 0 ? '+' : '') . $pct . '% on ' . count($dpIds) . ' TLD(s).');
+                }
+                redirect(admin_url('setup/domain-pricing'));
+            }
+
+            if ($act === 'bulk_delete') {
+                if (($_POST['_danger_verified'] ?? '') !== '1') {
+                    flash('error', 'Security captcha verification is required before bulk deleting TLDs.');
+                } elseif (empty($dpIds)) {
+                    flash('error', 'Select at least one TLD to delete.');
+                } else {
+                    $inSql = implode(',', $dpIds);
+                    Database::execute("DELETE FROM domain_pricing WHERE id IN ({$inSql})");
+                    flash('success', 'Permanently deleted ' . count($dpIds) . ' TLD(s).');
+                }
+                redirect(admin_url('setup/domain-pricing'));
+            }
+
             $tld = '.' . ltrim(strtolower(trim((string) ($_POST['tld'] ?? ''))), '.');
             if (strlen($tld) > 1) {
                 Database::execute(

@@ -89,6 +89,10 @@ final class SupportController
         } elseif ($act === 'high_priority') {
             Database::execute("UPDATE tickets SET priority = 'High' WHERE id IN ({$inSql})");
         } elseif ($act === 'delete') {
+            if (($_POST['_danger_verified'] ?? '') !== '1') {
+                flash('error', 'Security verification required before deleting tickets.');
+                redirect(admin_url('support/tickets'));
+            }
             Database::execute("DELETE FROM ticket_replies WHERE ticket_id IN ({$inSql})");
             Database::execute("DELETE FROM tickets WHERE id IN ({$inSql})");
         }

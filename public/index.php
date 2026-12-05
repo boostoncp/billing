@@ -102,6 +102,7 @@ $router->get('/admin', [DashboardController::class, 'index']);
 
 // Phase 2: Clients, Services, Orders, Billing, Setup, Search
 $router->get('/admin/clients', [ClientsController::class, 'index']);
+$router->post('/admin/clients/bulk', [ClientsController::class, 'bulkAction']);
 $router->post('/admin/clients/bulk-message', [ClientsController::class, 'bulkMessage']);
 $router->get('/admin/clients/add', [ClientsController::class, 'showAdd']);
 $router->post('/admin/clients/add', [ClientsController::class, 'store']);

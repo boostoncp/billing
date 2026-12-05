@@ -103,6 +103,42 @@ final class ClientsController
         ]);
     }
 
+    public function bulkAction(): void
+    {
+        Auth::requireAdmin();
+        \App\Core\Csrf::verifyRequest();
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['client_ids'] ?? [])), static fn($v) => $v > 0)));
+        $act = (string) ($_POST['bulk_action'] ?? '');
+        if (empty($ids)) {
+            flash('error', 'Select at least one client first.');
+            redirect(admin_url('clients'));
+        }
+        $inSql = implode(',', $ids);
+        if (in_array($act, ['set_active', 'set_inactive', 'set_closed'], true)) {
+            $status = $act === 'set_active' ? 'Active' : ($act === 'set_inactive' ? 'Inactive' : 'Closed');
+            Database::execute("UPDATE clients SET status = :st WHERE id IN ({$inSql})", ['st' => $status]);
+            Cache::forget('admin:dashboard:stats');
+            flash('success', "Updated status to {$status} for " . count($ids) . ' client(s).');
+        } elseif ($act === 'delete') {
+            if (($_POST['_danger_verified'] ?? '') !== '1') {
+                flash('error', 'Security verification required before deleting clients.');
+                redirect(admin_url('clients'));
+            }
+            Database::transaction(static function () use ($inSql): void {
+                Database::execute("DELETE FROM transactions WHERE client_id IN ({$inSql})");
+                Database::execute("DELETE FROM quotes WHERE client_id IN ({$inSql})");
+                Database::execute("DELETE FROM affiliates WHERE client_id IN ({$inSql})");
+                Database::execute("DELETE FROM cancellation_requests WHERE client_id IN ({$inSql})");
+                Database::execute("DELETE FROM tickets WHERE client_id IN ({$inSql})");
+                Database::execute("DELETE FROM migration_id_maps WHERE target_table = 'clients' AND target_id IN ({$inSql})");
+                Database::execute("DELETE FROM clients WHERE id IN ({$inSql})");
+            });
+            Cache::forget('admin:dashboard:stats');
+            flash('success', 'Permanently deleted ' . count($ids) . ' client(s) and linked records.');
+        }
+        redirect(admin_url('clients'));
+    }
+
     public function bulkMessage(): void
     {
         Auth::requireAdmin();

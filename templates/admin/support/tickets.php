@@ -57,7 +57,10 @@ ob_start();
         <button type="submit" name="bulk_action" value="answered" class="btn btn-outline-success btn-sm">Mark Answered</button>
         <button type="submit" name="bulk_action" value="on_hold" class="btn btn-outline-secondary btn-sm">On Hold</button>
         <button type="submit" name="bulk_action" value="high_priority" class="btn btn-outline-warning btn-sm">High Priority</button>
-        <button type="submit" name="bulk_action" value="delete" class="btn btn-danger btn-sm" onclick="return confirm('Delete selected tickets permanently?')">Delete</button>
+        <button type="submit" name="bulk_action" value="delete" class="btn btn-danger btn-sm"
+          data-danger-confirm="Bulk Delete Support Tickets"
+          data-danger-impact="All selected support tickets and their complete reply histories will be permanently deleted."
+          data-danger-count-selector=".bb-tk-chk:checked">Delete</button>
       </div>
     <?php endif; ?>
   </div>

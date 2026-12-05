@@ -162,6 +162,10 @@ final class BillingController
                     $count++;
                 }
             } elseif ($act === 'delete') {
+                if (($_POST['_danger_verified'] ?? '') !== '1') {
+                    flash('error', 'Security verification required before deleting invoices.');
+                    redirect(admin_url('billing/invoices'));
+                }
                 Database::execute('DELETE FROM invoice_items WHERE invoice_id = :id', ['id' => $iid]);
                 Database::execute('DELETE FROM invoices WHERE id = :id', ['id' => $iid]);
                 $count++;

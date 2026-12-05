@@ -99,10 +99,19 @@ $pageUrl    = static fn(int $p): string => admin_url('clients?' . ($qsBase !== '
       </table>
     </div>
     <div class="card-footer d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
-      <div class="d-flex align-items-center gap-2 small">
-        <span class="text-secondary">With Selected:</span>
-        <button type="button" class="btn btn-sm btn-outline-primary" id="bb-open-msg-modal" disabled>
-          <i class="bi bi-envelope me-1"></i>Send Message (<span id="bb-sel-count">0</span>)
+      <div class="d-flex flex-wrap align-items-center gap-1 small">
+        <span class="text-secondary me-1">With Selected (<span id="bb-sel-count">0</span>):</span>
+        <button type="submit" formaction="<?= e(admin_url('clients/bulk')) ?>" name="bulk_action" value="set_active" class="btn btn-sm btn-outline-success bb-cli-bulk-btn" disabled>Set Active</button>
+        <button type="submit" formaction="<?= e(admin_url('clients/bulk')) ?>" name="bulk_action" value="set_inactive" class="btn btn-sm btn-outline-secondary bb-cli-bulk-btn" disabled>Set Inactive</button>
+        <button type="submit" formaction="<?= e(admin_url('clients/bulk')) ?>" name="bulk_action" value="set_closed" class="btn btn-sm btn-outline-warning bb-cli-bulk-btn" disabled>Mark Closed</button>
+        <button type="button" class="btn btn-sm btn-outline-primary bb-cli-bulk-btn" id="bb-open-msg-modal" disabled>
+          <i class="bi bi-envelope me-1"></i>Send Message
+        </button>
+        <button type="submit" formaction="<?= e(admin_url('clients/bulk')) ?>" name="bulk_action" value="delete" class="btn btn-sm btn-danger bb-cli-bulk-btn" disabled
+          data-danger-confirm="Bulk Delete Clients"
+          data-danger-impact="All selected clients AND all of their hosting services, domains, orders, invoices, transactions, and tickets will be permanently deleted!"
+          data-danger-count-selector=".bb-cli-chk:checked">
+          <i class="bi bi-trash3 me-1"></i>Delete Selected
         </button>
       </div>
       <div class="btn-group btn-group-sm">
@@ -124,17 +133,17 @@ $pageUrl    = static fn(int $p): string => admin_url('clients?' . ($qsBase !== '
         <div class="modal-body">
           <div class="mb-2">
             <label class="form-label small fw-medium">Subject *</label>
-            <input type="text" name="subject" class="form-control form-control-sm" required placeholder="Important Account Update">
+            <input type="text" name="subject" id="bb-msg-subj" class="form-control form-control-sm" placeholder="Important Account Update">
           </div>
           <div class="mb-2">
             <label class="form-label small fw-medium">Message *</label>
-            <textarea name="message" rows="6" class="form-control form-control-sm" required placeholder="Dear {$client_name}, ..."></textarea>
+            <textarea name="message" id="bb-msg-body" rows="6" class="form-control form-control-sm" placeholder="Dear {$client_name}, ..."></textarea>
             <div class="form-text">Supports merge fields: <code>{$client_name}</code>, <code>{$first_name}</code>, <code>{$company_name}</code></div>
           </div>
         </div>
         <div class="modal-footer py-2">
           <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-          <button type="submit" class="btn btn-sm btn-primary">Send Message Now</button>
+          <button type="submit" id="bb-send-msg-submit" class="btn btn-sm btn-primary">Send Message Now</button>
         </div>
       </div>
     </div>
@@ -145,17 +154,26 @@ $pageUrl    = static fn(int $p): string => admin_url('clients?' . ($qsBase !== '
 (function(){
   const all = document.getElementById('bb-check-all');
   const chks = () => Array.from(document.querySelectorAll('.bb-cli-chk'));
+  const btns = () => Array.from(document.querySelectorAll('.bb-cli-bulk-btn'));
   const btn = document.getElementById('bb-open-msg-modal');
   const cnt = document.getElementById('bb-sel-count');
   function sync() {
     const n = chks().filter(c => c.checked).length;
     cnt.textContent = n;
-    btn.disabled = n === 0;
+    btns().forEach(b => b.disabled = n === 0);
   }
   all?.addEventListener('change', () => { chks().forEach(c => c.checked = all.checked); sync(); });
   chks().forEach(c => c.addEventListener('change', sync));
   btn?.addEventListener('click', () => {
     if (window.bootstrap) new bootstrap.Modal(document.getElementById('bbBulkMsgModal')).show();
+  });
+  document.getElementById('bb-send-msg-submit')?.addEventListener('click', (e) => {
+    const subj = (document.getElementById('bb-msg-subj')?.value || '').trim();
+    const body = (document.getElementById('bb-msg-body')?.value || '').trim();
+    if (!subj || !body) {
+      e.preventDefault();
+      alert('Please enter both Subject and Message.');
+    }
   });
 })();
 </script>

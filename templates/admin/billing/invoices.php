@@ -115,7 +115,10 @@ $pageUrl = static fn(int $p): string => admin_url('billing/invoices?' . ($qsBase
         <button type="submit" name="bulk_action" value="duplicate" class="btn btn-outline-secondary btn-sm">Duplicate Invoice</button>
         <button type="submit" name="bulk_action" value="send_reminder" class="btn btn-outline-primary btn-sm">Send Reminder</button>
         <button type="submit" name="bulk_action" value="merge" class="btn btn-outline-secondary btn-sm">Merge</button>
-        <button type="submit" name="bulk_action" value="delete" class="btn btn-danger btn-sm" onclick="return confirm('Delete selected invoices permanently?')">Delete</button>
+        <button type="submit" name="bulk_action" value="delete" class="btn btn-danger btn-sm"
+          data-danger-confirm="Bulk Delete Invoices"
+          data-danger-impact="All selected invoices and their line items will be permanently removed from billing records."
+          data-danger-count-selector=".bb-inv-chk:checked">Delete</button>
       </div>
       <div class="btn-group btn-group-sm">
         <a href="<?= e($pageUrl(max(1, $curPage - 1))) ?>" class="btn btn-outline-secondary <?= $curPage <= 1 ? 'disabled' : '' ?>">&laquo; Prev</a>
