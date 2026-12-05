@@ -184,6 +184,80 @@ final class SecurityCatalogController
                 redirect(admin_url('setup/domain-pricing'));
             }
 
+            if ($act === 'toggle_lock') {
+                $did = (int) ($_POST['id'] ?? 0);
+                if ($did > 0) {
+                    Database::execute('UPDATE domain_pricing SET price_locked = IF(price_locked = 1, 0, 1) WHERE id = :id', ['id' => $did]);
+                    flash('success', 'TLD price lock toggled.');
+                }
+                redirect(admin_url('setup/domain-pricing'));
+            }
+
+            if ($act === 'bulk_lock' || $act === 'bulk_unlock') {
+                $val = $act === 'bulk_lock' ? 1 : 0;
+                if (empty($dpIds)) {
+                    flash('error', 'Select at least one TLD.');
+                } else {
+                    $inSql = implode(',', $dpIds);
+                    Database::execute("UPDATE domain_pricing SET price_locked = {$val} WHERE id IN ({$inSql})");
+                    flash('success', ($val ? 'Locked ' : 'Unlocked ') . count($dpIds) . ' TLD(s) for auto-sync.');
+                }
+                redirect(admin_url('setup/domain-pricing'));
+            }
+
+            if (in_array($act, ['save_sync_cfg', 'sync_preview', 'sync_now'], true)) {
+                $curCfg = \App\Services\DomainPricingSyncService::getConfig();
+                $slabsIn = $_POST['slabs'] ?? [];
+                $slabs = [];
+                if (is_array($slabsIn)) {
+                    foreach ($slabsIn as $s) {
+                        if (!is_array($s)) continue;
+                        $slabs[] = [
+                            'min'        => max(0.0, (float) ($s['min'] ?? 0)),
+                            'max'        => max(0.01, (float) ($s['max'] ?? 99999)),
+                            'pct'        => max(0.0, min(500.0, (float) ($s['pct'] ?? 0))),
+                            'fixed'      => max(0.0, min(500.0, (float) ($s['fixed'] ?? 0))),
+                            'min_profit' => max(0.0, min(500.0, (float) ($s['min_profit'] ?? 0))),
+                        ];
+                    }
+                }
+                usort($slabs, static fn($a, $b) => $a['min'] <=> $b['min']);
+                $prov = (string) ($_POST['sync_provider'] ?? 'porkbun');
+                $allowedProvs = array_merge(['auto'], \App\Services\DomainPricingSyncService::API_PROVIDERS);
+                $newCfg = [
+                    'enabled'         => !empty($_POST['sync_enabled']),
+                    'provider'        => in_array($prov, $allowedProvs, true) ? $prov : 'porkbun',
+                    'schedule'        => in_array($_POST['sync_schedule'] ?? '', ['daily', '3days', 'weekly', 'monthly'], true) ? (string) $_POST['sync_schedule'] : 'daily',
+                    'scope'           => in_array($_POST['sync_scope'] ?? '', ['existing', 'popular', 'all'], true) ? (string) $_POST['sync_scope'] : 'existing',
+                    'gateway_fee_pct' => max(0.0, min(20.0, (float) ($_POST['gateway_fee_pct'] ?? 2.5))),
+                    'min_profit'      => max(0.0, min(200.0, (float) ($_POST['min_profit'] ?? 1.00))),
+                    'rounding'        => in_array($_POST['price_rounding'] ?? '', ['none', '99', '49_99', 'whole'], true) ? (string) $_POST['price_rounding'] : '99',
+                    'last_run_at'     => (string) ($curCfg['last_run_at'] ?? ''),
+                    'last_summary'    => (string) ($curCfg['last_summary'] ?? ''),
+                    'slabs'           => !empty($slabs) ? $slabs : $curCfg['slabs'],
+                ];
+                \App\Services\DomainPricingSyncService::saveConfig($newCfg);
+
+                if ($act === 'sync_preview') {
+                    $res = \App\Services\DomainPricingSyncService::previewOrApply($newCfg, false);
+                    json_response($res);
+                }
+                if ($act === 'sync_now') {
+                    $res = \App\Services\DomainPricingSyncService::previewOrApply($newCfg, true);
+                    if (!empty($res['ok'])) {
+                        $msg = "Synced {$res['updated']} TLD price(s) automatically!";
+                        if (!empty($res['locked_skipped'])) $msg .= " ({$res['locked_skipped']} locked skipped)";
+                        if (!empty($res['errors'])) $msg .= ' Notes: ' . implode('; ', $res['errors']);
+                        flash('success', $msg);
+                    } else {
+                        flash('error', (string) ($res['message'] ?? 'Price sync failed.'));
+                    }
+                    redirect(admin_url('setup/domain-pricing'));
+                }
+                flash('success', 'Auto-pricing rules & cron schedule saved.');
+                redirect(admin_url('setup/domain-pricing'));
+            }
+
             $tld = '.' . ltrim(strtolower(trim((string) ($_POST['tld'] ?? ''))), '.');
             if (strlen($tld) > 1) {
                 Database::execute(
@@ -212,8 +286,10 @@ final class SecurityCatalogController
         usort($registrars, static fn($a, $b) => ($b['active'] <=> $a['active']) ?: strcmp($a['id'], $b['id']));
         $items = Database::fetchAll('SELECT * FROM domain_pricing ORDER BY sort_order ASC, id ASC');
         view('admin/setup/domain_pricing', $this->base('Domain Pricing') + [
-            'items'      => $items,
-            'registrars' => $registrars,
+            'items'        => $items,
+            'registrars'   => $registrars,
+            'syncCfg'      => \App\Services\DomainPricingSyncService::getConfig(),
+            'apiProviders' => \App\Services\DomainPricingSyncService::listApiProviders(),
         ]);
     }
 

@@ -37,6 +37,7 @@ final class AutomationService
                 'emails_imported'     => 0,
                 'emails_sent'         => 0,
                 'credits_applied'     => 0,
+                'tld_prices_synced'   => 0,
             ];
         }
 
@@ -75,6 +76,7 @@ final class AutomationService
             'emails_imported'     => 0,
             'emails_sent'         => 0,
             'credits_applied'     => 0,
+            'tld_prices_synced'   => 0,
         ];
 
         $taxEnabled = Settings::get('enable_invoice_tax', '1') === '1';
@@ -561,6 +563,9 @@ final class AutomationService
 
         // 10. Support Ticket Escalation Rules
         $stats['tickets_escalated'] = self::runEscalationRules();
+
+        // 11. Scheduled Domain TLD Wholesale Auto-Pricing Sync
+        $stats['tld_prices_synced'] = DomainPricingSyncService::runScheduledIfDue();
 
         Settings::set('cron_last_run', date('Y-m-d H:i:s'));
         Settings::set('cron_last_summary', json_encode($stats));

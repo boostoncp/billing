@@ -10,7 +10,7 @@ final class SchemaSync
 {
     public static function ensure(): void
     {
-        $done = Cache::get('system:schema_sync:v14', false);
+        $done = Cache::get('system:schema_sync:v15', false);
         if ($done === true) {
             return;
         }
@@ -348,6 +348,9 @@ final class SchemaSync
         self::addColumnIfMissing($pdo, 'hosting_services', 'override_suspend_until', 'DATE NULL');
         self::addColumnIfMissing($pdo, 'hosting_services', 'auto_terminate_end', 'TINYINT(1) NOT NULL DEFAULT 0');
         self::addColumnIfMissing($pdo, 'hosting_services', 'subscription_id', "VARCHAR(128) NOT NULL DEFAULT ''");
+        self::addColumnIfMissing($pdo, 'domain_pricing', 'price_locked', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'domain_pricing', 'last_cost', 'DECIMAL(10,2) NULL');
+        self::addColumnIfMissing($pdo, 'domain_pricing', 'last_synced_at', 'DATETIME NULL');
 
         $tplStmt = $pdo->prepare('INSERT IGNORE INTO `email_templates` (`type`, `name`, `subject`, `message`) VALUES (:t, :n, :s, :m)');
         foreach (\App\Services\MailerService::defaultTemplates() as $tplName => $tpl) {
@@ -359,7 +362,7 @@ final class SchemaSync
             ]);
         }
 
-        Cache::set('system:schema_sync:v14', true, 86400);
+        Cache::set('system:schema_sync:v15', true, 86400);
     }
 
     private static function addColumnIfMissing(\PDO $pdo, string $table, string $col, string $def): void
