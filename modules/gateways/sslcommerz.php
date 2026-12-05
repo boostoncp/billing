@@ -42,7 +42,6 @@ function sslcommerz_link(array $params): string
         if ($ch !== false) {
             curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_POST => true, CURLOPT_POSTFIELDS => $post]);
             $raw = curl_exec($ch);
-            curl_close($ch);
             $res = is_string($raw) ? (json_decode($raw, true) ?: []) : [];
             if (!empty($res['GatewayPageURL'])) {
                 return '<div class="text-center py-2"><a href="' . e($res['GatewayPageURL']) . '" class="btn btn-primary w-100">Pay via SSLCommerz &rarr;</a></div>';

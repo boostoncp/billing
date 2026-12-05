@@ -456,9 +456,10 @@ function loadRemotePackages(isAuto) {
         if (!isAuto && d.message) alert(d.message);
       }
     })
-    .catch(() => {
+    .catch(err => {
       sel.classList.add('d-none');
       inp.classList.remove('d-none');
+      if (st) st.textContent = 'Fetch failed: ' + (err && err.message ? err.message : 'Check server connection.');
     })
     .finally(() => { if (link) link.textContent = 'Fetch Remote Packages'; });
 }

@@ -1275,6 +1275,9 @@ final class SetupController
             json_response(['ok' => false, 'message' => 'Remote package listing not supported by ' . $module]);
         }
         $res = $fn($this->serverParams($srv));
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
         json_response([
             'ok'       => !empty($res['success']),
             'packages' => $res['packages'] ?? [],

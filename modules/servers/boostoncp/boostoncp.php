@@ -55,7 +55,6 @@ function boostoncp_execute_curl(string $url, array $postData, string $apiKey, bo
     $httpCode    = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $headerSize  = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
     $redirectUrl = (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL);
-    curl_close($ch);
 
     $body = '';
     if ($rawResponse !== false) {

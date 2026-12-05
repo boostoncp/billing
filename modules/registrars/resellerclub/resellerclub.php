@@ -90,7 +90,6 @@ function resellerclub_call(array $params, string $endpoint, array $data): array
     }
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_POST => true]);
     $raw = curl_exec($ch);
-    curl_close($ch);
     $dec = is_string($raw) ? (json_decode($raw, true) ?: []) : [];
     return empty($dec['status']) || $dec['status'] !== 'ERROR'
         ? ['success' => true, 'data' => $dec]

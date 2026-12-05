@@ -62,7 +62,6 @@ function porkbun_apiCall($params, $endpoint, $data = []) {
     $response = curl_exec($ch);
     $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $error = curl_error($ch);
-    curl_close($ch);
 
     // Log raw response and cURL info to a file
     $logContent = "Timestamp: " . date('Y-m-d H:i:s') . "\n";

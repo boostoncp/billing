@@ -26,7 +26,6 @@ class CyberApi
 		// Fire api
 		$result = curl_exec($call);
 		$info = curl_getinfo($call);
-		curl_close($call);
 		$result = json_decode($result,true);
 
 		// Return data

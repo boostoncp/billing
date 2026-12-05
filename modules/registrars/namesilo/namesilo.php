@@ -85,7 +85,6 @@ function namesilo_transactionCall($callType, $call, $params)
     $err      = curl_errno($ch);
     $errmsg   = curl_error($ch);
     $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE); // NEW: capture HTTP status
-    curl_close($ch);
 
     $response = [];
 

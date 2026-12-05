@@ -121,7 +121,6 @@ function uddoktapay_payment_url($params)
     curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
 
     $response = curl_exec($ch);
-    curl_close($ch);
     $result = json_decode($response);
     return $result;
 }

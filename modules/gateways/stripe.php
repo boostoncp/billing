@@ -32,7 +32,6 @@ function stripe_link(array $params): string
                 CURLOPT_USERPWD        => $cfg['secret_key'] . ':',
             ]);
             $raw = curl_exec($ch);
-            curl_close($ch);
             $res = is_string($raw) ? (json_decode($raw, true) ?: []) : [];
             if (!empty($res['url'])) {
                 return '<div class="text-center py-2"><a href="' . e($res['url']) . '" class="btn btn-primary w-100">Pay with Card (Stripe) &rarr;</a></div>';
@@ -60,7 +59,6 @@ function stripe_verify(array $payload, array $cfg = []): bool
         CURLOPT_USERPWD        => $cfg['secret_key'] . ':',
     ]);
     $raw = curl_exec($ch);
-    curl_close($ch);
     $res = is_string($raw) ? (json_decode($raw, true) ?: []) : [];
     return ($res['payment_status'] ?? '') === 'paid';
 }
