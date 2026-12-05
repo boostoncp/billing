@@ -190,7 +190,7 @@ $freeTlds     = (array) ($modCfg['free_domain_tlds'] ?? []);
             </div>
             <div class="col-md-6">
               <label class="form-label">Server Group</label>
-              <select name="server_group_id" class="form-select form-select-sm">
+              <select name="server_group_id" id="bb-edit-srv-group" class="form-select form-select-sm">
                 <option value="0">None (Use Default Matching Server)</option>
                 <?php foreach ($serverGroups as $sg): ?>
                   <option value="<?= (int) $sg['id'] ?>" <?= (int) ($product['server_group_id'] ?? 0) === (int) $sg['id'] ? 'selected' : '' ?>><?= e($sg['name']) ?></option>
@@ -202,8 +202,9 @@ $freeTlds     = (array) ($modCfg['free_domain_tlds'] ?? []);
                 <span>WHM / Server Package Name</span>
                 <a href="#" id="bb-edit-fetch-pkgs" class="text-decoration-none">Fetch Remote Packages</a>
               </label>
-              <input type="text" name="package_name" id="bb-edit-pkg" class="form-control form-control-sm" list="bb-edit-pkg-list" value="<?= e((string) ($modCfg['package'] ?? 'default')) ?>">
-              <datalist id="bb-edit-pkg-list"></datalist>
+              <select id="bb-edit-pkg-select" class="form-select form-select-sm d-none"></select>
+              <input type="text" name="package_name" id="bb-edit-pkg" class="form-control form-control-sm" value="<?= e((string) ($modCfg['package'] ?? 'default')) ?>">
+              <div id="bb-edit-pkg-status" class="form-text"></div>
             </div>
             <div class="col-md-6">
               <label class="form-label">Automatic Setup</label>
@@ -409,29 +410,68 @@ document.querySelectorAll('.bb-del-cf').forEach(btn => {
     document.getElementById('bb-del-cf-form').submit();
   });
 });
-document.getElementById('bb-edit-fetch-pkgs')?.addEventListener('click', function (e) {
-  e.preventDefault();
-  const mod = document.getElementById('bb-edit-mod')?.value || 'boostoncp';
-  this.textContent = 'Loading...';
-  fetch('<?= e(admin_url('setup/products/remote-packages')) ?>?module=' + encodeURIComponent(mod))
+function loadRemotePackages(isAuto) {
+  const link = document.getElementById('bb-edit-fetch-pkgs');
+  const mod = document.getElementById('bb-edit-mod')?.value || '';
+  const gid = document.getElementById('bb-edit-srv-group')?.value || '0';
+  const sel = document.getElementById('bb-edit-pkg-select');
+  const inp = document.getElementById('bb-edit-pkg');
+  const st  = document.getElementById('bb-edit-pkg-status');
+  if (!mod || !sel || !inp) return;
+  if (link) link.textContent = 'Loading...';
+  fetch('<?= e(admin_url('setup/products/remote-packages')) ?>?module=' + encodeURIComponent(mod) + '&group_id=' + encodeURIComponent(gid))
     .then(r => r.json())
     .then(d => {
-      const dl = document.getElementById('bb-edit-pkg-list');
-      if (d.ok && Array.isArray(d.packages) && dl) {
-        dl.innerHTML = '';
+      if (d.ok && Array.isArray(d.packages) && d.packages.length > 0) {
+        const curVal = String(inp.value || '');
+        sel.innerHTML = '';
+        let matched = false;
         d.packages.forEach(pk => {
           const opt = document.createElement('option');
-          opt.value = pk.id;
-          opt.label = pk.name;
-          dl.appendChild(opt);
+          const idStr = String(pk.id ?? pk.name ?? '');
+          const labelStr = String(pk.name ?? pk.id ?? '');
+          opt.value = idStr;
+          opt.textContent = labelStr + (idStr !== labelStr ? ' (ID: ' + idStr + ')' : '');
+          if (idStr === curVal || labelStr === curVal) {
+            opt.selected = true;
+            matched = true;
+          }
+          sel.appendChild(opt);
         });
-        if (d.packages[0]) document.getElementById('bb-edit-pkg').value = d.packages[0].id;
+        if (!matched && curVal !== '') {
+          const curOpt = document.createElement('option');
+          curOpt.value = curVal;
+          curOpt.textContent = curVal + ' (Saved)';
+          curOpt.selected = true;
+          sel.prepend(curOpt);
+        }
+        inp.value = sel.value;
+        sel.classList.remove('d-none');
+        inp.classList.add('d-none');
+        if (st) st.textContent = 'Loaded ' + d.packages.length + ' package(s) from server.';
       } else {
-        alert(d.message || 'No packages found.');
+        sel.classList.add('d-none');
+        inp.classList.remove('d-none');
+        if (st) st.textContent = d.message || '';
+        if (!isAuto && d.message) alert(d.message);
       }
     })
-    .finally(() => { this.textContent = 'Fetch Remote Packages'; });
+    .catch(() => {
+      sel.classList.add('d-none');
+      inp.classList.remove('d-none');
+    })
+    .finally(() => { if (link) link.textContent = 'Fetch Remote Packages'; });
+}
+document.getElementById('bb-edit-pkg-select')?.addEventListener('change', function () {
+  document.getElementById('bb-edit-pkg').value = this.value;
 });
+document.getElementById('bb-edit-fetch-pkgs')?.addEventListener('click', function (e) {
+  e.preventDefault();
+  loadRemotePackages(false);
+});
+document.getElementById('bb-edit-mod')?.addEventListener('change', () => loadRemotePackages(true));
+document.getElementById('bb-edit-srv-group')?.addEventListener('change', () => loadRemotePackages(true));
+if (document.getElementById('bb-edit-mod')?.value) loadRemotePackages(true);
 </script>
 <?php
 $content = ob_get_clean();

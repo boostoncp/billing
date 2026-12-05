@@ -1260,8 +1260,9 @@ final class SetupController
     public function remotePackages(): void
     {
         Auth::requireAdmin();
-        $module = preg_replace('/[^a-z0-9_]/i', '', (string) ($_GET['module'] ?? 'boostoncp'));
-        $srv = ProvisioningService::pickDefaultServer($module);
+        $module  = preg_replace('/[^a-z0-9_]/i', '', (string) ($_GET['module'] ?? 'boostoncp'));
+        $groupId = (int) ($_GET['group_id'] ?? 0);
+        $srv = ProvisioningService::pickDefaultServer($module, $groupId);
         if (!$srv) {
             json_response(['ok' => false, 'message' => 'No active server found for module ' . $module]);
         }
