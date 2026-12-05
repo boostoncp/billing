@@ -235,6 +235,8 @@ $router->post('/admin/utilities/cleanup', [ExtrasController::class, 'cleanup']);
 $router->get('/admin/utilities/phpinfo', [ExtrasController::class, 'phpInfo']);
 $router->get('/admin/utilities/whmcs-migrator', [MigratorController::class, 'index']);
 $router->post('/admin/utilities/whmcs-migrator', [MigratorController::class, 'run']);
+$router->post('/admin/utilities/whmcs-migrator/test', [MigratorController::class, 'testAndScan']);
+$router->post('/admin/utilities/whmcs-migrator/batch', [MigratorController::class, 'runBatch']);
 
 $router->get('/admin/addons', [ExtrasController::class, 'addons']);
 $router->post('/admin/addons/toggle', [ExtrasController::class, 'toggleAddon']);

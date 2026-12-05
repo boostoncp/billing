@@ -34,7 +34,7 @@ ob_start();
           <tbody>
             <?php foreach (($items ?? []) as $it): ?>
               <tr>
-                <td><span class="badge me-1" style="background:<?= e($it['group_colour'] ?: '#1858a8') ?>;">&nbsp;</span><span class="fw-medium"><?= e($it['group_name']) ?></span></td>
+                <td><span class="badge me-1" style="background:<?= e($it['color'] ?: '#1858a8') ?>;">&nbsp;</span><span class="fw-medium"><?= e($it['name']) ?></span></td>
                 <td><?= e((string) $it['discount_percent']) ?>%</td>
                 <td><?= (int) ($it['member_count'] ?? 0) ?></td>
                 <td class="text-end">

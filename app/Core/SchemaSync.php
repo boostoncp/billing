@@ -10,7 +10,7 @@ final class SchemaSync
 {
     public static function ensure(): void
     {
-        $done = Cache::get('system:schema_sync:v13', false);
+        $done = Cache::get('system:schema_sync:v14', false);
         if ($done === true) {
             return;
         }
@@ -253,6 +253,48 @@ final class SchemaSync
               `notify_admins` TINYINT(1) NOT NULL DEFAULT 1,
               PRIMARY KEY (`id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS `migration_id_maps` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `source_table` VARCHAR(64) NOT NULL,
+              `source_id` INT UNSIGNED NOT NULL,
+              `target_table` VARCHAR(64) NOT NULL,
+              `target_id` INT UNSIGNED NOT NULL,
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `uniq_mig_src` (`source_table`, `source_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS `custom_field_values` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `field_id` INT UNSIGNED NOT NULL,
+              `rel_id` INT UNSIGNED NOT NULL,
+              `value` TEXT NULL,
+              PRIMARY KEY (`id`),
+              KEY `idx_cfv_rel` (`field_id`, `rel_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS `hosting_config_options` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `service_id` INT UNSIGNED NOT NULL,
+              `config_id` INT UNSIGNED NOT NULL,
+              `option_id` INT UNSIGNED NOT NULL DEFAULT 0,
+              `qty` INT NOT NULL DEFAULT 0,
+              PRIMARY KEY (`id`),
+              KEY `idx_hco_svc` (`service_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS `hosting_addons` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `service_id` INT UNSIGNED NOT NULL,
+              `addon_id` INT UNSIGNED NOT NULL DEFAULT 0,
+              `name` VARCHAR(160) NOT NULL DEFAULT '',
+              `billing_cycle` VARCHAR(32) NOT NULL DEFAULT 'Monthly',
+              `recurring` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+              `next_due_date` DATE NULL,
+              `status` VARCHAR(32) NOT NULL DEFAULT 'Active',
+              PRIMARY KEY (`id`),
+              KEY `idx_ha_svc` (`service_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ];
 
         foreach ($queries as $sql) {
@@ -317,7 +359,7 @@ final class SchemaSync
             ]);
         }
 
-        Cache::set('system:schema_sync:v13', true, 86400);
+        Cache::set('system:schema_sync:v14', true, 86400);
     }
 
     private static function addColumnIfMissing(\PDO $pdo, string $table, string $col, string $def): void

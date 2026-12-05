@@ -1054,7 +1054,7 @@ final class ExtrasController
                 $color = preg_match('/^#[0-9a-f]{6}$/i', (string) ($_POST['group_colour'] ?? '')) ? (string) $_POST['group_colour'] : '#1858a8';
                 $disc = max(0.0, min(100.0, (float) ($_POST['discount_percent'] ?? 0)));
                 if ($name !== '') {
-                    Database::execute('INSERT INTO client_groups (group_name, group_colour, discount_percent) VALUES (:n, :c, :d)', ['n' => $name, 'c' => $color, 'd' => $disc]);
+                    Database::execute('INSERT INTO client_groups (name, color, discount_percent) VALUES (:n, :c, :d)', ['n' => $name, 'c' => $color, 'd' => $disc]);
                     flash('success', "Client group '{$name}' created.");
                 }
             }

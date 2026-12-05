@@ -19,7 +19,23 @@ final class Auth
 
     public static function verifyPassword(string $password, string $hash): bool
     {
-        return password_verify($password, $hash);
+        if (password_verify($password, $hash)) {
+            return true;
+        }
+        // Legacy WHMCS 5/6/7 salted MD5 format: md5($salt . $pw):$salt
+        if (str_contains($hash, ':') && !str_starts_with($hash, '$')) {
+            $parts = explode(':', $hash, 2);
+            $digest = $parts[0];
+            $salt   = $parts[1] ?? '';
+            if (strlen($digest) === 32 && ctype_xdigit($digest)) {
+                return hash_equals(strtolower($digest), md5($salt . $password))
+                    || hash_equals(strtolower($digest), md5($password . $salt));
+            }
+            if (strlen($digest) === 64 && ctype_xdigit($digest)) {
+                return hash_equals(strtolower($digest), hash('sha256', $salt . $password));
+            }
+        }
+        return false;
     }
 
     public static function attemptAdmin(string $usernameOrEmail, string $password): bool
@@ -155,6 +171,12 @@ final class Auth
         }
         if (!self::verifyPassword($password, (string) $client['password_hash'])) {
             return 'fail';
+        }
+        if (!str_starts_with((string) $client['password_hash'], '$')) {
+            Database::execute('UPDATE clients SET password_hash = :ph WHERE id = :id', [
+                'ph' => self::hashPassword($password),
+                'id' => (int) $client['id'],
+            ]);
         }
         if (!empty($client['two_factor_secret'])) {
             $_SESSION['_booston_client_pending_2fa'] = [
