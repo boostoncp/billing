@@ -94,6 +94,10 @@ final class OrderCartController
             flash('error', 'Domain transfer is currently disabled.');
             redirect(app_url('cart/domains'));
         }
+        if ($mode === 'transfer' && strlen($epp) < 4) {
+            flash('error', 'A valid EPP / Authorization Code (min 4 characters) is required for domain transfer.');
+            redirect(app_url('cart/domains?domain=' . urlencode($domain) . '&mode=transfer'));
+        }
         if (Settings::get('enable_tos', '0') === '1' && empty($_POST['tos_agreed'])) {
             flash('error', 'You must accept the Terms of Service before completing your order.');
             redirect(app_url('cart/domains'));
@@ -103,6 +107,18 @@ final class OrderCartController
         $tld = '.' . ($parts[1] ?? 'com');
         $tldRow = Database::fetchOne('SELECT * FROM domain_pricing WHERE LOWER(tld) = :t LIMIT 1', ['t' => strtolower($tld)]);
         $regSlug = (string) ($tldRow['registrar'] ?? 'manual');
+
+        if ($mode === 'transfer') {
+            $probe = $this->probeDomainRdapAndRegistrar($domain, $regSlug);
+            if ($probe['source'] === 'rdap' && $probe['registered'] === false) {
+                flash('error', "{$domain} is not currently registered. Please choose Register New Domain instead.");
+                redirect(app_url('cart/domains?domain=' . urlencode($domain) . '&mode=register'));
+            }
+            if ($probe['transfer_locked'] === true) {
+                flash('error', "{$domain} is currently locked at its registrar (clientTransferProhibited). Please unlock it at your current registrar before transferring.");
+                redirect(app_url('cart/domains?domain=' . urlencode($domain) . '&mode=transfer'));
+            }
+        }
         $baseUnit = $mode === 'transfer'
             ? (float) ($tldRow['transfer_price'] ?? 12.99)
             : (float) ($tldRow['register_price'] ?? 12.99);
@@ -214,29 +230,211 @@ final class OrderCartController
 
     public function checkDomain(): void
     {
-        $domain = strtolower(trim((string) ($_GET['domain'] ?? '')));
-        if (!preg_match('/^[a-z0-9-]+(\.[a-z]{2,})+$/i', $domain)) {
+        $raw = strtolower(trim((string) ($_GET['domain'] ?? '')));
+        $raw = preg_replace('/^https?:\/\/(www\.)?/', '', $raw);
+        $raw = rtrim($raw, '/');
+        $mode = ($_GET['mode'] ?? 'register') === 'transfer' ? 'transfer' : 'register';
+
+        if ($raw === '') {
             json_response(['ok' => false, 'message' => 'Enter a valid domain name (e.g. example.com).']);
         }
-        $tld = '.' . (explode('.', $domain, 2)[1] ?? 'com');
-        $tldRow = Database::fetchOne('SELECT * FROM domain_pricing WHERE LOWER(tld) = :t LIMIT 1', ['t' => strtolower($tld)]);
+
+        // If user entered only a keyword without TLD (e.g. "mybrand"), default to .com or first configured TLD
+        if (!str_contains($raw, '.')) {
+            $firstTld = (string) (Database::fetchColumn('SELECT tld FROM domain_pricing ORDER BY sort_order ASC, id ASC LIMIT 1') ?: '.com');
+            $sldClean = preg_replace('/[^a-z0-9-]/i', '', $raw);
+            if ($sldClean === '') {
+                json_response(['ok' => false, 'message' => 'Enter a valid domain name (e.g. example.com).']);
+            }
+            $domain = $sldClean . '.' . ltrim(strtolower($firstTld), '.');
+        } else {
+            $domain = $raw;
+        }
+
+        if (!preg_match('/^[a-z0-9-]+(\.[a-z0-9-]{2,})+$/i', $domain)) {
+            json_response(['ok' => false, 'message' => 'Enter a valid domain name (e.g. example.com).']);
+        }
+
+        $parts = explode('.', $domain, 2);
+        $sld = $parts[0];
+        $tld = '.' . ($parts[1] ?? 'com');
+
+        $allTlds = Database::fetchAll('SELECT * FROM domain_pricing ORDER BY sort_order ASC, id ASC');
+        $tldRow = null;
+        foreach ($allTlds as $r) {
+            if (strtolower((string) $r['tld']) === strtolower($tld)) {
+                $tldRow = $r;
+                break;
+            }
+        }
+
+        $regSlug = (string) ($tldRow['registrar'] ?? 'manual');
         $regPrice = convert_currency((float) ($tldRow['register_price'] ?? 12.99));
         $trnPrice = convert_currency((float) ($tldRow['transfer_price'] ?? 12.99));
 
-        $hasDns = checkdnsrr($domain, 'ANY') || checkdnsrr($domain, 'NS') || checkdnsrr($domain, 'A');
+        $probe = $this->probeDomainRdapAndRegistrar($domain, $regSlug);
+        $available = !$probe['registered'];
+
+        // Build alternative TLD suggestions from domain_pricing (fast DNS check per TLD)
+        $suggestions = [];
+        foreach ($allTlds as $row) {
+            $sTld = strtolower((string) $row['tld']);
+            if ($sTld === strtolower($tld)) {
+                continue;
+            }
+            $sDom = $sld . $sTld;
+            $sHasDns = checkdnsrr($sDom, 'ANY') || checkdnsrr($sDom, 'NS') || checkdnsrr($sDom, 'A');
+            $sReg = convert_currency((float) ($row['register_price'] ?? 12.99));
+            $sTrn = convert_currency((float) ($row['transfer_price'] ?? 12.99));
+            $suggestions[] = [
+                'domain'             => $sDom,
+                'tld'                => $sTld,
+                'available'          => !$sHasDns,
+                'register_price'     => format_currency($sReg),
+                'transfer_price'     => format_currency($sTrn),
+                'register_price_num' => round($sReg, 2),
+                'transfer_price_num' => round($sTrn, 2),
+            ];
+            if (count($suggestions) >= 12) {
+                break;
+            }
+        }
+
+        if ($mode === 'transfer') {
+            if ($available) {
+                $msg = "{$domain} appears unregistered — you can register it for " . format_currency($regPrice) . '/yr instead.';
+            } elseif ($probe['transfer_locked'] === true) {
+                $msg = "{$domain} is currently LOCKED at its registrar (clientTransferProhibited). Please unlock it before transferring.";
+            } elseif ($probe['transfer_locked'] === false) {
+                $msg = "{$domain} is UNLOCKED and ready to transfer (" . format_currency($trnPrice) . '/yr)!';
+            } else {
+                $msg = "{$domain} is registered. Ensure registrar lock is OFF and enter your EPP code (" . format_currency($trnPrice) . '/yr).';
+            }
+        } else {
+            $msg = $available
+                ? "Congratulations! {$domain} is available (" . format_currency($regPrice) . '/yr)!'
+                : "{$domain} is already registered (Transfer available: " . format_currency($trnPrice) . '/yr).';
+        }
+
         json_response([
             'ok'                 => true,
             'domain'             => $domain,
+            'sld'                => $sld,
             'tld'                => strtolower($tld),
-            'available'          => !$hasDns,
+            'available'          => $available,
+            'registered'         => $probe['registered'],
+            'transfer_locked'    => $probe['transfer_locked'],
+            'transfer_eligible'  => $probe['registered'] && $probe['transfer_locked'] !== true,
+            'rdap_statuses'      => $probe['statuses'],
+            'current_registrar'  => $probe['registrar'],
+            'lookup_source'      => $probe['source'],
             'register_price'     => format_currency($regPrice),
             'transfer_price'     => format_currency($trnPrice),
             'register_price_num' => round($regPrice, 2),
             'transfer_price_num' => round($trnPrice, 2),
-            'message'            => $hasDns
-                ? "{$domain} is already registered (Transfer available: " . format_currency($trnPrice) . '/yr).'
-                : "Congratulations! {$domain} appears available (" . format_currency($regPrice) . '/yr)!',
+            'suggestions'        => $suggestions,
+            'message'            => $msg,
         ]);
+    }
+
+    private function probeDomainRdapAndRegistrar(string $domain, string $regSlug = 'manual'): array
+    {
+        $result = [
+            'registered'      => false,
+            'transfer_locked' => null,
+            'statuses'        => [],
+            'registrar'       => '',
+            'source'          => 'dns',
+        ];
+
+        // 1. Optional live Registrar CheckAvailability if module supports it
+        if ($regSlug !== '' && $regSlug !== 'manual' && $regSlug !== 'email') {
+            try {
+                ModuleLoader::loadRegistrar($regSlug);
+                $fn = $regSlug . '_CheckAvailability';
+                if (function_exists($fn)) {
+                    $parts = explode('.', $domain, 2);
+                    $cfg = ModuleLoader::registrarConfig($regSlug);
+                    $res = $fn(array_merge($cfg, [
+                        'searchTerm'   => $parts[0] ?? $domain,
+                        'tldsToInclude'=> ['.' . ($parts[1] ?? 'com')],
+                        'domain'       => $domain,
+                    ]));
+                    if (is_array($res) && isset($res['available'])) {
+                        $result['registered'] = !$res['available'];
+                        $result['source'] = 'registrar';
+                        if (!$result['registered']) {
+                            return $result;
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Fall through to RDAP/DNS
+            }
+        }
+
+        // 2. Query RDAP (rdap.org) for authoritative registration + EPP transfer lock status
+        if (function_exists('curl_init')) {
+            $ch = curl_init('https://rdap.org/domain/' . rawurlencode($domain));
+            if ($ch !== false) {
+                curl_setopt_array($ch, [
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_FOLLOWLOCATION => true,
+                    CURLOPT_MAXREDIRS      => 4,
+                    CURLOPT_TIMEOUT        => 4,
+                    CURLOPT_CONNECTTIMEOUT => 3,
+                    CURLOPT_HTTPHEADER     => ['Accept: application/rdap+json, application/json'],
+                    CURLOPT_USERAGENT      => 'BoostonBilling/1.0',
+                ]);
+                $body = curl_exec($ch);
+                $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                curl_close($ch);
+
+                if ($code === 404) {
+                    $result['registered'] = false;
+                    $result['source'] = 'rdap';
+                    return $result;
+                }
+                if ($code === 200 && is_string($body) && $body !== '') {
+                    $json = json_decode($body, true);
+                    if (is_array($json)) {
+                        $statuses = array_values(array_filter(array_map('strval', (array) ($json['status'] ?? []))));
+                        $lowerStatuses = array_map(static fn($s) => strtolower(str_replace(' ', '', $s)), $statuses);
+                        $locked = false;
+                        foreach ($lowerStatuses as $st) {
+                            if (str_contains($st, 'transferprohibited') || $st === 'pendingtransfer') {
+                                $locked = true;
+                                break;
+                            }
+                        }
+                        $regName = '';
+                        foreach ((array) ($json['entities'] ?? []) as $ent) {
+                            $roles = array_map('strtolower', (array) ($ent['roles'] ?? []));
+                            if (in_array('registrar', $roles, true)) {
+                                foreach ((array) ($ent['vcardArray'][1] ?? []) as $vc) {
+                                    if (($vc[0] ?? '') === 'fn' && !empty($vc[3])) {
+                                        $regName = (string) $vc[3];
+                                        break 2;
+                                    }
+                                }
+                            }
+                        }
+                        $result['registered']      = true;
+                        $result['transfer_locked'] = $locked;
+                        $result['statuses']        = $statuses;
+                        $result['registrar']       = $regName;
+                        $result['source']          = 'rdap';
+                        return $result;
+                    }
+                }
+            }
+        }
+
+        // 3. Fast DNS fallback when RDAP is unavailable for a TLD
+        $hasDns = checkdnsrr($domain, 'ANY') || checkdnsrr($domain, 'NS') || checkdnsrr($domain, 'A');
+        $result['registered'] = $hasDns;
+        $result['source']     = 'dns';
+        return $result;
     }
 
     public function configure(array $params): void
@@ -699,6 +897,25 @@ final class OrderCartController
         if (($domainMode === 'register' || $domainMode === 'transfer') && $domain !== '' && str_contains($domain, '.')) {
             $domTld = '.' . strtolower(explode('.', $domain, 2)[1]);
             $tldRow = Database::fetchOne('SELECT * FROM domain_pricing WHERE LOWER(tld) = :t LIMIT 1', ['t' => $domTld]);
+            $regSlug = (string) ($tldRow['registrar'] ?? 'manual');
+
+            if ($domainMode === 'transfer') {
+                $eppCode = trim((string) ($_POST['epp_code'] ?? ''));
+                if (strlen($eppCode) < 4) {
+                    flash('error', 'A valid EPP / Authorization Code (min 4 characters) is required when transferring a domain.');
+                    redirect(app_url("cart/configure/{$pid}"));
+                }
+                $probe = $this->probeDomainRdapAndRegistrar($domain, $regSlug);
+                if ($probe['source'] === 'rdap' && $probe['registered'] === false) {
+                    flash('error', "{$domain} is not registered yet. Please select Register New Domain.");
+                    redirect(app_url("cart/configure/{$pid}"));
+                }
+                if ($probe['transfer_locked'] === true) {
+                    flash('error', "{$domain} is currently locked at its registrar (clientTransferProhibited). Please unlock it before transferring.");
+                    redirect(app_url("cart/configure/{$pid}"));
+                }
+            }
+
             $regCost = convert_currency((float) ($domainMode === 'transfer' ? ($tldRow['transfer_price'] ?? 12.99) : ($tldRow['register_price'] ?? 12.99)));
             $renCost = convert_currency((float) ($tldRow['renew_price'] ?? ($tldRow['register_price'] ?? 13.99)));
 

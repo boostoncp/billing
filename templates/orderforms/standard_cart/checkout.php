@@ -143,7 +143,7 @@ if ($isVpsOrNoDom) {
             </div>
             <div id="bb-dom-check-msg" class="small mt-2"></div>
             <div class="mt-2 <?= $defaultMode === 'transfer' ? '' : 'd-none' ?>" id="bb-epp-wrap">
-              <input type="text" name="epp_code" class="form-control form-control-sm" placeholder="EPP / Authorization Code (optional during order)">
+              <input type="text" name="epp_code" id="bb-epp-input" class="form-control form-control-sm" minlength="4" placeholder="EPP / Authorization Code (required for transfers)" <?= $defaultMode === 'transfer' ? 'required' : '' ?>>
             </div>
           </div>
 
@@ -383,7 +383,9 @@ if ($isVpsOrNoDom) {
       p.classList.toggle('d-none', !show);
     });
     const epp = document.getElementById('bb-epp-wrap');
+    const eppIn = document.getElementById('bb-epp-input');
     if (epp) epp.classList.toggle('d-none', mode !== 'transfer');
+    if (eppIn) eppIn.required = (mode === 'transfer');
     const lbl = document.getElementById('bb-reg-label');
     if (lbl) lbl.textContent = mode === 'transfer' ? 'Enter Domain to Transfer' : 'Search & Register a New Domain';
     calc();
@@ -428,10 +430,14 @@ if ($isVpsOrNoDom) {
     }
     msg.className = 'small mt-2 text-secondary';
     msg.textContent = 'Checking ' + sld + tld + '...';
-    fetch('<?= e(app_url('cart/domain-check')) ?>?domain=' + encodeURIComponent(sld + tld))
+    const curMode = document.getElementById('bb-dom-mode')?.value || 'register';
+    fetch('<?= e(app_url('cart/domain-check')) ?>?domain=' + encodeURIComponent(sld + tld) + '&mode=' + encodeURIComponent(curMode))
       .then(r => r.json())
       .then(d => {
-        msg.className = 'small mt-2 ' + (d.ok && d.available ? 'text-success fw-medium' : 'text-warning');
+        const cls = (curMode === 'transfer' && d.transfer_locked === true)
+          ? 'text-danger fw-medium'
+          : (d.ok && (d.available || (curMode === 'transfer' && d.transfer_locked === false)) ? 'text-success fw-medium' : 'text-warning');
+        msg.className = 'small mt-2 ' + cls;
         msg.textContent = d.message || '';
       });
   });
