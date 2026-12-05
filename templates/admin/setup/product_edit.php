@@ -156,7 +156,7 @@ $freeTlds     = (array) ($modCfg['free_domain_tlds'] ?? []);
                 <option value="onetime" <?= $product['pay_type'] === 'onetime' ? 'selected' : '' ?>>One Time</option>
                 <option value="free" <?= $product['pay_type'] === 'free' ? 'selected' : '' ?>>Free</option>
               </select>
-              <div class="form-text">Set any cycle to <code>-1.00</code> to disable that billing cycle.</div>
+              <div class="form-text">Check <strong>Enable</strong> on any billing cycle to offer it at checkout (unchecked cycles are saved as <code>-1.00</code>).</div>
             </div>
           </div>
           <div class="table-responsive">
@@ -166,14 +166,50 @@ $freeTlds     = (array) ($modCfg['free_domain_tlds'] ?? []);
                 <?php foreach ($currencies as $cur): $cid = (int) $cur['id']; $pr = $pricingByCur[$cid] ?? []; ?>
                   <tr>
                     <td class="fw-semibold"><?= e($cur['code']) ?></td>
-                    <?php foreach (['setup_fee' => '0.00', 'monthly' => '-1.00', 'quarterly' => '-1.00', 'semiannually' => '-1.00', 'annually' => '-1.00', 'biennially' => '-1.00', 'triennially' => '-1.00'] as $col => $def): ?>
-                      <td><input type="number" step="0.01" name="pricing[<?= $cid ?>][<?= $col ?>]" class="form-control form-control-sm" style="min-width:90px;" value="<?= e((string) ($pr[$col] ?? $def)) ?>"></td>
+                    <td>
+                      <input type="number" step="0.01" min="0" name="pricing[<?= $cid ?>][setup_fee]" class="form-control form-control-sm" style="min-width:90px;" value="<?= e(number_format(max(0, (float) ($pr['setup_fee'] ?? 0)), 2, '.', '')) ?>">
+                    </td>
+                    <?php foreach (['monthly' => '-1.00', 'quarterly' => '-1.00', 'semiannually' => '-1.00', 'annually' => '-1.00', 'biennially' => '-1.00', 'triennially' => '-1.00'] as $col => $def):
+                      $rawVal = (float) ($pr[$col] ?? $def);
+                      $isEnabled = $rawVal >= 0;
+                      $dispVal = $isEnabled ? number_format($rawVal, 2, '.', '') : '0.00';
+                      $hiddenVal = $isEnabled ? $dispVal : '-1.00';
+                    ?>
+                      <td>
+                        <div class="bb-pr-cell">
+                          <input type="hidden" name="pricing[<?= $cid ?>][<?= $col ?>]" value="<?= e($hiddenVal) ?>" class="bb-pr-hidden">
+                          <input type="number" step="0.01" min="0" class="form-control form-control-sm bb-pr-visible" style="min-width:90px;" value="<?= e($dispVal) ?>" <?= $isEnabled ? '' : 'disabled' ?>>
+                          <label class="form-check form-check-inline small mt-1 mb-0 user-select-none" style="cursor:pointer;">
+                            <input type="checkbox" class="form-check-input bb-pr-enable" <?= $isEnabled ? 'checked' : '' ?>>
+                            <span class="form-check-label text-muted">Enable</span>
+                          </label>
+                        </div>
+                      </td>
                     <?php endforeach; ?>
                   </tr>
                 <?php endforeach; ?>
               </tbody>
             </table>
           </div>
+          <script>
+            document.querySelectorAll('.bb-pr-cell').forEach(function(cell) {
+              var cb = cell.querySelector('.bb-pr-enable');
+              var vis = cell.querySelector('.bb-pr-visible');
+              var hid = cell.querySelector('.bb-pr-hidden');
+              function sync() {
+                if (cb.checked) {
+                  vis.disabled = false;
+                  var v = parseFloat(vis.value);
+                  hid.value = (!isNaN(v) && v >= 0) ? v.toFixed(2) : '0.00';
+                } else {
+                  vis.disabled = true;
+                  hid.value = '-1.00';
+                }
+              }
+              cb.addEventListener('change', sync);
+              vis.addEventListener('input', sync);
+            });
+          </script>
         </div>
 
         <!-- 3. MODULE SETTINGS -->

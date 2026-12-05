@@ -225,12 +225,15 @@ final class OrderCartController
 
         $hasDns = checkdnsrr($domain, 'ANY') || checkdnsrr($domain, 'NS') || checkdnsrr($domain, 'A');
         json_response([
-            'ok'             => true,
-            'domain'         => $domain,
-            'available'      => !$hasDns,
-            'register_price' => format_currency($regPrice),
-            'transfer_price' => format_currency($trnPrice),
-            'message'        => $hasDns
+            'ok'                 => true,
+            'domain'             => $domain,
+            'tld'                => strtolower($tld),
+            'available'          => !$hasDns,
+            'register_price'     => format_currency($regPrice),
+            'transfer_price'     => format_currency($trnPrice),
+            'register_price_num' => round($regPrice, 2),
+            'transfer_price_num' => round($trnPrice, 2),
+            'message'            => $hasDns
                 ? "{$domain} is already registered (Transfer available: " . format_currency($trnPrice) . '/yr).'
                 : "Congratulations! {$domain} appears available (" . format_currency($regPrice) . '/yr)!',
         ]);
@@ -310,29 +313,80 @@ final class OrderCartController
         $customFields = Database::fetchAll('SELECT * FROM product_custom_fields WHERE product_id = :pid AND admin_only = 0 AND show_order = 1 ORDER BY sort_order ASC, id ASC', ['pid' => $pid]);
         $addons = Database::fetchAll('SELECT * FROM product_addons WHERE hidden = 0 ORDER BY id ASC');
         $client = Auth::client();
-        $taxRule = $this->resolveTaxRule($client ? (int) $client['id'] : 0);
+        $applyTax = !isset($modCfg['apply_tax']) || !empty($modCfg['apply_tax']);
+        $taxRule = $applyTax ? $this->resolveTaxRule($client ? (int) $client['id'] : 0) : ['name' => 'Tax', 'rate' => 0.0];
         $activeGateways = $this->activeGateways();
         $addonsList = Settings::get('enable_cart_recommendations', '1') === '1' ? $addons : [];
 
+        $isServerProduct = ($product['type'] ?? '') === 'server'
+            || strtolower((string) ($product['server_module'] ?? '')) === 'virtualizor';
+        $requireDomain = isset($modCfg['require_domain'])
+            ? !empty($modCfg['require_domain'])
+            : !$isServerProduct;
+        $outOfStock = !empty($product['stock_control']) && (int) ($product['qty'] ?? 0) <= 0;
+
+        $freeMode = (string) ($modCfg['free_domain_type'] ?? ($modCfg['free_domain'] ?? 'none'));
+        if ($freeMode === 'none') {
+            $freeMode = '';
+        }
+        $rawFreeTlds = $modCfg['free_domain_tlds'] ?? [];
+        $freeTldsArr = is_array($rawFreeTlds)
+            ? array_values(array_filter(array_map(static fn($t) => '.' . ltrim(strtolower(trim((string) $t)), '.'), $rawFreeTlds)))
+            : array_values(array_filter(array_map(static fn($t) => '.' . ltrim(strtolower(trim((string) $t)), '.'), explode(',', (string) $rawFreeTlds))));
+
+        $clientDomains = [];
+        if ($client) {
+            $cid = (int) $client['id'];
+            $domRows = Database::fetchAll(
+                "SELECT domain FROM domains WHERE client_id = :c1 AND domain != '' AND status IN ('Active','Pending')
+                 UNION
+                 SELECT domain FROM hosting_services WHERE client_id = :c2 AND domain != '' AND status IN ('Active','Pending')",
+                ['c1' => $cid, 'c2' => $cid]
+            );
+            foreach ($domRows as $dr) {
+                $dVal = strtolower(trim((string) ($dr['domain'] ?? '')));
+                if ($dVal !== '' && preg_match('/^[a-z0-9.-]+\.[a-z]{2,}$/i', $dVal)) {
+                    $clientDomains[$dVal] = $dVal;
+                }
+            }
+        }
+
+        $tldsList = [];
+        foreach (Database::fetchAll('SELECT tld, register_price, transfer_price, renew_price FROM domain_pricing ORDER BY sort_order ASC, id ASC') as $tl) {
+            $tldsList[] = [
+                'tld'      => strtolower((string) $tl['tld']),
+                'register' => round(convert_currency((float) $tl['register_price']), 2),
+                'transfer' => round(convert_currency((float) $tl['transfer_price']), 2),
+                'renew'    => round(convert_currency((float) $tl['renew_price']), 2),
+            ];
+        }
+        $defaultHostBase = preg_replace('/^www\./i', '', (string) (parse_url(Settings::get('domain', Settings::get('system_url', 'boostonserver.com')), PHP_URL_HOST) ?: 'boostonserver.com'));
+
         Theme::orderform('checkout', [
-            'pageTitle'     => 'Configure & Checkout — ' . $product['name'],
-            'companyName'   => Settings::get('company_name', 'Booston Billing'),
-            'product'       => $product,
-            'cycles'        => $cycles,
-            'setupFee'      => $setupFee,
-            'currency'      => $cur,
-            'client'        => $client,
-            'configOptions' => $configOptions,
-            'customFields'  => $customFields,
-            'addons'        => $addonsList,
-            'taxRule'       => $taxRule,
-            'gateways'      => $activeGateways,
-            'freeDomainCfg' => [
-                'mode'  => (string) ($modCfg['free_domain'] ?? ''),
+            'pageTitle'       => 'Configure & Checkout — ' . $product['name'],
+            'companyName'     => Settings::get('company_name', 'Booston Billing'),
+            'product'         => $product,
+            'cycles'          => $cycles,
+            'setupFee'        => $setupFee,
+            'currency'        => $cur,
+            'client'          => $client,
+            'clientDomains'   => array_values($clientDomains),
+            'tlds'            => $tldsList,
+            'isServerProduct' => $isServerProduct,
+            'requireDomain'   => $requireDomain,
+            'outOfStock'      => $outOfStock,
+            'defaultHostBase' => $defaultHostBase,
+            'configOptions'   => $configOptions,
+            'customFields'    => $customFields,
+            'addons'          => $addonsList,
+            'taxRule'         => $taxRule,
+            'gateways'        => $activeGateways,
+            'freeDomainCfg'   => [
+                'mode'  => $freeMode,
                 'terms' => (array) ($modCfg['free_domain_terms'] ?? []),
-                'tlds'  => (string) ($modCfg['free_domain_tlds'] ?? ''),
+                'tlds'  => $freeTldsArr,
             ],
-            'error'         => flash('error'),
+            'error'           => flash('error'),
         ]);
     }
 
@@ -463,8 +517,48 @@ final class OrderCartController
             redirect(app_url('cart'));
         }
 
+        $modCfg = json_decode((string) ($product['module_config'] ?? '{}'), true) ?: [];
+        if (!empty($product['stock_control']) && (int) ($product['qty'] ?? 0) <= 0) {
+            flash('error', 'Sorry, this product is currently out of stock.');
+            redirect(app_url("cart/configure/{$pid}"));
+        }
+
         if (Settings::get('enable_tos', '0') === '1' && empty($_POST['tos_agreed'])) {
             flash('error', 'You must accept the Terms of Service before completing your order.');
+            redirect(app_url("cart/configure/{$pid}"));
+        }
+
+        $domainMode = trim((string) ($_POST['domain_mode'] ?? 'existing'));
+        if ($domainMode === 'register' || $domainMode === 'transfer') {
+            $sld = preg_replace('/[^a-z0-9-]/i', '', strtolower(trim((string) ($_POST['domain_sld'] ?? ''))));
+            $tld = '.' . ltrim(strtolower(trim((string) ($_POST['domain_tld'] ?? '.com'))), '.');
+            if ($sld !== '' && strlen($tld) > 1) {
+                $domain = $sld . $tld;
+            }
+        } elseif ($domainMode === 'vps_subdomain') {
+            $prefix = preg_replace('/[^a-z0-9-]/i', '', strtolower(trim((string) ($_POST['hostname_prefix'] ?? ''))));
+            $baseDom = strtolower(trim((string) ($_POST['hostname_base_domain'] ?? '')));
+            if ($prefix !== '' && $baseDom !== '') {
+                $domain = $prefix . '.' . $baseDom;
+            }
+        } elseif ($domainMode === 'vps_custom') {
+            $cand = strtolower(trim((string) ($_POST['custom_hostname'] ?? '')));
+            if ($cand !== '') {
+                $domain = $cand;
+            }
+        } elseif ($domainMode === 'existing') {
+            $cand = strtolower(trim((string) ($_POST['existing_domain'] ?? '')));
+            if ($cand !== '') {
+                $domain = $cand;
+            }
+        }
+        $domain = strtolower(trim($domain));
+
+        $isServerProduct = ($product['type'] ?? '') === 'server'
+            || strtolower((string) ($product['server_module'] ?? '')) === 'virtualizor';
+        $requireDomain = isset($modCfg['require_domain']) ? !empty($modCfg['require_domain']) : !$isServerProduct;
+        if ($requireDomain && $domain === '') {
+            flash('error', 'Please enter or select a domain name for this service.');
             redirect(app_url("cart/configure/{$pid}"));
         }
 
@@ -561,6 +655,7 @@ final class OrderCartController
             ];
         }
         $postedOpts = is_array($_POST['config_opt'] ?? null) ? $_POST['config_opt'] : [];
+        $savedConfigOpts = [];
         if (!empty($postedOpts)) {
             $allOpts = Database::fetchAll('SELECT * FROM configurable_options');
             $cycleCol = $meta['col'];
@@ -581,6 +676,7 @@ final class OrderCartController
                             'desc'     => $opt['option_name'] . ': ' . ($sub['name'] ?? 'Selected'),
                             'amount'   => round(convert_currency($subPrice), 2),
                         ];
+                        $savedConfigOpts[] = ['config_id' => $oid, 'option_id' => $idx + 1, 'qty' => 1];
                     }
                 } else {
                     $qty = (int) $rawVal;
@@ -592,9 +688,39 @@ final class OrderCartController
                             'desc'     => $opt['group_name'] . ': ' . $opt['option_name'] . ($qty > 1 ? " x{$qty}" : ''),
                             'amount'   => $lineAmt,
                         ];
+                        $savedConfigOpts[] = ['config_id' => $oid, 'option_id' => 0, 'qty' => $qty];
                     }
                 }
             }
+        }
+
+        // Handle bundled Domain Registration / Transfer if selected during product order
+        $bundledDomain = null;
+        if (($domainMode === 'register' || $domainMode === 'transfer') && $domain !== '' && str_contains($domain, '.')) {
+            $domTld = '.' . strtolower(explode('.', $domain, 2)[1]);
+            $tldRow = Database::fetchOne('SELECT * FROM domain_pricing WHERE LOWER(tld) = :t LIMIT 1', ['t' => $domTld]);
+            $regCost = convert_currency((float) ($domainMode === 'transfer' ? ($tldRow['transfer_price'] ?? 12.99) : ($tldRow['register_price'] ?? 12.99)));
+            $renCost = convert_currency((float) ($tldRow['renew_price'] ?? ($tldRow['register_price'] ?? 13.99)));
+
+            $freeType = (string) ($modCfg['free_domain_type'] ?? ($modCfg['free_domain'] ?? 'none'));
+            $freeTerms = (array) ($modCfg['free_domain_terms'] ?? []);
+            $rawFreeTlds = $modCfg['free_domain_tlds'] ?? [];
+            $freeTlds = is_array($rawFreeTlds)
+                ? array_map(static fn($x) => '.' . ltrim(strtolower(trim((string) $x)), '.'), $rawFreeTlds)
+                : array_map(static fn($x) => '.' . ltrim(strtolower(trim((string) $x)), '.'), array_filter(explode(',', (string) $rawFreeTlds)));
+            $termOk = empty($freeTerms) || in_array($cycle, $freeTerms, true);
+            $tldOk  = empty($freeTlds) || in_array($domTld, $freeTlds, true);
+            $isFreeDomain = in_array($freeType, ['once', 'recurring'], true) && $termOk && $tldOk;
+
+            $chargeDom = $isFreeDomain ? 0.0 : round($regCost, 2);
+            $bundledDomain = [
+                'domain'    => $domain,
+                'mode'      => $domainMode,
+                'registrar' => (string) ($tldRow['registrar'] ?? 'manual'),
+                'renew'     => ($freeType === 'recurring' && $termOk && $tldOk) ? 0.0 : round($renCost, 2),
+                'charge'    => $chargeDom,
+                'is_free'   => $isFreeDomain,
+            ];
         }
 
         $postedAddons = is_array($_POST['addons'] ?? null) ? array_map('intval', $_POST['addons']) : [];
@@ -612,10 +738,11 @@ final class OrderCartController
             }
         }
 
-        $extrasSum = array_sum(array_column($extraItems, 'amount'));
+        $extrasSum = array_sum(array_column($extraItems, 'amount')) + ($bundledDomain ? (float) $bundledDomain['charge'] : 0.0);
         $discountedProduct = max(0.0, $baseAmount - $discount);
         $subtotal = round($discountedProduct + $extrasSum, 2);
-        $taxRule  = $this->resolveTaxRule($clientId);
+        $applyTax = !isset($modCfg['apply_tax']) || !empty($modCfg['apply_tax']);
+        $taxRule  = $applyTax ? $this->resolveTaxRule($clientId) : ['rate' => 0.0];
         $taxRate  = (float) $taxRule['rate'];
         $taxAmt   = $taxRate > 0 ? round($subtotal * ($taxRate / 100), 2) : 0.0;
         $finalAmount = round($subtotal + $taxAmt, 2);
@@ -625,7 +752,8 @@ final class OrderCartController
         $invDueDays = max(0, (int) Settings::get('invoice_due_days', '7'));
         $orderNotes = trim((string) ($_POST['order_notes'] ?? ''));
 
-        $invoiceId = Database::transaction(static function () use ($clientId, $pid, $domain, $cycle, $gateway, $promo, $discountedProduct, $subtotal, $taxAmt, $taxRate, $finalAmount, $orderNum, $dueDate, $invDueDays, $orderNotes, $product, $extraItems): int {
+        $createdServiceId = 0;
+        $invoiceId = Database::transaction(static function () use ($clientId, $pid, $domain, $cycle, $gateway, $promo, $discountedProduct, $subtotal, $taxAmt, $taxRate, $finalAmount, $orderNum, $dueDate, $invDueDays, $orderNotes, $product, $extraItems, $bundledDomain, $savedConfigOpts, &$createdServiceId): int {
             Database::execute(
                 'INSERT INTO invoices (client_id, date_created, due_date, subtotal, tax, tax_rate, total, payment_method, status)
                  VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL :dueDays DAY), :sub, :tax, :tr, :tot, :pm, :st)',
@@ -652,6 +780,14 @@ final class OrderCartController
                 ['cid' => $clientId, 'oid' => $orderId, 'pid' => $pid, 'sid' => $assignedSrvId, 'dom' => $domain, 'u' => $svcUser, 'p' => $svcPassEnc, 'cyc' => $cycle, 'amt' => $discountedProduct, 'due' => $dueDate]
             );
             $serviceId = (int) Database::lastInsertId();
+            $createdServiceId = $serviceId;
+
+            if (!empty($product['stock_control'])) {
+                Database::execute('UPDATE products SET qty = GREATEST(0, qty - 1) WHERE id = :id', ['id' => $pid]);
+            }
+            foreach ($savedConfigOpts as $sco) {
+                Database::execute('INSERT INTO hosting_config_options (service_id, config_id, option_id, qty) VALUES (:s, :c, :o, :q)', ['s' => $serviceId, 'c' => $sco['config_id'], 'o' => $sco['option_id'], 'q' => $sco['qty']]);
+            }
 
             $desc = $product['name'] . ($domain !== '' ? " - {$domain}" : '') . " ({$cycle})";
             Database::execute(
@@ -664,6 +800,19 @@ final class OrderCartController
                     ['iid' => $invId, 'cid' => $clientId, 'rt' => $ei['rel_type'], 'rid' => $ei['rel_id'], 'd' => $ei['desc'], 'a' => $ei['amount']]
                 );
             }
+            if ($bundledDomain) {
+                Database::execute(
+                    'INSERT INTO domains (client_id, order_id, domain, registrar, registration_period, recurring_amount, registration_date, expiry_date, next_due_date, status)
+                     VALUES (:cid, :oid, :dom, :reg, 1, :ren, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 1 YEAR), DATE_ADD(CURDATE(), INTERVAL 1 YEAR), "Pending")',
+                    ['cid' => $clientId, 'oid' => $orderId, 'dom' => $bundledDomain['domain'], 'reg' => $bundledDomain['registrar'], 'ren' => $bundledDomain['renew']]
+                );
+                $domId = (int) Database::lastInsertId();
+                $domDesc = 'Domain ' . ucfirst($bundledDomain['mode']) . ' - ' . $bundledDomain['domain'] . ' (1 Year)' . ($bundledDomain['is_free'] ? ' [Free Domain]' : '');
+                Database::execute(
+                    'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed) VALUES (:iid, :cid, "Domain", :did, :d, :a, 1)',
+                    ['iid' => $invId, 'cid' => $clientId, 'did' => $domId, 'd' => $domDesc, 'a' => $bundledDomain['charge']]
+                );
+            }
             return $invId;
         });
 
@@ -671,6 +820,8 @@ final class OrderCartController
         HookEngine::run('AfterShoppingCartCheckout', ['invoice_id' => $invoiceId]);
         if ($finalAmount <= 0) {
             ProvisioningService::provisionPaidInvoice($invoiceId);
+        } elseif (($product['auto_setup'] ?? '') === 'on_order' && $createdServiceId > 0) {
+            ProvisioningService::runAction($createdServiceId, 'CreateAccount');
         }
         $invNum = 'INV-' . str_pad((string) $invoiceId, 5, '0', STR_PAD_LEFT);
         $postedCustom = is_array($_POST['custom_field'] ?? null) ? $_POST['custom_field'] : [];
@@ -680,7 +831,14 @@ final class OrderCartController
             foreach ($pCustomDefs as $cfDef) {
                 $cfKey = (int) $cfDef['id'];
                 if (isset($postedCustom[$cfKey]) && trim((string) $postedCustom[$cfKey]) !== '') {
-                    $cfVal = $cfDef['field_type'] === 'password' ? '***' : trim((string) $postedCustom[$cfKey]);
+                    $rawCfVal = trim((string) $postedCustom[$cfKey]);
+                    if ($createdServiceId > 0) {
+                        Database::execute(
+                            'INSERT INTO custom_field_values (field_id, rel_id, value) VALUES (:fid, :rid, :v)',
+                            ['fid' => $cfKey, 'rid' => $createdServiceId, 'v' => $rawCfVal]
+                        );
+                    }
+                    $cfVal = $cfDef['field_type'] === 'password' ? '***' : $rawCfVal;
                     $cfPairs[] = $cfDef['field_name'] . ': ' . substr($cfVal, 0, 100);
                 }
             }

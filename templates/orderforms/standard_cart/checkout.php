@@ -1,39 +1,180 @@
 <?php
 ob_start();
 $preDomain = trim((string) ($_GET['domain'] ?? ''));
+$preSld = '';
+$preTld = '';
+if ($preDomain !== '' && str_contains($preDomain, '.')) {
+    [$preSld, $rest] = explode('.', $preDomain, 2);
+    $preTld = '.' . strtolower($rest);
+}
 $cyclesList = $cycles ?? [['name' => 'Monthly', 'price' => (float) ($product['monthly'] ?? 0), 'mult' => 1]];
 $setupFeeVal = (float) ($setupFee ?? 0);
 $curPrefix = (string) ($currency['prefix'] ?? '$');
 $curSuffix = (string) ($currency['suffix'] ?? ' USD');
 $taxRate = (float) ($taxRule['rate'] ?? 0);
 $taxName = (string) ($taxRule['name'] ?? 'Tax');
+
+$isVpsOrNoDom = !empty($isServerProduct) || empty($requireDomain);
+$cliDoms = $clientDomains ?? [];
+$tldOpts = !empty($tlds) ? $tlds : [['tld' => '.com', 'register' => 12.99, 'transfer' => 12.99, 'renew' => 13.99]];
+$freeCfg = $freeDomainCfg ?? ['mode' => '', 'terms' => [], 'tlds' => []];
+$freeTldsArr = is_array($freeCfg['tlds'] ?? null) ? $freeCfg['tlds'] : [];
+
+if ($isVpsOrNoDom) {
+    $defaultMode = !empty($cliDoms) ? 'vps_subdomain' : 'vps_custom';
+} elseif ($preDomain !== '' && empty($preTld)) {
+    $defaultMode = 'existing';
+} else {
+    $defaultMode = 'register';
+}
 ?>
 <div class="d-flex justify-content-between align-items-center mb-3">
-  <h1 class="h5 fw-semibold mb-0">Configure &amp; Checkout — <?= e($product['name']) ?></h1>
+  <div>
+    <h1 class="h5 fw-semibold mb-0">Configure &amp; Checkout — <?= e($product['name']) ?></h1>
+    <div class="small text-secondary"><?= e($product['group_name'] ?? 'Service') ?></div>
+  </div>
   <a href="<?= e(app_url('cart')) ?>" class="btn btn-sm btn-outline-secondary">&larr; Back to Store</a>
 </div>
+
 <?php if (!empty($error)): ?><div class="alert alert-danger py-2 small"><?= e($error) ?></div><?php endif; ?>
+<?php if (!empty($outOfStock)): ?>
+  <div class="alert alert-danger py-2 small"><i class="bi bi-exclamation-octagon me-1"></i> This product is currently out of stock and cannot be ordered.</div>
+<?php endif; ?>
 
 <form method="post" action="<?= e(app_url('cart/checkout')) ?>" id="bb-checkout-form">
   <?= \App\Core\Csrf::field() ?>
   <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
+  <input type="hidden" name="domain_mode" id="bb-domain-mode" value="<?= e($defaultMode) ?>">
+
   <div class="row g-3">
     <div class="col-lg-8">
+
+      <!-- 1. Smart Domain / Hostname Selector -->
       <div class="card mb-3">
-        <div class="card-header"><h3 class="card-title">1. Product Configuration</h3></div>
-        <div class="card-body row g-3">
-          <div class="col-md-6"><label class="form-label">Domain Name</label><input type="text" name="domain" class="form-control" value="<?= e($preDomain) ?>" placeholder="example.com">
-            <?php if (!empty($freeDomainCfg['mode'])): ?>
-              <div class="form-text text-success fw-medium">
-                <i class="bi bi-gift me-1"></i>Free Domain (<?= e($freeDomainCfg['mode'] === 'recurring' ? 'Recurring' : 'One-Time') ?>) included
-                <?= !empty($freeDomainCfg['terms']) ? 'on ' . e(implode(', ', $freeDomainCfg['terms'])) : '' ?>
-                <?= !empty($freeDomainCfg['tlds']) ? ' (' . e($freeDomainCfg['tlds']) . ')' : '' ?>
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <h3 class="card-title mb-0">
+            <i class="bi bi-globe2 me-1 text-primary"></i>
+            <?= $isVpsOrNoDom ? '1. Server Hostname &amp; Domain Setup' : '1. Choose a Domain Name' ?>
+          </h3>
+          <?php if (!empty($freeCfg['mode'])): ?>
+            <span class="badge bg-success-subtle text-success border border-success-subtle">
+              <i class="bi bi-gift me-1"></i>Free Domain (<?= e($freeCfg['mode'] === 'recurring' ? 'Recurring' : '1st Year') ?>)
+              <?= !empty($freeCfg['terms']) ? 'on ' . e(implode(', ', $freeCfg['terms'])) : '' ?>
+              <?= !empty($freeTldsArr) ? ' (' . e(implode(', ', $freeTldsArr)) . ')' : '' ?>
+            </span>
+          <?php endif; ?>
+        </div>
+        <div class="card-body">
+          <?php if ($isVpsOrNoDom): ?>
+            <!-- VPS / Server Multi-Option Hostname Pills -->
+            <div class="btn-group btn-group-sm flex-wrap mb-3" role="group">
+              <?php if (!empty($cliDoms)): ?>
+                <button type="button" class="btn btn-outline-primary bb-dom-tab <?= $defaultMode === 'vps_subdomain' ? 'active' : '' ?>" data-mode="vps_subdomain">
+                  <i class="bi bi-diagram-3 me-1"></i>Subdomain on Your Domain
+                </button>
+              <?php endif; ?>
+              <button type="button" class="btn btn-outline-primary bb-dom-tab <?= $defaultMode === 'vps_custom' ? 'active' : '' ?>" data-mode="vps_custom">
+                <i class="bi bi-hdd-network me-1"></i>Custom / Auto Hostname
+              </button>
+              <button type="button" class="btn btn-outline-primary bb-dom-tab <?= $defaultMode === 'register' ? 'active' : '' ?>" data-mode="register">
+                <i class="bi bi-plus-circle me-1"></i>Register New Domain
+              </button>
+            </div>
+
+            <?php if (!empty($cliDoms)): ?>
+              <div class="bb-dom-pane <?= $defaultMode === 'vps_subdomain' ? '' : 'd-none' ?>" data-pane="vps_subdomain">
+                <label class="form-label small fw-medium">Build Hostname Using Your Existing Domain</label>
+                <div class="input-group input-group-sm mb-2">
+                  <input type="text" name="hostname_prefix" id="bb-host-prefix" class="form-control" value="vps1" placeholder="vps1 / srv1">
+                  <span class="input-group-text">.</span>
+                  <select name="hostname_base_domain" id="bb-host-base" class="form-select">
+                    <?php foreach ($cliDoms as $cd): ?>
+                      <option value="<?= e($cd) ?>"><?= e($cd) ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+                <div class="small text-secondary">Hostname Preview: <code id="bb-host-preview" class="fw-semibold text-primary">vps1.<?= e($cliDoms[0]) ?></code></div>
               </div>
             <?php endif; ?>
+
+            <div class="bb-dom-pane <?= $defaultMode === 'vps_custom' ? '' : 'd-none' ?>" data-pane="vps_custom">
+              <label class="form-label small fw-medium">Custom FQDN Hostname <?= empty($requireDomain) ? '<span class="text-secondary fw-normal">(Optional)</span>' : '*' ?></label>
+              <div class="input-group input-group-sm">
+                <input type="text" name="custom_hostname" id="bb-custom-host" class="form-control" value="<?= e($preDomain) ?>" placeholder="server1.yourdomain.com">
+                <button type="button" class="btn btn-outline-secondary" id="bb-gen-host">
+                  <i class="bi bi-magic me-1"></i>Auto-Generate
+                </button>
+              </div>
+              <div class="form-text">Enter any hostname (e.g. <code>node1.yourdomain.com</code>) or click Auto-Generate for an instant hostname.</div>
+            </div>
+          <?php else: ?>
+            <!-- Standard Hosting 3-Mode Domain Tabs -->
+            <div class="btn-group btn-group-sm flex-wrap mb-3" role="group">
+              <button type="button" class="btn btn-outline-primary bb-dom-tab <?= $defaultMode === 'register' ? 'active' : '' ?>" data-mode="register">
+                <i class="bi bi-search me-1"></i>Register a New Domain
+              </button>
+              <button type="button" class="btn btn-outline-primary bb-dom-tab <?= $defaultMode === 'transfer' ? 'active' : '' ?>" data-mode="transfer">
+                <i class="bi bi-arrow-left-right me-1"></i>Transfer Domain
+              </button>
+              <button type="button" class="btn btn-outline-primary bb-dom-tab <?= $defaultMode === 'existing' ? 'active' : '' ?>" data-mode="existing">
+                <i class="bi bi-check2-circle me-1"></i>Use Existing Domain
+              </button>
+            </div>
+          <?php endif; ?>
+
+          <!-- Register / Transfer Pane (Shared cleanly) -->
+          <div class="bb-dom-pane <?= in_array($defaultMode, ['register', 'transfer'], true) ? '' : 'd-none' ?>" data-pane="register-transfer">
+            <label class="form-label small fw-medium" id="bb-reg-label">
+              <?= $defaultMode === 'transfer' ? 'Enter Domain to Transfer' : 'Search &amp; Register a New Domain' ?>
+            </label>
+            <div class="input-group input-group-sm">
+              <input type="text" name="domain_sld" id="bb-dom-sld" class="form-control" value="<?= e($preSld) ?>" placeholder="yourdomain">
+              <select name="domain_tld" id="bb-dom-tld" class="form-select" style="max-width:170px;">
+                <?php foreach ($tldOpts as $tl): ?>
+                  <option value="<?= e($tl['tld']) ?>"
+                    data-reg="<?= (float) $tl['register'] ?>"
+                    data-trn="<?= (float) $tl['transfer'] ?>"
+                    <?= $preTld === $tl['tld'] ? 'selected' : '' ?>>
+                    <?= e($tl['tld']) ?> (<?= e(format_currency((float) $tl['register'], $curPrefix, $curSuffix)) ?>)
+                  </option>
+                <?php endforeach; ?>
+              </select>
+              <button type="button" class="btn btn-primary" id="bb-dom-check-btn">Check</button>
+            </div>
+            <div id="bb-dom-check-msg" class="small mt-2"></div>
+            <div class="mt-2 <?= $defaultMode === 'transfer' ? '' : 'd-none' ?>" id="bb-epp-wrap">
+              <input type="text" name="epp_code" class="form-control form-control-sm" placeholder="EPP / Authorization Code (optional during order)">
+            </div>
           </div>
+
+          <?php if (!$isVpsOrNoDom): ?>
+            <!-- Existing Domain Pane -->
+            <div class="bb-dom-pane <?= $defaultMode === 'existing' ? '' : 'd-none' ?>" data-pane="existing">
+              <?php if (!empty($cliDoms)): ?>
+                <div class="mb-2">
+                  <div class="small text-secondary mb-1">Your Existing Domains (click to select):</div>
+                  <div class="d-flex flex-wrap gap-1">
+                    <?php foreach ($cliDoms as $cd): ?>
+                      <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 bb-pick-existing" data-dom="<?= e($cd) ?>"><?= e($cd) ?></button>
+                    <?php endforeach; ?>
+                  </div>
+                </div>
+              <?php endif; ?>
+              <label class="form-label small fw-medium">Enter Your Existing Domain *</label>
+              <input type="text" name="existing_domain" id="bb-existing-dom" class="form-control form-control-sm" value="<?= e($preDomain) ?>" placeholder="example.com">
+              <div class="form-text">You will need to point your domain nameservers to our servers after activation.</div>
+            </div>
+          <?php endif; ?>
+        </div>
+      </div>
+
+      <!-- 2. Billing Cycle, Promo & Payment -->
+      <div class="card mb-3">
+        <div class="card-header"><h3 class="card-title mb-0">2. Billing Cycle &amp; Payment</h3></div>
+        <div class="card-body row g-3">
           <div class="col-md-6">
-            <label class="form-label">Billing Cycle</label>
-            <select name="billing_cycle" id="bb-cycle" class="form-select">
+            <label class="form-label small fw-medium">Billing Cycle</label>
+            <select name="billing_cycle" id="bb-cycle" class="form-select form-select-sm">
               <?php foreach ($cyclesList as $cy): ?>
                 <option value="<?= e($cy['name']) ?>" data-price="<?= (float) $cy['price'] ?>" data-mult="<?= (int) $cy['mult'] ?>">
                   <?= e($cy['name']) ?> — <?= e(format_currency((float) $cy['price'], $curPrefix, $curSuffix)) ?>
@@ -43,28 +184,28 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
           </div>
 
           <div class="col-md-6">
-            <label class="form-label">Promo Code (optional)</label>
-            <div class="input-group">
-              <input type="text" name="promo_code" id="bb-promo-input" class="form-control" placeholder="SAVE20">
-              <button type="button" id="bb-promo-btn" class="btn btn-outline-primary">Apply</button>
-            </div>
-            <div id="bb-promo-msg" class="small mt-1"></div>
-          </div>
-
-          <div class="col-md-6">
-            <label class="form-label">Payment Method</label>
-            <select name="payment_method" class="form-select">
+            <label class="form-label small fw-medium">Payment Method</label>
+            <select name="payment_method" class="form-select form-select-sm">
               <?php foreach (($gateways ?? ['banktransfer']) as $gw): ?>
                 <option value="<?= e($gw) ?>"><?= e(ucfirst($gw)) ?></option>
               <?php endforeach; ?>
             </select>
+          </div>
+
+          <div class="col-md-6">
+            <label class="form-label small fw-medium">Promo Code (optional)</label>
+            <div class="input-group input-group-sm">
+              <input type="text" name="promo_code" id="bb-promo-input" class="form-control" placeholder="SAVE20">
+              <button type="button" id="bb-promo-btn" class="btn btn-outline-primary">Apply</button>
+            </div>
+            <div id="bb-promo-msg" class="small mt-1"></div>
           </div>
         </div>
       </div>
 
       <?php if (!empty($configOptions)): ?>
         <div class="card mb-3">
-          <div class="card-header"><h3 class="card-title">2. Configurable Options</h3></div>
+          <div class="card-header"><h3 class="card-title mb-0">3. Configurable Options</h3></div>
           <div class="card-body row g-3">
             <?php foreach ($configOptions as $opt):
               $oid = (int) $opt['id'];
@@ -93,14 +234,7 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
                       $sb = convert_currency((float) ($sv['biennially'] ?? ($sv['monthly'] ?? 0) * 24));
                       $st = convert_currency((float) ($sv['triennially'] ?? ($sv['monthly'] ?? 0) * 36));
                     ?>
-                      <option value="<?= $sIdx + 1 ?>"
-                        data-price="<?= $sm ?>"
-                        data-monthly="<?= $sm ?>"
-                        data-quarterly="<?= $sq ?>"
-                        data-semiannually="<?= $ss ?>"
-                        data-annually="<?= $sa ?>"
-                        data-biennially="<?= $sb ?>"
-                        data-triennially="<?= $st ?>"><?= e($sv['name']) ?> (+<?= e(format_currency($sm)) ?>/mo)</option>
+                      <option value="<?= $sIdx + 1 ?>" data-price="<?= $sm ?>" data-monthly="<?= $sm ?>" data-quarterly="<?= $sq ?>" data-semiannually="<?= $ss ?>" data-annually="<?= $sa ?>" data-biennially="<?= $sb ?>" data-triennially="<?= $st ?>"><?= e($sv['name']) ?> (+<?= e(format_currency($sm)) ?>/mo)</option>
                     <?php endforeach; ?>
                   </select>
                 <?php else: ?>
@@ -117,7 +251,7 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
 
       <?php if (!empty($customFields)): ?>
         <div class="card mb-3">
-          <div class="card-header"><h3 class="card-title">Additional Product Configuration</h3></div>
+          <div class="card-header"><h3 class="card-title mb-0">Additional Product Configuration</h3></div>
           <div class="card-body row g-3">
             <?php foreach ($customFields as $cf): $cfId = (int) $cf['id']; ?>
               <div class="col-md-6">
@@ -144,7 +278,7 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
 
       <?php if (!empty($addons)): ?>
         <div class="card mb-3">
-          <div class="card-header"><h3 class="card-title">Available Product Addons</h3></div>
+          <div class="card-header"><h3 class="card-title mb-0">Available Product Addons</h3></div>
           <div class="card-body row g-2">
             <?php foreach ($addons as $ad): $aid = (int) $ad['id']; $ap = (float) $ad['price']; ?>
               <div class="col-md-6">
@@ -163,12 +297,12 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
 
       <?php if (empty($client)): ?>
         <div class="card">
-          <div class="card-header d-flex justify-content-between"><h3 class="card-title">Account Details</h3><a href="<?= e(app_url('login')) ?>" class="small">Already registered? Login</a></div>
+          <div class="card-header d-flex justify-content-between"><h3 class="card-title mb-0">Account Details</h3><a href="<?= e(app_url('login')) ?>" class="small">Already registered? Login</a></div>
           <div class="card-body row g-3">
-            <div class="col-md-6"><label class="form-label">First Name *</label><input type="text" name="first_name" class="form-control" required></div>
-            <div class="col-md-6"><label class="form-label">Last Name</label><input type="text" name="last_name" class="form-control"></div>
-            <div class="col-md-6"><label class="form-label">Email Address *</label><input type="email" name="email" class="form-control" required></div>
-            <div class="col-md-6"><label class="form-label">Password (8+ chars) *</label><input type="password" name="password" class="form-control" minlength="8" required></div>
+            <div class="col-md-6"><label class="form-label small fw-medium">First Name *</label><input type="text" name="first_name" class="form-control form-control-sm" required></div>
+            <div class="col-md-6"><label class="form-label small fw-medium">Last Name</label><input type="text" name="last_name" class="form-control form-control-sm"></div>
+            <div class="col-md-6"><label class="form-label small fw-medium">Email Address *</label><input type="email" name="email" class="form-control form-control-sm" required></div>
+            <div class="col-md-6"><label class="form-label small fw-medium">Password (8+ chars) *</label><input type="password" name="password" class="form-control form-control-sm" minlength="8" required></div>
           </div>
         </div>
       <?php endif; ?>
@@ -176,7 +310,7 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
 
     <div class="col-lg-4">
       <div class="card">
-        <div class="card-header"><h3 class="card-title">Order Summary</h3></div>
+        <div class="card-header"><h3 class="card-title mb-0">Order Summary</h3></div>
         <div class="card-body small">
           <div class="fw-semibold mb-1"><?= e($product['name']) ?></div>
           <div class="text-secondary mb-3"><?= e($product['group_name'] ?? 'Service') ?></div>
@@ -185,6 +319,10 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
           <?php if ($setupFeeVal > 0): ?>
             <div class="d-flex justify-content-between mb-1"><span>Setup Fee</span><span><?= e(format_currency($setupFeeVal, $curPrefix, $curSuffix)) ?></span></div>
           <?php endif; ?>
+          <div class="d-flex justify-content-between mb-1 d-none" id="sum-dom-row">
+            <span id="sum-dom-label">Domain Registration</span>
+            <span id="sum-dom-val">$0.00</span>
+          </div>
           <div class="d-flex justify-content-between mb-1"><span>Options &amp; Addons</span><span id="sum-extras"><?= e(format_currency(0, $curPrefix, $curSuffix)) ?></span></div>
           <div class="d-flex justify-content-between mb-1 text-success" id="sum-disc-row" style="display:none !important;"><span>Discount</span><span id="sum-disc">-$0.00</span></div>
           <?php if ($taxRate > 0): ?>
@@ -214,7 +352,7 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
             </label>
           <?php endif; ?>
 
-          <button type="submit" class="btn btn-primary w-100">Complete Order &rarr;</button>
+          <button type="submit" class="btn btn-primary w-100" <?= !empty($outOfStock) ? 'disabled' : '' ?>>Complete Order &rarr;</button>
         </div>
       </div>
     </div>
@@ -223,68 +361,140 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
 
 <script>
 (function () {
-  const taxRate = <?= json_encode($taxRate) ?>;
-  const setupFee = <?= json_encode($setupFeeVal) ?>;
+  const taxRate   = <?= json_encode($taxRate) ?>;
+  const setupFee  = <?= json_encode($setupFeeVal) ?>;
   const curPrefix = <?= json_encode($curPrefix) ?>;
   const curSuffix = <?= json_encode($curSuffix) ?>;
-  const curRate = <?= json_encode((float) ($currency['rate'] ?? 1.0)) ?>;
+  const curRate   = <?= json_encode((float) ($currency['rate'] ?? 1.0)) ?>;
+  const freeCfg   = <?= json_encode($freeCfg) ?>;
+  const defHostBase = <?= json_encode($defaultHostBase ?? 'boostonserver.com') ?>;
   let activePromo = null;
 
   function fmtCur(v) { return curPrefix + Number(v).toFixed(2) + curSuffix; }
+
+  // Domain Mode Tabs
+  const modeInp = document.getElementById('bb-domain-mode');
+  function switchDomainMode(mode) {
+    modeInp.value = mode;
+    document.querySelectorAll('.bb-dom-tab').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+    document.querySelectorAll('.bb-dom-pane').forEach(p => {
+      const pname = p.dataset.pane;
+      const show = (pname === mode) || (pname === 'register-transfer' && (mode === 'register' || mode === 'transfer'));
+      p.classList.toggle('d-none', !show);
+    });
+    const epp = document.getElementById('bb-epp-wrap');
+    if (epp) epp.classList.toggle('d-none', mode !== 'transfer');
+    const lbl = document.getElementById('bb-reg-label');
+    if (lbl) lbl.textContent = mode === 'transfer' ? 'Enter Domain to Transfer' : 'Search & Register a New Domain';
+    calc();
+  }
+  document.querySelectorAll('.bb-dom-tab').forEach(b => b.addEventListener('click', () => switchDomainMode(b.dataset.mode)));
+
+  // VPS Subdomain live preview & auto-generate
+  const hPrefix = document.getElementById('bb-host-prefix');
+  const hBase   = document.getElementById('bb-host-base');
+  const hPrev   = document.getElementById('bb-host-preview');
+  function syncHostPreview() {
+    if (!hPrev || !hPrefix || !hBase) return;
+    const p = (hPrefix.value || 'vps1').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'vps1';
+    hPrev.textContent = p + '.' + hBase.value;
+  }
+  hPrefix?.addEventListener('input', syncHostPreview);
+  hBase?.addEventListener('change', syncHostPreview);
+
+  document.getElementById('bb-gen-host')?.addEventListener('click', () => {
+    const rnd = Math.floor(1000 + Math.random() * 8999);
+    const inp = document.getElementById('bb-custom-host');
+    if (inp) inp.value = 'vps-' + rnd + '.' + defHostBase;
+  });
+
+  // Quick-pick existing domain pills
+  document.querySelectorAll('.bb-pick-existing').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const inp = document.getElementById('bb-existing-dom');
+      if (inp) inp.value = btn.dataset.dom || '';
+    });
+  });
+
+  // Domain Availability Check
+  document.getElementById('bb-dom-check-btn')?.addEventListener('click', () => {
+    const sld = (document.getElementById('bb-dom-sld')?.value || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+    const tld = document.getElementById('bb-dom-tld')?.value || '.com';
+    const msg = document.getElementById('bb-dom-check-msg');
+    if (!sld) {
+      msg.className = 'small mt-2 text-danger';
+      msg.textContent = 'Please enter a domain name first.';
+      return;
+    }
+    msg.className = 'small mt-2 text-secondary';
+    msg.textContent = 'Checking ' + sld + tld + '...';
+    fetch('<?= e(app_url('cart/domain-check')) ?>?domain=' + encodeURIComponent(sld + tld))
+      .then(r => r.json())
+      .then(d => {
+        msg.className = 'small mt-2 ' + (d.ok && d.available ? 'text-success fw-medium' : 'text-warning');
+        msg.textContent = d.message || '';
+      });
+  });
+
+  function isFreeDomainEligible(cycleName, tld) {
+    if (!freeCfg || !freeCfg.mode) return false;
+    const terms = Array.isArray(freeCfg.terms) ? freeCfg.terms : [];
+    const tlds  = Array.isArray(freeCfg.tlds) ? freeCfg.tlds : [];
+    const termOk = terms.length === 0 || terms.includes(cycleName);
+    const tldOk  = tlds.length === 0 || tlds.includes((tld || '').toLowerCase());
+    return termOk && tldOk;
+  }
 
   function calc() {
     const cycleSel = document.getElementById('bb-cycle');
     const opt = cycleSel.options[cycleSel.selectedIndex];
     const base = parseFloat(opt.dataset.price || '0');
     const mult = parseInt(opt.dataset.mult || '1', 10);
-
-    const cycleColMap = {
-      'Monthly': 'monthly',
-      'Quarterly': 'quarterly',
-      'Semi-Annually': 'semiannually',
-      'Annually': 'annually',
-      'Biennially': 'biennially',
-      'Triennially': 'triennially',
-      'One Time': 'monthly'
-    };
+    const cycleColMap = { 'Monthly':'monthly', 'Quarterly':'quarterly', 'Semi-Annually':'semiannually', 'Annually':'annually', 'Biennially':'biennially', 'Triennially':'triennially', 'One Time':'monthly' };
     const cycleKey = cycleColMap[opt.value] || 'monthly';
 
     let extras = 0;
-    document.querySelectorAll('.bb-opt-input:checked').forEach(el => {
-      extras += parseFloat(el.dataset.price || '0') * mult;
-    });
-    document.querySelectorAll('.bb-opt-qty').forEach(el => {
-      const q = Math.max(0, parseInt(el.value || '0', 10));
-      extras += parseFloat(el.dataset.price || '0') * q * mult;
-    });
+    document.querySelectorAll('.bb-opt-input:checked').forEach(el => { extras += parseFloat(el.dataset.price || '0') * mult; });
+    document.querySelectorAll('.bb-opt-qty').forEach(el => { extras += parseFloat(el.dataset.price || '0') * Math.max(0, parseInt(el.value || '0', 10)) * mult; });
     document.querySelectorAll('.bb-opt-select').forEach(el => {
       if (el.dataset.hasSubs === '1') {
         const selOpt = el.options[el.selectedIndex];
-        if (selOpt && el.value !== '0') {
-          extras += parseFloat(selOpt.dataset[cycleKey] || selOpt.dataset.monthly || '0');
-        }
+        if (selOpt && el.value !== '0') extras += parseFloat(selOpt.dataset[cycleKey] || selOpt.dataset.monthly || '0');
       } else {
-        const q = Math.max(0, parseInt(el.value || '0', 10));
-        extras += parseFloat(el.dataset.price || '0') * q * mult;
+        extras += parseFloat(el.dataset.price || '0') * Math.max(0, parseInt(el.value || '0', 10)) * mult;
       }
     });
-    document.querySelectorAll('.bb-addon-check:checked').forEach(el => {
-      extras += parseFloat(el.dataset.price || '0') * curRate;
-    });
+    document.querySelectorAll('.bb-addon-check:checked').forEach(el => { extras += parseFloat(el.dataset.price || '0') * curRate; });
+
+    // Bundled Domain Calculation
+    let domCharge = 0;
+    const mode = modeInp.value;
+    const domRow = document.getElementById('sum-dom-row');
+    const domLbl = document.getElementById('sum-dom-label');
+    const domVal = document.getElementById('sum-dom-val');
+    if (mode === 'register' || mode === 'transfer') {
+      const tldSel = document.getElementById('bb-dom-tld');
+      const tldOpt = tldSel?.options[tldSel.selectedIndex];
+      const tldStr = tldSel?.value || '.com';
+      const rawDom = parseFloat(tldOpt?.dataset[mode === 'transfer' ? 'trn' : 'reg'] || '12.99');
+      const freeOk = isFreeDomainEligible(opt.value, tldStr);
+      domCharge = freeOk ? 0 : rawDom;
+      domRow.classList.remove('d-none');
+      domLbl.textContent = 'Domain ' + (mode === 'transfer' ? 'Transfer' : 'Registration') + ' (' + tldStr + ')';
+      domVal.innerHTML = freeOk ? '<span class="badge bg-success">FREE</span>' : fmtCur(domCharge);
+    } else {
+      domRow.classList.add('d-none');
+    }
 
     let discount = 0;
     let effSetupFee = setupFee;
     if (activePromo) {
-      if (activePromo.type === 'Percentage') {
-        discount = +(base * (activePromo.value / 100)).toFixed(2);
-      } else if (activePromo.type === 'Fixed Amount') {
-        discount = Math.min(base, +(activePromo.value * curRate).toFixed(2));
-      } else if (activePromo.type === 'Free Setup') {
-        effSetupFee = 0;
-      }
+      if (activePromo.type === 'Percentage') discount = +(base * (activePromo.value / 100)).toFixed(2);
+      else if (activePromo.type === 'Fixed Amount') discount = Math.min(base, +(activePromo.value * curRate).toFixed(2));
+      else if (activePromo.type === 'Free Setup') effSetupFee = 0;
     }
 
-    const subtotal = Math.max(0, base - discount) + effSetupFee + extras;
+    const subtotal = Math.max(0, base - discount) + effSetupFee + extras + domCharge;
     const tax = taxRate > 0 ? +(subtotal * (taxRate / 100)).toFixed(2) : 0;
     const total = +(subtotal + tax).toFixed(2);
 
@@ -306,8 +516,7 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
     const code = (document.getElementById('bb-promo-input').value || '').trim();
     const msgEl = document.getElementById('bb-promo-msg');
     const cycleSel = document.getElementById('bb-cycle');
-    const cycleVal = cycleSel ? cycleSel.value : '';
-    fetch('<?= e(app_url('cart/promo-check')) ?>?code=' + encodeURIComponent(code) + '&pid=<?= (int) $product['id'] ?>&cycle=' + encodeURIComponent(cycleVal))
+    fetch('<?= e(app_url('cart/promo-check')) ?>?code=' + encodeURIComponent(code) + '&pid=<?= (int) $product['id'] ?>&cycle=' + encodeURIComponent(cycleSel ? cycleSel.value : ''))
       .then(r => r.json())
       .then(d => {
         activePromo = d.ok ? d : null;
@@ -318,6 +527,7 @@ $taxName = (string) ($taxRule['name'] ?? 'Tax');
   });
 
   document.getElementById('bb-cycle')?.addEventListener('change', calc);
+  document.getElementById('bb-dom-tld')?.addEventListener('change', calc);
   document.querySelectorAll('.bb-opt-input, .bb-opt-qty, .bb-opt-select, .bb-addon-check').forEach(el => {
     el.addEventListener('change', calc);
     el.addEventListener('input', calc);
