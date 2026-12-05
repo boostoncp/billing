@@ -8,17 +8,19 @@ use App\Core\Cache;
 use App\Core\Crypto;
 use App\Core\Database;
 use App\Core\Settings;
+use App\Services\GatewayConfig;
 use App\Services\WhmcsCrypto;
 use PDO;
 
 /**
- * Multi-Step Chunked WHMCS -> Booston Billing Migration Wizard Engine.
- * Supports selective module import, idempotent ID mapping, live/offline credential decryption,
- * and batched AJAX execution to prevent timeouts on large WHMCS installations.
+ * V2 Ultra-Safe Guided WHMCS -> Booston Billing Migration Engine.
+ * Features keyset cursor micro-batching, hard 7.5s per-request PHP time budget (zero 502/504 timeouts),
+ * granular status & individual client/server/product filters, live credential decryption, and ID mapping.
  */
 final class MigratorController
 {
     private const SESSION_CFG_KEY = '_booston_migrator_cfg';
+    private const TIME_BUDGET_SEC = 7.5;
 
     public function index(): void
     {
@@ -72,11 +74,69 @@ final class MigratorController
                     return 0;
                 }
             };
+            $groupCounts = static function (string $sql) use ($src): array {
+                $out = [];
+                try {
+                    foreach ($src->query($sql) as $r) {
+                        $k = trim((string) ($r['k'] ?? ''));
+                        if ($k !== '') {
+                            $out[$k] = ($out[$k] ?? 0) + (int) ($r['c'] ?? 0);
+                        }
+                    }
+                } catch (\Throwable) {
+                }
+                return $out;
+            };
 
-            $hasUsersTbl = $count("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tblusers'") > 0;
+            $hasUsersTbl   = $count("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tblusers'") > 0;
             $hasCustomVals = $count("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tblcustomfieldsvalues'") > 0;
 
+            $clientBk  = $groupCounts('SELECT status AS k, COUNT(*) AS c FROM tblclients GROUP BY status');
+            $serviceBk = $groupCounts('SELECT domainstatus AS k, COUNT(*) AS c FROM tblhosting GROUP BY domainstatus');
+            $domainBk  = $groupCounts('SELECT status AS k, COUNT(*) AS c FROM tbldomains GROUP BY status');
+            $invoiceBk = $groupCounts('SELECT status AS k, COUNT(*) AS c FROM tblinvoices GROUP BY status');
+            $ticketBk  = $groupCounts('SELECT status AS k, COUNT(*) AS c FROM tbltickets GROUP BY status');
+
+            $serversList = [];
+            try {
+                foreach ($src->query('SELECT id, name, hostname, ipaddress, type, disabled FROM tblservers ORDER BY id ASC') as $sv) {
+                    $serversList[] = [
+                        'id'       => (int) $sv['id'],
+                        'name'     => (string) $sv['name'],
+                        'host'     => (string) ($sv['hostname'] ?: $sv['ipaddress']),
+                        'type'     => (string) $sv['type'],
+                        'disabled' => !empty($sv['disabled']),
+                    ];
+                }
+            } catch (\Throwable) {
+            }
+
+            $pgList = [];
+            try {
+                foreach ($src->query('SELECT pg.id, pg.name, (SELECT COUNT(*) FROM tblproducts p WHERE p.gid = pg.id) AS cnt FROM tblproductgroups pg ORDER BY pg.`order` ASC, pg.id ASC') as $pg) {
+                    $pgList[] = [
+                        'id'    => (int) $pg['id'],
+                        'name'  => (string) $pg['name'],
+                        'count' => (int) $pg['cnt'],
+                    ];
+                }
+            } catch (\Throwable) {
+            }
+
+            $gwCount = 0;
+            try {
+                $gwCount = (int) $src->query("SELECT COUNT(DISTINCT gateway) FROM tblpaymentgateways WHERE gateway != ''")->fetchColumn();
+            } catch (\Throwable) {
+            }
+
             $modules = [
+                [
+                    'key'     => 'configuration_gateways',
+                    'label'   => 'General Configuration & Payment Gateways',
+                    'desc'    => 'tblconfiguration (company, email, invoice/tax rules, nameservers) & tblpaymentgateways',
+                    'total'   => $count('SELECT COUNT(*) FROM tblconfiguration') + $gwCount,
+                    'chunked' => false,
+                ],
                 [
                     'key'     => 'currencies_tax',
                     'label'   => 'Currencies & Tax Rules',
@@ -87,14 +147,14 @@ final class MigratorController
                 [
                     'key'     => 'client_groups_fields',
                     'label'   => 'Client Groups & Custom Client Fields',
-                    'desc'    => 'tblclientgroups, tblcustomfields',
+                    'desc'    => 'tblclientgroups, tblcustomfields (client)',
                     'total'   => $count('SELECT COUNT(*) FROM tblclientgroups') + $count("SELECT COUNT(*) FROM tblcustomfields WHERE type = 'client'"),
                     'chunked' => false,
                 ],
                 [
                     'key'     => 'clients',
-                    'label'   => 'Clients, Users, Login Passwords & Contacts',
-                    'desc'    => ($hasUsersTbl ? 'tblclients + tblusers (bcrypt passwords)' : 'tblclients') . ' + tblcontacts',
+                    'label'   => 'Clients, Users Login Passwords & Contacts',
+                    'desc'    => ($hasUsersTbl ? 'tblclients + tblusers (bcrypt)' : 'tblclients') . ' + tblcontacts [Filterable by Status/IDs]',
                     'total'   => $count('SELECT COUNT(*) FROM tblclients'),
                     'chunked' => true,
                 ],
@@ -107,7 +167,7 @@ final class MigratorController
                 ],
                 [
                     'key'     => 'products',
-                    'label'   => 'Product Groups, Products, Custom Fields & Pricing',
+                    'label'   => 'Product Groups, Products, Custom Fields & 6-Cycle Pricing',
                     'desc'    => 'tblproductgroups, tblproducts, tblpricing, tblcustomfields (product)',
                     'total'   => $count('SELECT COUNT(*) FROM tblproducts') + $count("SELECT COUNT(*) FROM tblcustomfields WHERE type = 'product'"),
                     'chunked' => false,
@@ -127,37 +187,51 @@ final class MigratorController
                     'chunked' => false,
                 ],
                 [
-                    'key'     => 'orders_services',
-                    'label'   => 'Orders, Hosting Services (Decrypted Passwords) & Config/Addons',
-                    'desc'    => 'tblorders, tblhosting, tblhostingconfigoptions, tblhostingaddons',
+                    'key'     => 'orders',
+                    'label'   => 'Orders History',
+                    'desc'    => 'tblorders (mapped to imported clients)',
+                    'total'   => $count('SELECT COUNT(*) FROM tblorders'),
+                    'chunked' => true,
+                ],
+                [
+                    'key'     => 'services',
+                    'label'   => 'Hosting Services (Decrypted Passwords), Configs & Addons',
+                    'desc'    => 'tblhosting, tblhostingconfigoptions, tblhostingaddons [Filterable by Status]',
                     'total'   => $count('SELECT COUNT(*) FROM tblhosting'),
                     'chunked' => true,
                 ],
                 [
                     'key'     => 'domains',
                     'label'   => 'Domain Registrations',
-                    'desc'    => 'tbldomains',
+                    'desc'    => 'tbldomains [Filterable by Status]',
                     'total'   => $count('SELECT COUNT(*) FROM tbldomains'),
                     'chunked' => true,
                 ],
                 [
                     'key'     => 'invoices_tx',
                     'label'   => 'Invoices, Line Items, Transactions & Billable Items',
-                    'desc'    => 'tblinvoices, tblinvoiceitems, tblaccounts, tblbillableitems',
+                    'desc'    => 'tblinvoices, tblinvoiceitems, tblaccounts, tblbillableitems [Filterable by Status]',
                     'total'   => $count('SELECT COUNT(*) FROM tblinvoices'),
                     'chunked' => true,
                 ],
                 [
                     'key'     => 'quotes_affiliates',
-                    'label'   => 'Quotes, Affiliates, Cancellations & Custom Field Values',
-                    'desc'    => 'tblquotes, tblaffiliates, tblcancelrequests' . ($hasCustomVals ? ', tblcustomfieldsvalues' : ''),
-                    'total'   => $count('SELECT COUNT(*) FROM tblquotes') + $count('SELECT COUNT(*) FROM tblaffiliates') + $count('SELECT COUNT(*) FROM tblcancelrequests') + ($hasCustomVals ? $count('SELECT COUNT(*) FROM tblcustomfieldsvalues') : 0),
+                    'label'   => 'Quotes, Affiliates & Cancellation Requests',
+                    'desc'    => 'tblquotes, tblaffiliates, tblcancelrequests',
+                    'total'   => $count('SELECT COUNT(*) FROM tblquotes') + $count('SELECT COUNT(*) FROM tblaffiliates') + $count('SELECT COUNT(*) FROM tblcancelrequests'),
                     'chunked' => false,
                 ],
                 [
+                    'key'     => 'custom_field_values',
+                    'label'   => 'Custom Field Values (Client & Service Fields)',
+                    'desc'    => 'tblcustomfieldsvalues',
+                    'total'   => $hasCustomVals ? $count('SELECT COUNT(*) FROM tblcustomfieldsvalues') : 0,
+                    'chunked' => true,
+                ],
+                [
                     'key'     => 'support',
-                    'label'   => 'Support Departments, Spam, Escalations, Tickets & Replies',
-                    'desc'    => 'tblticketdepartments, tblticketspamfilters, tblticketescalations, tbltickets, tblticketreplies',
+                    'label'   => 'Support Departments, Escalations, Spam, Tickets & Replies',
+                    'desc'    => 'tblticketdepartments, tblticketescalations, tbltickets, tblticketreplies [Filterable]',
                     'total'   => $count('SELECT COUNT(*) FROM tbltickets'),
                     'chunked' => true,
                 ],
@@ -170,8 +244,9 @@ final class MigratorController
                 ],
             ];
 
-            // Verify credential decryption capability safely against 1 sample row
-            $cryptoStatus = 'No Live API or cc_encryption_hash provided — service/server passwords will require manual update.';
+            // Verify decryption capability on 1 real cipher row
+            $cryptoStatus = 'No Live API or cc_encryption_hash provided — service/server passwords will need manual reset.';
+            $cryptoFast = true;
             $sampleCipher = '';
             try {
                 $sampleCipher = (string) ($src->query("SELECT password FROM tblhosting WHERE password != '' LIMIT 1")->fetchColumn() ?: '');
@@ -185,16 +260,18 @@ final class MigratorController
                 if ($cfg['api_url'] !== '' && $cfg['api_identifier'] !== '' && $cfg['api_secret'] !== '') {
                     $apiDec = WhmcsCrypto::decryptViaApi($cfg['api_url'], $cfg['api_identifier'], $cfg['api_secret'], $sampleCipher);
                     if ($apiDec !== null && $apiDec !== '') {
-                        $cryptoStatus = 'Live WHMCS DecryptPassword API verified! All service & server passwords will decrypt cleanly.';
+                        $cryptoStatus = 'Live WHMCS DecryptPassword API verified! Micro-batching enabled (7.5s time budget) to prevent 504 timeouts.';
+                        $cryptoFast = false;
                     } else {
-                        $cryptoStatus = 'Live WHMCS API failed on sample cipher — check API credentials or IP whitelist.';
+                        $cryptoStatus = 'Live WHMCS API failed on sample cipher — check API URL/credentials/IP whitelist.';
                     }
                 } elseif ($cfg['cc_hash'] !== '') {
                     $offDec = WhmcsCrypto::decryptOffline($sampleCipher, $cfg['cc_hash']);
                     if ($offDec !== null && $offDec !== '') {
-                        $cryptoStatus = 'Offline cc_encryption_hash decryption verified!';
+                        $cryptoStatus = 'Offline cc_encryption_hash verified! Fast local decryption ready.';
+                        $cryptoFast = true;
                     } else {
-                        $cryptoStatus = 'Offline cc_encryption_hash could not verify WHMCS 8.x cipher; recommend enabling Live WHMCS DecryptPassword API for 100% accuracy.';
+                        $cryptoStatus = 'Offline cc_encryption_hash could not decode WHMCS 8.x cipher; Live WHMCS DecryptPassword API is recommended.';
                     }
                 }
             } else {
@@ -204,14 +281,93 @@ final class MigratorController
             $whmcsVer = (string) ($src->query("SELECT value FROM tblconfiguration WHERE setting = 'Version' LIMIT 1")->fetchColumn() ?: 'Unknown');
 
             json_response([
-                'ok'            => true,
-                'whmcs_version' => $whmcsVer,
-                'has_tblusers'  => $hasUsersTbl,
-                'crypto_status' => $cryptoStatus,
-                'modules'       => $modules,
+                'ok'             => true,
+                'whmcs_version'  => $whmcsVer,
+                'has_tblusers'   => $hasUsersTbl,
+                'crypto_status'  => $cryptoStatus,
+                'crypto_fast'    => $cryptoFast,
+                'breakdowns'     => [
+                    'clients'        => $clientBk,
+                    'services'       => $serviceBk,
+                    'domains'        => $domainBk,
+                    'invoices'       => $invoiceBk,
+                    'tickets'        => $ticketBk,
+                    'servers'        => $serversList,
+                    'product_groups' => $pgList,
+                ],
+                'modules'        => $modules,
             ]);
         } catch (\Throwable $ex) {
             json_response(['ok' => false, 'message' => 'Connection failed: ' . $ex->getMessage()]);
+        }
+    }
+
+    public function previewClients(): void
+    {
+        Auth::requireAdmin();
+        $cfg = $_SESSION[self::SESSION_CFG_KEY] ?? null;
+        if (!is_array($cfg) || empty($cfg['database'])) {
+            json_response(['ok' => false, 'message' => 'Session expired. Please test connection again in Step 1.']);
+        }
+
+        $page     = max(1, (int) ($_POST['page'] ?? 1));
+        $limit    = 25;
+        $offset   = ($page - 1) * $limit;
+        $q        = trim((string) ($_POST['q'] ?? ''));
+        $rawSt    = array_filter(array_map('trim', explode(',', (string) ($_POST['statuses'] ?? 'Active,Inactive,Closed'))));
+        $statuses = array_values(array_intersect($rawSt, ['Active', 'Inactive', 'Closed']));
+
+        try {
+            $src = $this->connectSource($cfg);
+            $where = [];
+            $params = [];
+            if (!empty($statuses)) {
+                $where[] = $this->buildInClause('c.status', $statuses, $params, 'st');
+            } else {
+                $where[] = '1 = 0';
+            }
+            if ($q !== '') {
+                $where[] = "(CONCAT_WS(' ', c.firstname, c.lastname) LIKE :q OR c.email LIKE :q OR c.companyname LIKE :q OR CAST(c.id AS CHAR) = :qexact)";
+                $params['q'] = '%' . $q . '%';
+                $params['qexact'] = $q;
+            }
+            $whereSql = implode(' AND ', $where);
+
+            $cntStmt = $src->prepare("SELECT COUNT(*) FROM tblclients c WHERE {$whereSql}");
+            $cntStmt->execute($params);
+            $total = (int) $cntStmt->fetchColumn();
+
+            $sql = "SELECT c.id, c.firstname, c.lastname, c.companyname, c.email, c.status,
+                           (SELECT COUNT(*) FROM tblhosting h WHERE h.userid = c.id AND h.domainstatus = 'Active') AS active_services,
+                           (SELECT COUNT(*) FROM tblinvoices i WHERE i.userid = c.id) AS total_invoices
+                    FROM tblclients c
+                    WHERE {$whereSql}
+                    ORDER BY c.id DESC
+                    LIMIT {$limit} OFFSET {$offset}";
+            $stmt = $src->prepare($sql);
+            $stmt->execute($params);
+            $items = [];
+            foreach ($stmt->fetchAll() as $r) {
+                $items[] = [
+                    'id'              => (int) $r['id'],
+                    'name'            => trim($r['firstname'] . ' ' . $r['lastname']),
+                    'company'         => (string) $r['companyname'],
+                    'email'           => (string) $r['email'],
+                    'status'          => (string) $r['status'],
+                    'active_services' => (int) $r['active_services'],
+                    'total_invoices'  => (int) $r['total_invoices'],
+                ];
+            }
+
+            json_response([
+                'ok'    => true,
+                'items' => $items,
+                'total' => $total,
+                'page'  => $page,
+                'pages' => max(1, (int) ceil($total / $limit)),
+            ]);
+        } catch (\Throwable $ex) {
+            json_response(['ok' => false, 'message' => $ex->getMessage()]);
         }
     }
 
@@ -225,35 +381,53 @@ final class MigratorController
 
         $step    = trim((string) ($_POST['step'] ?? ''));
         $offset  = max(0, (int) ($_POST['offset'] ?? 0));
-        $limit   = max(25, min(300, (int) ($_POST['limit'] ?? 100)));
+        $cursor  = max(0, (int) ($_POST['cursor'] ?? 0));
+        $limit   = max(5, min(100, (int) ($_POST['limit'] ?? 15)));
         $dupMode = ($_POST['dup_mode'] ?? 'skip') === 'update' ? 'update' : 'skip';
+        $filters = $this->parseFilters((string) ($_POST['filters'] ?? '{}'));
+
+        $startedAt = microtime(true);
 
         try {
             $src = $this->connectSource($cfg);
-            @set_time_limit(60);
+            @set_time_limit(45);
 
             $res = match ($step) {
-                'currencies_tax'       => $this->stepCurrenciesTax($src),
-                'client_groups_fields' => $this->stepClientGroupsFields($src),
-                'clients'              => $this->stepClients($src, $offset, $limit, $dupMode),
-                'servers'              => $this->stepServers($src, $cfg),
-                'products'             => $this->stepProducts($src),
-                'config_options'       => $this->stepConfigOptions($src),
-                'addons_promos_tlds'   => $this->stepAddonsPromosTlds($src),
-                'orders_services'      => $this->stepOrdersServices($src, $cfg, $offset, $limit, $dupMode),
-                'domains'              => $this->stepDomains($src, $offset, $limit, $dupMode),
-                'invoices_tx'          => $this->stepInvoicesTx($src, $offset, $limit, $dupMode),
-                'quotes_affiliates'    => $this->stepQuotesAffiliates($src),
-                'support'              => $this->stepSupport($src, $cfg, $offset, $limit),
-                'content_templates'    => $this->stepContentTemplates($src),
-                default                => ['done' => true, 'processed' => 0, 'inserted' => 0, 'updated' => 0, 'skipped' => 0, 'decrypted' => 0, 'logs' => ['Unknown step skipped.']],
+                'configuration_gateways' => $this->stepConfigurationGateways($src, $dupMode),
+                'currencies_tax'         => $this->stepCurrenciesTax($src),
+                'client_groups_fields'   => $this->stepClientGroupsFields($src),
+                'clients'                => $this->stepClients($src, $cursor, $limit, $dupMode, $filters, $startedAt),
+                'servers'                => $this->stepServers($src, $cfg, $filters),
+                'products'               => $this->stepProducts($src, $filters),
+                'config_options'         => $this->stepConfigOptions($src),
+                'addons_promos_tlds'     => $this->stepAddonsPromosTlds($src),
+                'orders'                 => $this->stepOrders($src, $cursor, $limit, $startedAt),
+                'services'               => $this->stepServices($src, $cfg, $cursor, $limit, $dupMode, $filters, $startedAt),
+                'domains'                => $this->stepDomains($src, $cursor, $limit, $dupMode, $filters, $startedAt),
+                'invoices_tx'            => $this->stepInvoicesTx($src, $cursor, $limit, $filters, $startedAt),
+                'quotes_affiliates'      => $this->stepQuotesAffiliates($src),
+                'custom_field_values'    => $this->stepCustomFieldValues($src, $cursor, $limit, $startedAt),
+                'support'                => $this->stepSupport($src, $cfg, $cursor, $limit, $filters, $startedAt),
+                'content_templates'      => $this->stepContentTemplates($src),
+                default                  => ['done' => true, 'processed' => 0, 'inserted' => 0, 'updated' => 0, 'skipped' => 0, 'decrypted' => 0, 'nextCursor' => $cursor, 'currentItem' => '', 'logs' => ['Unknown step skipped.']],
             };
+
+            $advanced = (int) ($res['processed'] ?? 0);
+            if (!isset($res['nextOffset'])) {
+                $res['nextOffset'] = $offset + $advanced;
+            }
+            if (!isset($res['nextCursor'])) {
+                $res['nextCursor'] = $cursor;
+            }
+            if (!isset($res['currentItem'])) {
+                $res['currentItem'] = '';
+            }
 
             Cache::forget('admin:dashboard:stats');
             Cache::forget('admin:dashboard:charts');
             Cache::forget('system:currencies:all');
 
-            json_response(array_merge(['ok' => true, 'step' => $step, 'nextOffset' => $offset + $limit], $res));
+            json_response(array_merge(['ok' => true, 'step' => $step], $res));
         } catch (\Throwable $ex) {
             json_response(['ok' => false, 'step' => $step, 'message' => $ex->getMessage()]);
         }
@@ -268,9 +442,56 @@ final class MigratorController
             [
                 PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                PDO::ATTR_TIMEOUT            => 10,
+                PDO::ATTR_TIMEOUT            => 8,
             ]
         );
+    }
+
+    private function parseFilters(string $rawJson): array
+    {
+        $j = json_decode($rawJson, true);
+        if (!is_array($j)) {
+            $j = [];
+        }
+        $cleanIds = static fn($arr): array => is_array($arr)
+            ? array_values(array_unique(array_filter(array_map('intval', $arr), static fn($v) => $v > 0)))
+            : [];
+
+        $cStatuses = array_values(array_intersect((array) ($j['client_statuses'] ?? ['Active', 'Inactive', 'Closed']), ['Active', 'Inactive', 'Closed']));
+        $sStatuses = array_values(array_intersect((array) ($j['service_statuses'] ?? ['Pending', 'Active', 'Suspended', 'Terminated', 'Cancelled', 'Fraud', 'Completed']), ['Pending', 'Active', 'Suspended', 'Terminated', 'Cancelled', 'Fraud', 'Completed']));
+        $dStatuses = array_values(array_intersect((array) ($j['domain_statuses'] ?? ['Pending', 'Active', 'Expired', 'Transferred Away', 'Cancelled', 'Fraud', 'Grace', 'Redemption']), ['Pending', 'Active', 'Expired', 'Transferred Away', 'Cancelled', 'Fraud', 'Grace', 'Redemption']));
+        $iStatuses = array_values(array_intersect((array) ($j['invoice_statuses'] ?? ['Draft', 'Unpaid', 'Paid', 'Overdue', 'Cancelled', 'Refunded', 'Collections']), ['Draft', 'Unpaid', 'Paid', 'Overdue', 'Cancelled', 'Refunded', 'Collections']));
+
+        return [
+            'client_statuses' => $cStatuses,
+            'client_mode'     => in_array(($j['client_mode'] ?? 'all'), ['all', 'include', 'exclude'], true) ? $j['client_mode'] : 'all',
+            'client_ids'      => $cleanIds($j['client_ids'] ?? []),
+            'server_ids'      => $cleanIds($j['server_ids'] ?? []),
+            'pg_ids'          => $cleanIds($j['pg_ids'] ?? []),
+            'service_statuses'=> $sStatuses,
+            'domain_statuses' => $dStatuses,
+            'invoice_statuses'=> $iStatuses,
+            'ticket_mode'     => ($j['ticket_mode'] ?? 'all') === 'open' ? 'open' : 'all',
+        ];
+    }
+
+    private function buildInClause(string $col, array $vals, array &$params, string $prefix, bool $isInt = false): string
+    {
+        if (empty($vals)) {
+            return '1 = 0';
+        }
+        $ph = [];
+        foreach (array_values($vals) as $i => $v) {
+            $key = $prefix . '_' . $i;
+            $ph[] = ':' . $key;
+            $params[$key] = $isInt ? (int) $v : (string) $v;
+        }
+        return $col . ' IN (' . implode(',', $ph) . ')';
+    }
+
+    private function budgetExceeded(float $startedAt, int $doneCount): bool
+    {
+        return $doneCount > 0 && (microtime(true) - $startedAt) >= self::TIME_BUDGET_SEC;
     }
 
     private function mapId(string $srcTable, int $srcId): int
@@ -306,6 +527,102 @@ final class MigratorController
         return substr($v, 0, 19);
     }
 
+    private function stepConfigurationGateways(PDO $src, string $dupMode): array
+    {
+        $ins = 0; $upd = 0; $sk = 0; $logs = [];
+        $whmcsCfg = [];
+        try {
+            foreach ($src->query('SELECT setting, value FROM tblconfiguration') as $row) {
+                $whmcsCfg[(string) $row['setting']] = (string) $row['value'];
+            }
+        } catch (\Throwable) {
+        }
+
+        $textMap = [
+            'CompanyName'                    => 'company_name',
+            'Email'                          => 'system_email',
+            'Domain'                         => 'domain',
+            'InvoicePayTo'                   => 'pay_to_text',
+            'NumRecordstoDisplay'            => 'records_per_page',
+            'DefaultCountry'                 => 'default_country',
+            'DefaultLanguage'                => 'default_language',
+            'DateFormat'                     => 'date_format',
+            'ClientDateFormat'               => 'client_date_format',
+            'DefaultNameserver1'             => 'default_ns1',
+            'DefaultNameserver2'             => 'default_ns2',
+            'DefaultNameserver3'             => 'default_ns3',
+            'DefaultNameserver4'             => 'default_ns4',
+            'Signature'                      => 'mail_signature',
+            'TicketMask'                     => 'support_ticket_mask',
+            'TicketAllowedFileTypes'         => 'ticket_allowed_extensions',
+            'InvoiceDueDays'                 => 'invoice_due_days',
+            'CreateInvoiceDaysBefore'        => 'cron_invoice_days',
+            'InvoiceStartNum'                => 'invoice_start_number',
+            'SequentialInvoiceNumberFormat'  => 'sequential_paid_format',
+            'SequentialInvoiceNumberValue'   => 'sequential_paid_next',
+            'LateFeeType'                    => 'late_fee_type',
+            'LateFeeAmount'                  => 'late_fee_amount',
+            'AddLateFeeDays'                 => 'late_fee_days',
+            'AffiliateCommissionPercentage'  => 'affiliate_commission_pct',
+            'AffiliateBonusDeposit'          => 'affiliate_bonus_deposit',
+            'AffiliateMinimumPayment'        => 'affiliate_min_payout',
+        ];
+        foreach ($textMap as $wKey => $bKey) {
+            if (!isset($whmcsCfg[$wKey]) || trim($whmcsCfg[$wKey]) === '') {
+                continue;
+            }
+            $cur = Settings::get($bKey, '');
+            if ($dupMode === 'skip' && $cur !== '' && !in_array($cur, ['Booston Billing', 'Address goes here...'], true)) {
+                $sk++;
+                continue;
+            }
+            Settings::set($bKey, trim($whmcsCfg[$wKey]));
+            $cur === '' ? $ins++ : $upd++;
+        }
+
+        $boolMap = [
+            'EnableTOSAccept'      => 'enable_tos',
+            'TaxEnabled'           => 'enable_invoice_tax',
+            'AffiliateEnabled'     => 'affiliate_enabled',
+            'ContinuousInvoiceGen' => 'continuous_invoice_gen',
+        ];
+        foreach ($boolMap as $wKey => $bKey) {
+            if (isset($whmcsCfg[$wKey])) {
+                Settings::set($bKey, in_array(strtolower($whmcsCfg[$wKey]), ['on', '1', 'true'], true) ? '1' : '0');
+                $upd++;
+            }
+        }
+        $logs[] = "Synced core WHMCS configuration settings ({$ins} new, {$upd} updated).";
+
+        try {
+            $byGw = [];
+            foreach ($src->query("SELECT gateway, setting, value FROM tblpaymentgateways WHERE gateway != '' ORDER BY id ASC") as $pg) {
+                $gw = strtolower(preg_replace('/[^a-z0-9_]/i', '', (string) $pg['gateway']));
+                if ($gw === '') continue;
+                $byGw[$gw][(string) $pg['setting']] = (string) $pg['value'];
+            }
+            foreach ($byGw as $gw => $fields) {
+                $active = (($fields['visible'] ?? '') === 'on' || ($fields['visible'] ?? '') === '1') ? '1' : '0';
+                $saveFields = ['active' => $active];
+                foreach ($fields as $fk => $fv) {
+                    if ($fk === 'visible' || $fk === 'type') continue;
+                    $cleanKey = strtolower(preg_replace('/[^a-z0-9_]/i', '_', (string) $fk));
+                    if ($cleanKey === 'name') $cleanKey = 'display_name';
+                    if ($cleanKey !== '' && $fv !== '') {
+                        $saveFields[$cleanKey] = $fv;
+                    }
+                }
+                GatewayConfig::saveAll($gw, $saveFields);
+                $ins++;
+                $logs[] = "Gateway synced: {$gw} (" . ($active === '1' ? 'Active' : 'Inactive') . ").";
+            }
+        } catch (\Throwable $e) {
+            $logs[] = 'Payment gateway sync warning: ' . $e->getMessage();
+        }
+
+        return ['done' => true, 'processed' => $ins + $upd + $sk, 'inserted' => $ins, 'updated' => $upd, 'skipped' => $sk, 'decrypted' => 0, 'currentItem' => 'Configuration & Gateways', 'logs' => $logs];
+    }
+
     private function stepCurrenciesTax(PDO $src): array
     {
         $ins = 0; $sk = 0; $logs = [];
@@ -335,8 +652,8 @@ final class MigratorController
             );
             $ins++;
         }
-        $logs[] = "Currencies & Tax synced ({$ins} added, {$sk} mapped/skipped).";
-        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'logs' => $logs];
+        $logs[] = "Currencies & Tax synced ({$ins} added, {$sk} mapped).";
+        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'currentItem' => 'Currencies & Tax Rules', 'logs' => $logs];
     }
 
     private function stepClientGroupsFields(PDO $src): array
@@ -372,14 +689,26 @@ final class MigratorController
                 $ins++;
             }
         }
-        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'logs' => ["Client groups & custom fields synced ({$ins} added)."]];
+        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'currentItem' => 'Client Groups & Custom Fields', 'logs' => ["Client groups & custom fields synced ({$ins} added)."]];
     }
 
-    private function stepClients(PDO $src, int $offset, int $limit, string $dupMode): array
+    private function stepClients(PDO $src, int $cursor, int $limit, string $dupMode, array $filters, float $startedAt): array
     {
         $hasUsers = (int) $src->query("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tblusers'")->fetchColumn() > 0;
-        $rows = $src->query("SELECT * FROM tblclients ORDER BY id ASC LIMIT {$limit} OFFSET {$offset}")->fetchAll();
-        $ins = 0; $upd = 0; $sk = 0; $logs = [];
+        $params = ['cur' => $cursor];
+        $where = ['id > :cur', $this->buildInClause('status', $filters['client_statuses'], $params, 'cs')];
+        if ($filters['client_mode'] === 'include') {
+            $where[] = $this->buildInClause('id', $filters['client_ids'], $params, 'ci', true);
+        } elseif ($filters['client_mode'] === 'exclude' && !empty($filters['client_ids'])) {
+            $where[] = 'NOT (' . $this->buildInClause('id', $filters['client_ids'], $params, 'ce', true) . ')';
+        }
+
+        $stmt = $src->prepare('SELECT * FROM tblclients WHERE ' . implode(' AND ', $where) . " ORDER BY id ASC LIMIT {$limit}");
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+
+        $ins = 0; $upd = 0; $sk = 0; $adv = 0; $lastId = $cursor; $budgetCut = false;
+        $logs = []; $currentItem = '';
 
         $pwStmt = $hasUsers
             ? $src->prepare("SELECT u.password FROM tblusers_clients uc INNER JOIN tblusers u ON u.id = uc.auth_user_id WHERE uc.client_id = :cid ORDER BY uc.owner DESC, uc.id ASC LIMIT 1")
@@ -387,14 +716,22 @@ final class MigratorController
         $ctStmt = $src->prepare('SELECT * FROM tblcontacts WHERE userid = :cid');
 
         foreach ($rows as $sc) {
+            if ($this->budgetExceeded($startedAt, $adv)) {
+                $budgetCut = true;
+                break;
+            }
+            $lastId = (int) $sc['id'];
+            $adv++;
             try {
                 $email = trim((string) $sc['email']);
                 if ($email === '') { $sk++; continue; }
 
-                // Resolve authentic WHMCS login password hash (tblusers bcrypt -> tblclients fallback)
+                $fullName = trim($sc['firstname'] . ' ' . $sc['lastname']) ?: $email;
+                $currentItem = "Client #{$lastId}: {$fullName} ({$email}) [{$sc['status']}]";
+
                 $realHash = '';
                 if ($pwStmt) {
-                    $pwStmt->execute(['cid' => (int) $sc['id']]);
+                    $pwStmt->execute(['cid' => $lastId]);
                     $realHash = trim((string) ($pwStmt->fetchColumn() ?: ''));
                 }
                 if ($realHash === '') {
@@ -411,13 +748,14 @@ final class MigratorController
                 $existingId = Database::fetchColumn('SELECT id FROM clients WHERE email = :e LIMIT 1', ['e' => $email]);
                 if ($existingId) {
                     $targetCid = (int) $existingId;
-                    $this->saveMap('tblclients', (int) $sc['id'], 'clients', $targetCid);
+                    $this->saveMap('tblclients', $lastId, 'clients', $targetCid);
                     if ($dupMode === 'update') {
                         Database::execute(
                             'UPDATE clients SET password_hash = :pw, credit = :cr, group_id = :gid, status = :st, notes = :nt WHERE id = :id',
                             ['pw' => $realHash, 'cr' => (float) $sc['credit'], 'gid' => $grpId, 'st' => $st, 'nt' => (string) $sc['notes'], 'id' => $targetCid]
                         );
                         $upd++;
+                        if (count($logs) < 12) $logs[] = "~ Updated {$currentItem}";
                     } else {
                         $sk++;
                     }
@@ -428,33 +766,23 @@ final class MigratorController
                     'INSERT INTO clients (first_name, last_name, company_name, email, password_hash, address1, address2, city, state, postcode, country, phone, currency_id, group_id, credit, tax_exempt, status, notes, last_login_ip, created_at)
                      VALUES (:fn, :ln, :co, :em, :pw, :a1, :a2, :ci, :st, :pc, :ct, :ph, :cur, :grp, :cr, :tx, :status, :nt, :ip, :ca)',
                     [
-                        'fn' => substr((string) $sc['firstname'], 0, 100),
-                        'ln' => substr((string) $sc['lastname'], 0, 100),
-                        'co' => substr((string) $sc['companyname'], 0, 150),
-                        'em' => substr($email, 0, 191),
-                        'pw' => $realHash,
-                        'a1' => substr((string) $sc['address1'], 0, 191),
-                        'a2' => substr((string) ($sc['address2'] ?? ''), 0, 191),
-                        'ci' => substr((string) $sc['city'], 0, 100),
-                        'st' => substr((string) $sc['state'], 0, 100),
-                        'pc' => substr((string) $sc['postcode'], 0, 32),
-                        'ct' => substr((string) ($sc['country'] ?: 'BD'), 0, 2),
-                        'ph' => substr((string) $sc['phonenumber'], 0, 40),
-                        'cur' => $curId,
-                        'grp' => $grpId,
-                        'cr' => (float) $sc['credit'],
-                        'tx' => !empty($sc['taxexempt']) ? 1 : 0,
-                        'status' => $st,
-                        'nt' => (string) ($sc['notes'] ?? ''),
-                        'ip' => substr((string) ($sc['ip'] ?? ''), 0, 45),
+                        'fn' => substr((string) $sc['firstname'], 0, 100), 'ln' => substr((string) $sc['lastname'], 0, 100),
+                        'co' => substr((string) $sc['companyname'], 0, 150), 'em' => substr($email, 0, 191), 'pw' => $realHash,
+                        'a1' => substr((string) $sc['address1'], 0, 191), 'a2' => substr((string) ($sc['address2'] ?? ''), 0, 191),
+                        'ci' => substr((string) $sc['city'], 0, 100), 'st' => substr((string) $sc['state'], 0, 100),
+                        'pc' => substr((string) $sc['postcode'], 0, 32), 'ct' => substr((string) ($sc['country'] ?: 'BD'), 0, 2),
+                        'ph' => substr((string) $sc['phonenumber'], 0, 40), 'cur' => $curId, 'grp' => $grpId,
+                        'cr' => (float) $sc['credit'], 'tx' => !empty($sc['taxexempt']) ? 1 : 0,
+                        'status' => $st, 'nt' => (string) ($sc['notes'] ?? ''), 'ip' => substr((string) ($sc['ip'] ?? ''), 0, 45),
                         'ca' => $this->cleanDateTime($sc['created_at'] ?? ($sc['datecreated'] ?? null)),
                     ]
                 );
                 $targetCid = (int) Database::lastInsertId();
-                $this->saveMap('tblclients', (int) $sc['id'], 'clients', $targetCid);
+                $this->saveMap('tblclients', $lastId, 'clients', $targetCid);
                 $ins++;
+                if (count($logs) < 12) $logs[] = "+ Imported {$currentItem}";
 
-                $ctStmt->execute(['cid' => (int) $sc['id']]);
+                $ctStmt->execute(['cid' => $lastId]);
                 foreach ($ctStmt->fetchAll() as $ct) {
                     Database::execute(
                         'INSERT INTO client_contacts (client_id, first_name, last_name, email, phone, permissions) VALUES (:cid, :fn, :ln, :em, :ph, :pm)',
@@ -462,19 +790,21 @@ final class MigratorController
                     );
                 }
             } catch (\Throwable $e) {
-                $logs[] = "Client #{$sc['id']} warning: " . $e->getMessage();
+                $logs[] = "Client #{$lastId} warning: " . $e->getMessage();
                 $sk++;
             }
         }
 
-        $done = count($rows) < $limit;
-        $logs[] = "Clients batch (offset {$offset}): {$ins} imported, {$upd} updated, {$sk} skipped.";
-        return ['done' => $done, 'processed' => count($rows), 'inserted' => $ins, 'updated' => $upd, 'skipped' => $sk, 'decrypted' => 0, 'logs' => $logs];
+        $done = !$budgetCut && count($rows) < $limit;
+        if ($adv > 0 && $budgetCut) {
+            $logs[] = "Paused safely at 7.5s budget (processed {$adv} clients in chunk; continuing next batch).";
+        }
+        return ['done' => $done, 'processed' => $adv, 'inserted' => $ins, 'updated' => $upd, 'skipped' => $sk, 'decrypted' => 0, 'nextCursor' => $lastId, 'currentItem' => $currentItem, 'logs' => $logs];
     }
 
-    private function stepServers(PDO $src, array $cfg): array
+    private function stepServers(PDO $src, array $cfg, array $filters): array
     {
-        $ins = 0; $decCnt = 0; $sk = 0; $logs = [];
+        $ins = 0; $decCnt = 0; $sk = 0; $logs = []; $currentItem = '';
         foreach ($src->query('SELECT * FROM tblservergroups ORDER BY id ASC') as $sg) {
             $ex = $this->mapId('tblservergroups', (int) $sg['id']);
             if (!$ex) {
@@ -488,7 +818,12 @@ final class MigratorController
         foreach ($src->query('SELECT groupid, serverid FROM tblservergroupsrel') as $rel) {
             $relMap[(int) $rel['serverid']] = $this->mapId('tblservergroups', (int) $rel['groupid']);
         }
+        $allowedSrvs = $filters['server_ids'] ?? [];
         foreach ($src->query('SELECT * FROM tblservers ORDER BY id ASC') as $sv) {
+            if (!empty($allowedSrvs) && !in_array((int) $sv['id'], $allowedSrvs, true)) {
+                $sk++;
+                continue;
+            }
             $ex = $this->mapId('tblservers', (int) $sv['id']);
             if ($ex) { $sk++; continue; }
             $decPass = WhmcsCrypto::decrypt((string) ($sv['password'] ?? ''), $cfg);
@@ -501,33 +836,30 @@ final class MigratorController
                 'INSERT INTO servers (group_id, name, hostname, ip_address, module, port, use_ssl, username, password_enc, api_token_enc, max_accounts, nameserver1, nameserver2, disabled)
                  VALUES (:gid, :n, :h, :ip, :m, :p, :ssl, :u, :pw, :tok, :mx, :ns1, :ns2, :dis)',
                 [
-                    'gid' => $gid ?: null,
-                    'n'   => substr((string) $sv['name'], 0, 120),
-                    'h'   => substr((string) ($sv['hostname'] ?: $sv['ipaddress']), 0, 191),
-                    'ip'  => substr((string) $sv['ipaddress'], 0, 45),
-                    'm'   => strtolower(substr((string) ($sv['type'] ?: 'boostoncp'), 0, 64)),
-                    'p'   => max(1, (int) ($sv['port'] ?: 2087)),
-                    'ssl' => !empty($sv['secure']) ? 1 : 0,
-                    'u'   => substr((string) $sv['username'], 0, 64),
-                    'pw'  => $encPw,
-                    'tok' => $encTok,
-                    'mx'  => max(1, (int) ($sv['maxaccounts'] ?: 200)),
-                    'ns1' => substr((string) ($sv['nameserver1'] ?? ''), 0, 191),
-                    'ns2' => substr((string) ($sv['nameserver2'] ?? ''), 0, 191),
+                    'gid' => $gid ?: null, 'n' => substr((string) $sv['name'], 0, 120), 'h' => substr((string) ($sv['hostname'] ?: $sv['ipaddress']), 0, 191),
+                    'ip'  => substr((string) $sv['ipaddress'], 0, 45), 'm' => strtolower(substr((string) ($sv['type'] ?: 'boostoncp'), 0, 64)),
+                    'p'   => max(1, (int) ($sv['port'] ?: 2087)), 'ssl' => !empty($sv['secure']) ? 1 : 0, 'u' => substr((string) $sv['username'], 0, 64),
+                    'pw'  => $encPw, 'tok' => $encTok, 'mx' => max(1, (int) ($sv['maxaccounts'] ?: 200)),
+                    'ns1' => substr((string) ($sv['nameserver1'] ?? ''), 0, 191), 'ns2' => substr((string) ($sv['nameserver2'] ?? ''), 0, 191),
                     'dis' => !empty($sv['disabled']) ? 1 : 0,
                 ]
             );
             $this->saveMap('tblservers', (int) $sv['id'], 'servers', (int) Database::lastInsertId());
             $ins++;
+            $currentItem = "Server: {$sv['name']}";
+            $logs[] = "+ Server imported: {$sv['name']}" . ($decPass !== '' ? ' [Credentials decrypted]' : '');
         }
-        $logs[] = "Servers & Groups synced ({$ins} imported, {$decCnt} credentials decrypted).";
-        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => $decCnt, 'logs' => $logs];
+        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => $decCnt, 'currentItem' => $currentItem ?: 'Servers & Groups', 'logs' => $logs ?: ["Servers synced ({$ins} added)."]];
     }
 
-    private function stepProducts(PDO $src): array
+    private function stepProducts(PDO $src, array $filters): array
     {
-        $ins = 0; $sk = 0; $logs = [];
+        $ins = 0; $sk = 0; $logs = []; $currentItem = '';
+        $allowedPgs = $filters['pg_ids'] ?? [];
         foreach ($src->query('SELECT * FROM tblproductgroups ORDER BY id ASC') as $pg) {
+            if (!empty($allowedPgs) && !in_array((int) $pg['id'], $allowedPgs, true)) {
+                continue;
+            }
             $ex = $this->mapId('tblproductgroups', (int) $pg['id']);
             if ($ex) { $sk++; continue; }
             $slug = strtolower(trim((string) preg_replace('/[^a-z0-9]+/i', '-', $pg['slug'] ?: $pg['name']), '-')) ?: ('grp-' . $pg['id']);
@@ -547,12 +879,13 @@ final class MigratorController
 
         $pricingStmt = $src->prepare("SELECT * FROM tblpricing WHERE type = 'product' AND relid = :pid");
         foreach ($src->query('SELECT * FROM tblproducts ORDER BY id ASC') as $sp) {
+            if (!empty($allowedPgs) && !in_array((int) $sp['gid'], $allowedPgs, true)) {
+                $sk++;
+                continue;
+            }
             $ex = $this->mapId('tblproducts', (int) $sp['id']);
             if ($ex) { $sk++; continue; }
-            $gid = $this->mapId('tblproductgroups', (int) $sp['gid']);
-            if ($gid === 0) {
-                $gid = (int) (Database::fetchColumn('SELECT id FROM product_groups ORDER BY id ASC LIMIT 1') ?: 0);
-            }
+            $gid = $this->mapId('tblproductgroups', (int) $sp['gid']) ?: (int) (Database::fetchColumn('SELECT id FROM product_groups ORDER BY id ASC LIMIT 1') ?: 0);
             if ($gid === 0) continue;
 
             $type = in_array($sp['type'], ['hostingaccount', 'reselleraccount', 'server', 'other'], true) ? $sp['type'] : 'hostingaccount';
@@ -599,6 +932,8 @@ final class MigratorController
                 }
             }
             $ins++;
+            $currentItem = "Product: {$sp['name']}";
+            if (count($logs) < 12) $logs[] = "+ Product imported: {$sp['name']}";
         }
         foreach ($src->query("SELECT * FROM tblcustomfields WHERE type = 'product' ORDER BY id ASC") as $pcf) {
             if ($this->mapId('tblcustomfields', (int) $pcf['id'])) { $sk++; continue; }
@@ -613,8 +948,7 @@ final class MigratorController
             $this->saveMap('tblcustomfields', (int) $pcf['id'], 'product_custom_fields', (int) Database::lastInsertId());
             $ins++;
         }
-        $logs[] = "Products, custom fields & 6-cycle pricing migrated ({$ins} added, {$sk} skipped).";
-        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'logs' => $logs];
+        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'currentItem' => $currentItem ?: 'Products & Custom Fields', 'logs' => $logs ?: ["Products synced ({$ins} added)."]];
     }
 
     private function stepConfigOptions(PDO $src): array
@@ -627,8 +961,7 @@ final class MigratorController
             if ($mappedPid > 0) $linksByGid[(int) $lr['gid']][] = $mappedPid;
         }
         foreach ($src->query('SELECT * FROM tblproductconfiggroups ORDER BY id ASC') as $cg) {
-            $ex = $this->mapId('tblproductconfiggroups', (int) $cg['id']);
-            if ($ex) { $sk++; continue; }
+            if ($this->mapId('tblproductconfiggroups', (int) $cg['id'])) { $sk++; continue; }
             $ap = array_values(array_unique($linksByGid[(int) $cg['id']] ?? []));
             Database::execute(
                 'INSERT INTO configurable_option_groups (name, description, assigned_products) VALUES (:n, :d, :ap)',
@@ -641,8 +974,7 @@ final class MigratorController
         $subStmt = $src->prepare('SELECT * FROM tblproductconfigoptionssub WHERE configid = :cid ORDER BY sortorder ASC, id ASC');
         $prStmt  = $src->prepare("SELECT * FROM tblpricing WHERE type = 'configoptions' AND relid = :sid AND currency = 1 LIMIT 1");
         foreach ($src->query('SELECT * FROM tblproductconfigoptions ORDER BY id ASC') as $opt) {
-            $ex = $this->mapId('tblproductconfigoptions', (int) $opt['id']);
-            if ($ex) { $sk++; continue; }
+            if ($this->mapId('tblproductconfigoptions', (int) $opt['id'])) { $sk++; continue; }
             $gid = $this->mapId('tblproductconfiggroups', (int) $opt['gid']);
             $gName = (string) (Database::fetchColumn('SELECT name FROM configurable_option_groups WHERE id = :id LIMIT 1', ['id' => $gid]) ?: 'Default');
             $typeMap = ['1' => 'dropdown', '2' => 'dropdown', '3' => 'yesno', '4' => 'quantity'];
@@ -657,14 +989,10 @@ final class MigratorController
                 if (empty($subs)) $firstM = $m;
                 $subs[] = [
                     'name'         => (string) $sub['optionname'],
-                    'monthly'      => $m,
-                    'quarterly'    => (float) ($pr['quarterly'] ?? 0),
-                    'semiannually' => (float) ($pr['semiannually'] ?? 0),
-                    'annually'     => (float) ($pr['annually'] ?? 0),
-                    'biennially'   => (float) ($pr['biennially'] ?? 0),
-                    'triennially'  => (float) ($pr['triennially'] ?? 0),
-                    'sort_order'   => (int) $sub['sortorder'],
-                    'hidden'       => !empty($sub['hidden']) ? 1 : 0,
+                    'monthly'      => $m, 'quarterly' => (float) ($pr['quarterly'] ?? 0),
+                    'semiannually' => (float) ($pr['semiannually'] ?? 0), 'annually' => (float) ($pr['annually'] ?? 0),
+                    'biennially'   => (float) ($pr['biennially'] ?? 0), 'triennially' => (float) ($pr['triennially'] ?? 0),
+                    'sort_order'   => (int) $sub['sortorder'], 'hidden' => !empty($sub['hidden']) ? 1 : 0,
                 ];
             }
             Database::execute(
@@ -675,7 +1003,7 @@ final class MigratorController
             $this->saveMap('tblproductconfigoptions', (int) $opt['id'], 'configurable_options', (int) Database::lastInsertId());
             $ins++;
         }
-        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'logs' => ["Configurable option groups & 6-cycle sub-options migrated ({$ins} added)."]];
+        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'currentItem' => 'Configurable Options', 'logs' => ["Configurable option groups & sub-options migrated ({$ins} added)."]];
     }
 
     private function stepAddonsPromosTlds(PDO $src): array
@@ -698,8 +1026,7 @@ final class MigratorController
         foreach ($src->query('SELECT * FROM tblpromotions ORDER BY id ASC') as $pr) {
             $code = strtoupper(trim((string) $pr['code']));
             if ($code === '') continue;
-            $ex = Database::fetchColumn('SELECT id FROM promotions WHERE code = :c LIMIT 1', ['c' => $code]);
-            if ($ex) { $sk++; continue; }
+            if (Database::fetchColumn('SELECT id FROM promotions WHERE code = :c LIMIT 1', ['c' => $code])) { $sk++; continue; }
             $type = in_array($pr['type'], ['Percentage', 'Fixed Amount', 'Free Setup'], true) ? $pr['type'] : 'Percentage';
             Database::execute(
                 'INSERT INTO promotions (code, type, value, recurring, recur_for, applies_to, requires, existing_qualify, cycles, start_date, expires_at, max_uses, uses, lifetime, apply_once, new_signups, once_per_client, existing_client, upgrades, notes)
@@ -737,37 +1064,61 @@ final class MigratorController
             );
             $ins++;
         }
-        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'logs' => ["Addons, Promotions & Domain TLD pricing imported ({$ins} records)."]];
+        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'currentItem' => 'Addons, Promos & TLD Pricing', 'logs' => ["Addons, Promotions & Domain TLD pricing imported ({$ins} records)."]];
     }
 
-    private function stepOrdersServices(PDO $src, array $cfg, int $offset, int $limit, string $dupMode): array
+    private function stepOrders(PDO $src, int $cursor, int $limit, float $startedAt): array
     {
-        if ($offset === 0) {
-            foreach ($src->query('SELECT * FROM tblorders ORDER BY id ASC') as $ord) {
-                if ($this->mapId('tblorders', (int) $ord['id'])) continue;
-                $cid = $this->mapId('tblclients', (int) $ord['userid']);
-                if ($cid === 0) continue;
-                $oNum = substr((string) ($ord['ordernum'] ?: ('WHM-' . $ord['id'])), 0, 32);
-                $exNum = Database::fetchColumn('SELECT id FROM orders WHERE order_num = :n LIMIT 1', ['n' => $oNum]);
-                if ($exNum) { $this->saveMap('tblorders', (int) $ord['id'], 'orders', (int) $exNum); continue; }
-                $st = in_array($ord['status'], ['Pending', 'Active', 'Fraud', 'Cancelled'], true) ? $ord['status'] : 'Pending';
-                Database::execute(
-                    'INSERT INTO orders (order_num, client_id, payment_method, amount, promo_code, status, ip_address, notes, created_at)
-                     VALUES (:on, :cid, :pm, :amt, :pc, :st, :ip, :nt, :ca)',
-                    ['on' => $oNum, 'cid' => $cid, 'pm' => substr((string) $ord['paymentmethod'], 0, 64), 'amt' => (float) $ord['amount'], 'pc' => substr((string) $ord['promocode'], 0, 64), 'st' => $st, 'ip' => substr((string) $ord['ipaddress'], 0, 45), 'nt' => (string) $ord['notes'], 'ca' => $this->cleanDateTime($ord['date'] ?? null)]
-                );
-                $this->saveMap('tblorders', (int) $ord['id'], 'orders', (int) Database::lastInsertId());
-            }
-        }
+        $stmt = $src->prepare("SELECT * FROM tblorders WHERE id > :cur ORDER BY id ASC LIMIT {$limit}");
+        $stmt->execute(['cur' => $cursor]);
+        $rows = $stmt->fetchAll();
 
-        $rows = $src->query("SELECT * FROM tblhosting ORDER BY id ASC LIMIT {$limit} OFFSET {$offset}")->fetchAll();
-        $ins = 0; $upd = 0; $sk = 0; $decCnt = 0; $logs = [];
+        $ins = 0; $sk = 0; $adv = 0; $lastId = $cursor; $budgetCut = false;
+        $logs = []; $currentItem = '';
+
+        foreach ($rows as $ord) {
+            if ($this->budgetExceeded($startedAt, $adv)) { $budgetCut = true; break; }
+            $lastId = (int) $ord['id'];
+            $adv++;
+            if ($this->mapId('tblorders', $lastId)) { $sk++; continue; }
+            $cid = $this->mapId('tblclients', (int) $ord['userid']);
+            if ($cid === 0) { $sk++; continue; }
+            $oNum = substr((string) ($ord['ordernum'] ?: ('WHM-' . $lastId)), 0, 32);
+            $exNum = Database::fetchColumn('SELECT id FROM orders WHERE order_num = :n LIMIT 1', ['n' => $oNum]);
+            if ($exNum) { $this->saveMap('tblorders', $lastId, 'orders', (int) $exNum); $sk++; continue; }
+            $st = in_array($ord['status'], ['Pending', 'Active', 'Fraud', 'Cancelled'], true) ? $ord['status'] : 'Pending';
+            Database::execute(
+                'INSERT INTO orders (order_num, client_id, payment_method, amount, promo_code, status, ip_address, notes, created_at)
+                 VALUES (:on, :cid, :pm, :amt, :pc, :st, :ip, :nt, :ca)',
+                ['on' => $oNum, 'cid' => $cid, 'pm' => substr((string) $ord['paymentmethod'], 0, 64), 'amt' => (float) $ord['amount'], 'pc' => substr((string) $ord['promocode'], 0, 64), 'st' => $st, 'ip' => substr((string) $ord['ipaddress'], 0, 45), 'nt' => (string) $ord['notes'], 'ca' => $this->cleanDateTime($ord['date'] ?? null)]
+            );
+            $this->saveMap('tblorders', $lastId, 'orders', (int) Database::lastInsertId());
+            $ins++;
+            $currentItem = "Order #{$oNum} [{$st}]";
+            if (count($logs) < 10) $logs[] = "+ {$currentItem}";
+        }
+        return ['done' => !$budgetCut && count($rows) < $limit, 'processed' => $adv, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'nextCursor' => $lastId, 'currentItem' => $currentItem, 'logs' => $logs];
+    }
+
+    private function stepServices(PDO $src, array $cfg, int $cursor, int $limit, string $dupMode, array $filters, float $startedAt): array
+    {
+        $params = ['cur' => $cursor];
+        $where = ['id > :cur', $this->buildInClause('domainstatus', $filters['service_statuses'], $params, 'ss')];
+        $stmt = $src->prepare('SELECT * FROM tblhosting WHERE ' . implode(' AND ', $where) . " ORDER BY id ASC LIMIT {$limit}");
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+
+        $ins = 0; $upd = 0; $sk = 0; $decCnt = 0; $adv = 0; $lastId = $cursor; $budgetCut = false;
+        $logs = []; $currentItem = '';
         $hcoStmt = $src->prepare('SELECT * FROM tblhostingconfigoptions WHERE relid = :hid');
         $hadStmt = $src->prepare('SELECT * FROM tblhostingaddons WHERE hostingid = :hid');
 
         foreach ($rows as $ss) {
+            if ($this->budgetExceeded($startedAt, $adv)) { $budgetCut = true; break; }
+            $lastId = (int) $ss['id'];
+            $adv++;
             try {
-                $ex = $this->mapId('tblhosting', (int) $ss['id']);
+                $ex = $this->mapId('tblhosting', $lastId);
                 $cid = $this->mapId('tblclients', (int) $ss['userid']);
                 $pid = $this->mapId('tblproducts', (int) $ss['packageid']);
                 if ($cid === 0 || $pid === 0) { $sk++; continue; }
@@ -779,6 +1130,8 @@ final class MigratorController
                     ? $ss['domainstatus'] : ($ss['domainstatus'] === 'Completed' ? 'Active' : 'Pending');
                 $srvId = $this->mapId('tblservers', (int) $ss['server']) ?: null;
                 $ordId = $this->mapId('tblorders', (int) $ss['orderid']) ?: null;
+                $label = ($ss['domain'] ?: "Service #{$lastId}") . " [{$st}]" . ($decPw !== '' ? ' (pw decrypted)' : '');
+                $currentItem = $label;
 
                 if ($ex > 0) {
                     if ($dupMode === 'update') {
@@ -787,6 +1140,7 @@ final class MigratorController
                             array_merge(['st' => $st, 'amt' => (float) $ss['amount'], 'nd' => $this->cleanDate($ss['nextduedate'] ?? null), 'srv' => $srvId, 'id' => $ex], $encPw !== '' ? ['pw' => $encPw] : [])
                         );
                         $upd++;
+                        if (count($logs) < 12) $logs[] = "~ Updated {$label}";
                     } else { $sk++; }
                     continue;
                 }
@@ -806,35 +1160,49 @@ final class MigratorController
                     ]
                 );
                 $newSid = (int) Database::lastInsertId();
-                $this->saveMap('tblhosting', (int) $ss['id'], 'hosting_services', $newSid);
+                $this->saveMap('tblhosting', $lastId, 'hosting_services', $newSid);
                 $ins++;
+                if (count($logs) < 12) $logs[] = "+ Imported {$label}";
 
-                $hcoStmt->execute(['hid' => (int) $ss['id']]);
+                $hcoStmt->execute(['hid' => $lastId]);
                 foreach ($hcoStmt->fetchAll() as $hco) {
                     Database::execute('INSERT INTO hosting_config_options (service_id, config_id, option_id, qty) VALUES (:s, :c, :o, :q)', ['s' => $newSid, 'c' => $this->mapId('tblproductconfigoptions', (int) $hco['configid']) ?: (int) $hco['configid'], 'o' => (int) $hco['optionid'], 'q' => (int) $hco['qty']]);
                 }
-                $hadStmt->execute(['hid' => (int) $ss['id']]);
+                $hadStmt->execute(['hid' => $lastId]);
                 foreach ($hadStmt->fetchAll() as $ha) {
                     Database::execute('INSERT INTO hosting_addons (service_id, addon_id, name, billing_cycle, recurring, next_due_date, status) VALUES (:s, :a, :n, :bc, :rc, :nd, :st)', ['s' => $newSid, 'a' => $this->mapId('tbladdons', (int) $ha['addonid']) ?: (int) $ha['addonid'], 'n' => substr((string) $ha['name'], 0, 160), 'bc' => substr((string) $ha['billingcycle'], 0, 32), 'rc' => (float) $ha['recurring'], 'nd' => $this->cleanDate($ha['nextduedate'] ?? null), 'st' => (string) $ha['status']]);
                 }
             } catch (\Throwable $e) {
-                $logs[] = "Service #{$ss['id']} warning: " . $e->getMessage();
+                $logs[] = "Service #{$lastId} warning: " . $e->getMessage();
                 $sk++;
             }
         }
-        return ['done' => count($rows) < $limit, 'processed' => count($rows), 'inserted' => $ins, 'updated' => $upd, 'skipped' => $sk, 'decrypted' => $decCnt, 'logs' => array_merge($logs, ["Services batch ({$offset}): {$ins} imported, {$decCnt} passwords decrypted."])];
+        $done = !$budgetCut && count($rows) < $limit;
+        if ($adv > 0 && $budgetCut) $logs[] = "Paused safely at 7.5s time budget ({$adv} services processed).";
+        return ['done' => $done, 'processed' => $adv, 'inserted' => $ins, 'updated' => $upd, 'skipped' => $sk, 'decrypted' => $decCnt, 'nextCursor' => $lastId, 'currentItem' => $currentItem, 'logs' => $logs];
     }
 
-    private function stepDomains(PDO $src, int $offset, int $limit, string $dupMode): array
+    private function stepDomains(PDO $src, int $cursor, int $limit, string $dupMode, array $filters, float $startedAt): array
     {
-        $rows = $src->query("SELECT * FROM tbldomains ORDER BY id ASC LIMIT {$limit} OFFSET {$offset}")->fetchAll();
-        $ins = 0; $upd = 0; $sk = 0;
+        $params = ['cur' => $cursor];
+        $where = ['id > :cur', $this->buildInClause('status', $filters['domain_statuses'], $params, 'ds')];
+        $stmt = $src->prepare('SELECT * FROM tbldomains WHERE ' . implode(' AND ', $where) . " ORDER BY id ASC LIMIT {$limit}");
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+
+        $ins = 0; $upd = 0; $sk = 0; $adv = 0; $lastId = $cursor; $budgetCut = false;
+        $logs = []; $currentItem = '';
+
         foreach ($rows as $dm) {
-            $ex = $this->mapId('tbldomains', (int) $dm['id']);
+            if ($this->budgetExceeded($startedAt, $adv)) { $budgetCut = true; break; }
+            $lastId = (int) $dm['id'];
+            $adv++;
+            $ex = $this->mapId('tbldomains', $lastId);
             $cid = $this->mapId('tblclients', (int) $dm['userid']);
             if ($cid === 0) { $sk++; continue; }
             $stMap = ['Pending' => 'Pending', 'Active' => 'Active', 'Expired' => 'Expired', 'Transferred Away' => 'Transferred Away', 'Cancelled' => 'Cancelled', 'Fraud' => 'Fraud', 'Grace' => 'Expired', 'Redemption' => 'Expired'];
             $st = $stMap[(string) $dm['status']] ?? 'Pending';
+            $currentItem = "Domain: {$dm['domain']} [{$st}]";
             if ($ex > 0) {
                 if ($dupMode === 'update') {
                     Database::execute('UPDATE domains SET status=:st, expiry_date=:ed, next_due_date=:nd, recurring_amount=:ra WHERE id=:id', ['st' => $st, 'ed' => $this->cleanDate($dm['expirydate']), 'nd' => $this->cleanDate($dm['nextduedate']), 'ra' => (float) $dm['recurringamount'], 'id' => $ex]);
@@ -847,15 +1215,16 @@ final class MigratorController
                  VALUES (:cid, :oid, :dom, :reg, :per, :amt, :rd, :ed, :nd, :st, :dnr)',
                 ['cid' => $cid, 'oid' => $this->mapId('tblorders', (int) $dm['orderid']) ?: null, 'dom' => substr((string) $dm['domain'], 0, 191), 'reg' => strtolower(substr((string) ($dm['registrar'] ?: 'manual'), 0, 64)), 'per' => max(1, (int) $dm['registrationperiod']), 'amt' => (float) $dm['recurringamount'], 'rd' => $this->cleanDate($dm['registrationdate']), 'ed' => $this->cleanDate($dm['expirydate']), 'nd' => $this->cleanDate($dm['nextduedate']), 'st' => $st, 'dnr' => !empty($dm['donotrenew']) ? 1 : 0]
             );
-            $this->saveMap('tbldomains', (int) $dm['id'], 'domains', (int) Database::lastInsertId());
+            $this->saveMap('tbldomains', $lastId, 'domains', (int) Database::lastInsertId());
             $ins++;
+            if (count($logs) < 12) $logs[] = "+ Imported {$currentItem}";
         }
-        return ['done' => count($rows) < $limit, 'processed' => count($rows), 'inserted' => $ins, 'updated' => $upd, 'skipped' => $sk, 'decrypted' => 0, 'logs' => ["Domains batch ({$offset}): {$ins} imported."]];
+        return ['done' => !$budgetCut && count($rows) < $limit, 'processed' => $adv, 'inserted' => $ins, 'updated' => $upd, 'skipped' => $sk, 'decrypted' => 0, 'nextCursor' => $lastId, 'currentItem' => $currentItem, 'logs' => $logs];
     }
 
-    private function stepInvoicesTx(PDO $src, int $offset, int $limit, string $dupMode): array
+    private function stepInvoicesTx(PDO $src, int $cursor, int $limit, array $filters, float $startedAt): array
     {
-        if ($offset === 0) {
+        if ($cursor === 0) {
             try {
                 foreach ($src->query('SELECT * FROM tblbillableitems ORDER BY id ASC') as $bi) {
                     if ($this->mapId('tblbillableitems', (int) $bi['id'])) continue;
@@ -863,34 +1232,40 @@ final class MigratorController
                     if ($cid === 0) continue;
                     $act = (int) $bi['invoiceaction'] === 4 ? 'invoiced' : ((int) $bi['invoiceaction'] > 0 ? 'next_cron' : 'no_invoice');
                     $rec = (int) $bi['recur'] > 0 ? substr($bi['recur'] . ' ' . (string) $bi['recurcycle'], 0, 32) : 'One Time';
-                    Database::execute(
-                        'INSERT INTO billable_items (client_id, description, amount, recur, invoice_action) VALUES (:cid, :d, :a, :r, :ia)',
-                        ['cid' => $cid, 'd' => substr((string) $bi['description'], 0, 255), 'a' => (float) $bi['amount'], 'r' => $rec, 'ia' => $act]
-                    );
+                    Database::execute('INSERT INTO billable_items (client_id, description, amount, recur, invoice_action) VALUES (:cid, :d, :a, :r, :ia)', ['cid' => $cid, 'd' => substr((string) $bi['description'], 0, 255), 'a' => (float) $bi['amount'], 'r' => $rec, 'ia' => $act]);
                     $this->saveMap('tblbillableitems', (int) $bi['id'], 'billable_items', (int) Database::lastInsertId());
                 }
             } catch (\Throwable) {
             }
         }
-        $rows = $src->query("SELECT * FROM tblinvoices ORDER BY id ASC LIMIT {$limit} OFFSET {$offset}")->fetchAll();
-        $ins = 0; $upd = 0; $sk = 0;
+
+        $params = ['cur' => $cursor];
+        $where = ['id > :cur', $this->buildInClause('status', $filters['invoice_statuses'], $params, 'is')];
+        $stmt = $src->prepare('SELECT * FROM tblinvoices WHERE ' . implode(' AND ', $where) . " ORDER BY id ASC LIMIT {$limit}");
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+
+        $ins = 0; $sk = 0; $adv = 0; $lastId = $cursor; $budgetCut = false;
+        $logs = []; $currentItem = '';
         $itStmt = $src->prepare('SELECT * FROM tblinvoiceitems WHERE invoiceid = :iid');
         $txStmt = $src->prepare('SELECT * FROM tblaccounts WHERE invoiceid = :iid');
 
         foreach ($rows as $si) {
-            $ex = $this->mapId('tblinvoices', (int) $si['id']);
+            if ($this->budgetExceeded($startedAt, $adv)) { $budgetCut = true; break; }
+            $lastId = (int) $si['id'];
+            $adv++;
+            $ex = $this->mapId('tblinvoices', $lastId);
             $cid = $this->mapId('tblclients', (int) $si['userid']);
-            if ($cid === 0) { $sk++; continue; }
+            if ($ex > 0 || $cid === 0) { $sk++; continue; }
             $st = in_array($si['status'], ['Draft', 'Unpaid', 'Paid', 'Overdue', 'Cancelled', 'Refunded', 'Collections'], true) ? $si['status'] : 'Unpaid';
-            if ($ex > 0) { $sk++; continue; }
+            $invNum = substr((string) ($si['invoicenum'] ?: ('WHM-' . $lastId)), 0, 32);
+            $currentItem = "Invoice #{$invNum} [{$st}] ({$si['total']})";
 
-            $invNum = substr((string) ($si['invoicenum'] ?: ('WHM-' . $si['id'])), 0, 32);
             Database::execute(
                 'INSERT INTO invoices (invoice_num, client_id, date_created, due_date, date_paid, subtotal, credit, tax, tax_rate, total, payment_method, status, notes)
                  VALUES (:num, :cid, :dc, :dd, :dp, :sub, :cr, :tax, :tr, :tot, :pm, :st, :nt)',
                 [
-                    'num' => $invNum, 'cid' => $cid,
-                    'dc'  => $this->cleanDate($si['date']) ?: date('Y-m-d'),
+                    'num' => $invNum, 'cid' => $cid, 'dc' => $this->cleanDate($si['date']) ?: date('Y-m-d'),
                     'dd'  => $this->cleanDate($si['duedate']) ?: date('Y-m-d'),
                     'dp'  => ($st === 'Paid' && !empty($si['datepaid']) && !str_starts_with((string) $si['datepaid'], '0000')) ? substr((string) $si['datepaid'], 0, 19) : null,
                     'sub' => (float) $si['subtotal'], 'cr' => (float) ($si['credit'] ?? 0), 'tax' => (float) ($si['tax'] ?? 0), 'tr' => (float) ($si['taxrate'] ?? 0),
@@ -898,20 +1273,21 @@ final class MigratorController
                 ]
             );
             $newIid = (int) Database::lastInsertId();
-            $this->saveMap('tblinvoices', (int) $si['id'], 'invoices', $newIid);
+            $this->saveMap('tblinvoices', $lastId, 'invoices', $newIid);
             $ins++;
+            if (count($logs) < 12) $logs[] = "+ {$currentItem}";
 
-            $itStmt->execute(['iid' => (int) $si['id']]);
+            $itStmt->execute(['iid' => $lastId]);
             foreach ($itStmt->fetchAll() as $ii) {
                 $relId = $ii['type'] === 'Hosting' ? $this->mapId('tblhosting', (int) $ii['relid']) : ($ii['type'] === 'Domain' ? $this->mapId('tbldomains', (int) $ii['relid']) : (int) $ii['relid']);
                 Database::execute('INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed) VALUES (:iid, :cid, :rt, :rid, :d, :a, :tx)', ['iid' => $newIid, 'cid' => $cid, 'rt' => substr((string) ($ii['type'] ?: 'Item'), 0, 32), 'rid' => $relId, 'd' => (string) $ii['description'], 'a' => (float) $ii['amount'], 'tx' => !empty($ii['taxed']) ? 1 : 0]);
             }
-            $txStmt->execute(['iid' => (int) $si['id']]);
+            $txStmt->execute(['iid' => $lastId]);
             foreach ($txStmt->fetchAll() as $tx) {
                 Database::execute('INSERT INTO transactions (client_id, invoice_id, gateway, trans_id, description, amount_in, fees, amount_out, date) VALUES (:cid, :iid, :gw, :tid, :d, :in, :f, :out, :dt)', ['cid' => $cid, 'iid' => $newIid, 'gw' => substr((string) ($tx['gateway'] ?: 'banktransfer'), 0, 64), 'tid' => substr((string) ($tx['transid'] ?: ('WHM-' . $tx['id'])), 0, 128), 'd' => substr((string) $tx['description'], 0, 255), 'in' => (float) $tx['amountin'], 'f' => (float) $tx['fees'], 'out' => (float) $tx['amountout'], 'dt' => $this->cleanDateTime($tx['date'] ?? null)]);
             }
         }
-        return ['done' => count($rows) < $limit, 'processed' => count($rows), 'inserted' => $ins, 'updated' => $upd, 'skipped' => $sk, 'decrypted' => 0, 'logs' => ["Invoices & transactions batch ({$offset}): {$ins} imported."]];
+        return ['done' => !$budgetCut && count($rows) < $limit, 'processed' => $adv, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'nextCursor' => $lastId, 'currentItem' => $currentItem, 'logs' => $logs];
     }
 
     private function stepQuotesAffiliates(PDO $src): array
@@ -939,36 +1315,42 @@ final class MigratorController
             $this->saveMap('tblcancelrequests', (int) $cr['id'], 'cancellation_requests', (int) Database::lastInsertId());
             $ins++;
         }
-        try {
-            $hasCfVals = (int) $src->query("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tblcustomfieldsvalues'")->fetchColumn() > 0;
-            if ($hasCfVals) {
-                foreach ($src->query('SELECT * FROM tblcustomfieldsvalues ORDER BY id ASC') as $cv) {
-                    if ($this->mapId('tblcustomfieldsvalues', (int) $cv['id'])) { $sk++; continue; }
-                    $cfMap = Database::fetchOne(
-                        "SELECT target_table, target_id FROM migration_id_maps WHERE source_table = 'tblcustomfields' AND source_id = :sid LIMIT 1",
-                        ['sid' => (int) $cv['fieldid']]
-                    );
-                    if (!$cfMap) { $sk++; continue; }
-                    $relId = $cfMap['target_table'] === 'custom_client_fields'
-                        ? $this->mapId('tblclients', (int) $cv['relid'])
-                        : $this->mapId('tblhosting', (int) $cv['relid']);
-                    if ($relId <= 0) { $sk++; continue; }
-                    Database::execute(
-                        'INSERT INTO custom_field_values (field_id, rel_id, value) VALUES (:fid, :rid, :v)',
-                        ['fid' => (int) $cfMap['target_id'], 'rid' => $relId, 'v' => (string) $cv['value']]
-                    );
-                    $this->saveMap('tblcustomfieldsvalues', (int) $cv['id'], 'custom_field_values', (int) Database::lastInsertId());
-                    $ins++;
-                }
-            }
-        } catch (\Throwable) {
-        }
-        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'logs' => ["Quotes, Affiliates, Cancellations & Custom Field Values imported ({$ins} added)."]];
+        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'currentItem' => 'Quotes, Affiliates & Cancellations', 'logs' => ["Quotes, Affiliates & Cancellations imported ({$ins} added)."]];
     }
 
-    private function stepSupport(PDO $src, array $cfg, int $offset, int $limit): array
+    private function stepCustomFieldValues(PDO $src, int $cursor, int $limit, float $startedAt): array
     {
-        if ($offset === 0) {
+        $hasCfVals = (int) $src->query("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tblcustomfieldsvalues'")->fetchColumn() > 0;
+        if (!$hasCfVals) {
+            return ['done' => true, 'processed' => 0, 'inserted' => 0, 'updated' => 0, 'skipped' => 0, 'decrypted' => 0, 'nextCursor' => $cursor, 'currentItem' => '', 'logs' => ['No tblcustomfieldsvalues table found.']];
+        }
+
+        $stmt = $src->prepare("SELECT * FROM tblcustomfieldsvalues WHERE id > :cur ORDER BY id ASC LIMIT {$limit}");
+        $stmt->execute(['cur' => $cursor]);
+        $rows = $stmt->fetchAll();
+
+        $ins = 0; $sk = 0; $adv = 0; $lastId = $cursor; $budgetCut = false;
+        foreach ($rows as $cv) {
+            if ($this->budgetExceeded($startedAt, $adv)) { $budgetCut = true; break; }
+            $lastId = (int) $cv['id'];
+            $adv++;
+            if ($this->mapId('tblcustomfieldsvalues', $lastId)) { $sk++; continue; }
+            $cfMap = Database::fetchOne("SELECT target_table, target_id FROM migration_id_maps WHERE source_table = 'tblcustomfields' AND source_id = :sid LIMIT 1", ['sid' => (int) $cv['fieldid']]);
+            if (!$cfMap) { $sk++; continue; }
+            $relId = $cfMap['target_table'] === 'custom_client_fields'
+                ? $this->mapId('tblclients', (int) $cv['relid'])
+                : $this->mapId('tblhosting', (int) $cv['relid']);
+            if ($relId <= 0) { $sk++; continue; }
+            Database::execute('INSERT INTO custom_field_values (field_id, rel_id, value) VALUES (:fid, :rid, :v)', ['fid' => (int) $cfMap['target_id'], 'rid' => $relId, 'v' => (string) $cv['value']]);
+            $this->saveMap('tblcustomfieldsvalues', $lastId, 'custom_field_values', (int) Database::lastInsertId());
+            $ins++;
+        }
+        return ['done' => !$budgetCut && count($rows) < $limit, 'processed' => $adv, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'nextCursor' => $lastId, 'currentItem' => "Custom Field Values ({$ins} synced)", 'logs' => ["Custom field values batch: {$ins} imported, {$sk} skipped."]];
+    }
+
+    private function stepSupport(PDO $src, array $cfg, int $cursor, int $limit, array $filters, float $startedAt): array
+    {
+        if ($cursor === 0) {
             foreach ($src->query('SELECT * FROM tblticketdepartments ORDER BY id ASC') as $td) {
                 if ($this->mapId('tblticketdepartments', (int) $td['id'])) continue;
                 $decP = WhmcsCrypto::decrypt((string) ($td['password'] ?? ''), $cfg);
@@ -990,25 +1372,34 @@ final class MigratorController
                     $statuses = array_filter(explode(',', (string) ($te['statuses'] ?? '')));
                     $priorities = array_filter(explode(',', (string) ($te['priorities'] ?? '')));
                     $newDept = (int) ($te['newdepartment'] ?? 0) > 0 ? $this->mapId('tblticketdepartments', (int) $te['newdepartment']) : 0;
-                    Database::execute(
-                        'INSERT INTO ticket_escalation_rules (name, department_id, match_status, match_priority, elapsed_minutes, new_priority, new_department_id, new_status, notify_admins)
-                         VALUES (:n, :did, :ms, :mp, :em, :np, :ndid, :ns, :na)',
-                        ['n' => substr((string) $te['name'], 0, 120), 'did' => $firstDept, 'ms' => substr((string) reset($statuses), 0, 40), 'mp' => substr((string) reset($priorities), 0, 20), 'em' => max(1, (int) $te['timeelapsed']), 'np' => substr((string) ($te['newpriority'] ?? ''), 0, 20), 'ndid' => $newDept, 'ns' => substr((string) ($te['newstatus'] ?? ''), 0, 40), 'na' => trim((string) ($te['notify'] ?? '')) !== '' ? 1 : 0]
-                    );
+                    Database::execute('INSERT INTO ticket_escalation_rules (name, department_id, match_status, match_priority, elapsed_minutes, new_priority, new_department_id, new_status, notify_admins) VALUES (:n, :did, :ms, :mp, :em, :np, :ndid, :ns, :na)', ['n' => substr((string) $te['name'], 0, 120), 'did' => $firstDept, 'ms' => substr((string) reset($statuses), 0, 40), 'mp' => substr((string) reset($priorities), 0, 20), 'em' => max(1, (int) $te['timeelapsed']), 'np' => substr((string) ($te['newpriority'] ?? ''), 0, 20), 'ndid' => $newDept, 'ns' => substr((string) ($te['newstatus'] ?? ''), 0, 40), 'na' => trim((string) ($te['notify'] ?? '')) !== '' ? 1 : 0]);
                     $this->saveMap('tblticketescalations', (int) $te['id'], 'ticket_escalation_rules', (int) Database::lastInsertId());
                 }
             } catch (\Throwable) {
             }
         }
 
-        $rows = $src->query("SELECT * FROM tbltickets ORDER BY id ASC LIMIT {$limit} OFFSET {$offset}")->fetchAll();
-        $ins = 0; $sk = 0;
+        $params = ['cur' => $cursor];
+        $where = ['id > :cur'];
+        if (($filters['ticket_mode'] ?? 'all') === 'open') {
+            $where[] = "status != 'Closed'";
+        }
+        $stmt = $src->prepare('SELECT * FROM tbltickets WHERE ' . implode(' AND ', $where) . " ORDER BY id ASC LIMIT {$limit}");
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+
+        $ins = 0; $sk = 0; $adv = 0; $lastId = $cursor; $budgetCut = false;
+        $logs = []; $currentItem = '';
         $repStmt = $src->prepare('SELECT * FROM tblticketreplies WHERE tid = :id ORDER BY id ASC');
+
         foreach ($rows as $tk) {
-            if ($this->mapId('tbltickets', (int) $tk['id'])) { $sk++; continue; }
-            $tid = substr((string) ($tk['tid'] ?: ('T' . $tk['id'])), 0, 16);
+            if ($this->budgetExceeded($startedAt, $adv)) { $budgetCut = true; break; }
+            $lastId = (int) $tk['id'];
+            $adv++;
+            if ($this->mapId('tbltickets', $lastId)) { $sk++; continue; }
+            $tid = substr((string) ($tk['tid'] ?: ('T' . $lastId)), 0, 16);
             if (Database::fetchColumn('SELECT id FROM tickets WHERE tid = :t LIMIT 1', ['t' => $tid])) {
-                $tid = substr($tid . '-' . $tk['id'], 0, 16);
+                $tid = substr($tid . '-' . $lastId, 0, 16);
             }
             $did = $this->mapId('tblticketdepartments', (int) $tk['did']) ?: 1;
             $cid = $this->mapId('tblclients', (int) $tk['userid']) ?: null;
@@ -1019,17 +1410,19 @@ final class MigratorController
                 ['tid' => $tid, 'did' => $did, 'cid' => $cid, 'nm' => substr((string) $tk['name'], 0, 120), 'em' => substr((string) $tk['email'], 0, 191), 'sub' => substr((string) $tk['title'], 0, 255), 'pri' => $pri, 'st' => $st, 'lr' => $this->cleanDateTime($tk['lastreply'] ?? null), 'ca' => $this->cleanDateTime($tk['date'] ?? null)]
             );
             $newTid = (int) Database::lastInsertId();
-            $this->saveMap('tbltickets', (int) $tk['id'], 'tickets', $newTid);
+            $this->saveMap('tbltickets', $lastId, 'tickets', $newTid);
             if (trim((string) $tk['message']) !== '') {
                 Database::execute('INSERT INTO ticket_replies (ticket_id, client_id, message, created_at) VALUES (:tid, :cid, :msg, :ca)', ['tid' => $newTid, 'cid' => $cid, 'msg' => (string) $tk['message'], 'ca' => $this->cleanDateTime($tk['date'] ?? null)]);
             }
-            $repStmt->execute(['id' => (int) $tk['id']]);
+            $repStmt->execute(['id' => $lastId]);
             foreach ($repStmt->fetchAll() as $rp) {
                 Database::execute('INSERT INTO ticket_replies (ticket_id, client_id, admin_id, message, created_at) VALUES (:tid, :cid, :aid, :msg, :ca)', ['tid' => $newTid, 'cid' => $rp['admin'] === '' ? $cid : null, 'aid' => $rp['admin'] !== '' ? 1 : null, 'msg' => (string) $rp['message'], 'ca' => $this->cleanDateTime($rp['date'] ?? null)]);
             }
             $ins++;
+            $currentItem = "Ticket #{$tid}: " . substr((string) $tk['title'], 0, 50) . " [{$st}]";
+            if (count($logs) < 12) $logs[] = "+ {$currentItem}";
         }
-        return ['done' => count($rows) < $limit, 'processed' => count($rows), 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'logs' => ["Support batch ({$offset}): {$ins} tickets + replies imported."]];
+        return ['done' => !$budgetCut && count($rows) < $limit, 'processed' => $adv, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'nextCursor' => $lastId, 'currentItem' => $currentItem, 'logs' => $logs];
     }
 
     private function stepContentTemplates(PDO $src): array
@@ -1038,8 +1431,7 @@ final class MigratorController
         foreach ($src->query("SELECT * FROM tblemailtemplates WHERE language = '' ORDER BY id ASC") as $et) {
             $name = substr(trim((string) $et['name']), 0, 120);
             if ($name === '') continue;
-            $ex = Database::fetchColumn('SELECT id FROM email_templates WHERE name = :n LIMIT 1', ['n' => $name]);
-            if ($ex) { $sk++; continue; }
+            if (Database::fetchColumn('SELECT id FROM email_templates WHERE name = :n LIMIT 1', ['n' => $name])) { $sk++; continue; }
             Database::execute(
                 'INSERT INTO email_templates (type, name, subject, message, disabled, from_name, from_email, copy_to, plain_text) VALUES (:t, :n, :s, :m, :d, :fn, :fe, :ct, :pt)',
                 ['t' => substr((string) ($et['type'] ?: 'general'), 0, 32), 'n' => $name, 's' => substr((string) $et['subject'], 0, 255), 'm' => (string) $et['message'], 'd' => !empty($et['disabled']) ? 1 : 0, 'fn' => substr((string) ($et['fromname'] ?? ''), 0, 120), 'fe' => substr((string) ($et['fromemail'] ?? ''), 0, 191), 'ct' => substr((string) ($et['copyto'] ?? ''), 0, 255), 'pt' => !empty($et['plaintext']) ? 1 : 0]
@@ -1055,9 +1447,7 @@ final class MigratorController
         $kbLinks = [];
         try {
             foreach ($src->query('SELECT categoryid, articleid FROM tblknowledgebaselinks') as $kl) {
-                if (!isset($kbLinks[(int) $kl['articleid']])) {
-                    $kbLinks[(int) $kl['articleid']] = (int) $kl['categoryid'];
-                }
+                if (!isset($kbLinks[(int) $kl['articleid']])) $kbLinks[(int) $kl['articleid']] = (int) $kl['categoryid'];
             }
         } catch (\Throwable) {
         }
@@ -1066,10 +1456,7 @@ final class MigratorController
             if ($this->mapId('tblknowledgebase', (int) $ka['id'])) { $sk++; continue; }
             $srcCatId = $kbLinks[(int) $ka['id']] ?? (int) ($ka['parentid'] ?? 0);
             $catId = $this->mapId('tblknowledgebasecats', $srcCatId) ?: $defaultKbCat;
-            Database::execute(
-                'INSERT INTO knowledgebase_articles (category_id, title, article, views) VALUES (:cid, :t, :a, :v)',
-                ['cid' => $catId, 't' => substr((string) $ka['title'], 0, 200), 'a' => (string) $ka['article'], 'v' => max(0, (int) $ka['views'])]
-            );
+            Database::execute('INSERT INTO knowledgebase_articles (category_id, title, article, views) VALUES (:cid, :t, :a, :v)', ['cid' => $catId, 't' => substr((string) $ka['title'], 0, 200), 'a' => (string) $ka['article'], 'v' => max(0, (int) $ka['views'])]);
             $this->saveMap('tblknowledgebase', (int) $ka['id'], 'knowledgebase_articles', (int) Database::lastInsertId());
             $ins++;
         }
@@ -1090,15 +1477,12 @@ final class MigratorController
             foreach ($src->query('SELECT * FROM tblticketpredefinedreplies ORDER BY id ASC') as $pr) {
                 if ($this->mapId('tblticketpredefinedreplies', (int) $pr['id'])) { $sk++; continue; }
                 $catName = substr((string) ($prCats[(int) ($pr['catid'] ?? 0)] ?? 'General'), 0, 100) ?: 'General';
-                Database::execute(
-                    'INSERT INTO predefined_replies (category, title, reply) VALUES (:c, :t, :r)',
-                    ['c' => $catName, 't' => substr((string) $pr['name'], 0, 150), 'r' => (string) $pr['reply']]
-                );
+                Database::execute('INSERT INTO predefined_replies (category, title, reply) VALUES (:c, :t, :r)', ['c' => $catName, 't' => substr((string) $pr['name'], 0, 150), 'r' => (string) $pr['reply']]);
                 $this->saveMap('tblticketpredefinedreplies', (int) $pr['id'], 'predefined_replies', (int) Database::lastInsertId());
                 $ins++;
             }
         } catch (\Throwable) {
         }
-        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'logs' => ["Email Templates, KB, Announcements & Predefined Replies imported ({$ins} added)."]];
+        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'currentItem' => 'Email Templates, KB & Replies', 'logs' => ["Email Templates, KB, Announcements & Predefined Replies imported ({$ins} added)."]];
     }
 }

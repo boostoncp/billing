@@ -9,6 +9,10 @@ namespace App\Services;
  */
 final class WhmcsCrypto
 {
+    /** @var array<string, string> */
+    private static array $memCache = [];
+    private static ?string $apiMode = null;
+
     /**
      * Decrypts a WHMCS cipher value using Live API first (if configured), then offline hash fallbacks.
      */
@@ -18,6 +22,9 @@ final class WhmcsCrypto
         if ($cipher === '') {
             return '';
         }
+        if (isset(self::$memCache[$cipher])) {
+            return self::$memCache[$cipher];
+        }
 
         // 1. Live WHMCS DecryptPassword API (official & guarantees 100% WHMCS 8.x parity)
         $apiUrl  = rtrim(trim((string) ($cfg['api_url'] ?? '')), '/');
@@ -26,7 +33,7 @@ final class WhmcsCrypto
         if ($apiUrl !== '' && $apiId !== '' && $apiSec !== '') {
             $res = self::decryptViaApi($apiUrl, $apiId, $apiSec, $cipher);
             if ($res !== null) {
-                return $res;
+                return self::$memCache[$cipher] = $res;
             }
         }
 
@@ -35,7 +42,7 @@ final class WhmcsCrypto
         if ($ccHash !== '') {
             $offline = self::decryptOffline($cipher, $ccHash);
             if ($offline !== null) {
-                return $offline;
+                return self::$memCache[$cipher] = $offline;
             }
         }
 
@@ -51,49 +58,50 @@ final class WhmcsCrypto
             ? $baseUrl
             : ($baseUrl . '/includes/api.php');
 
-        $payload = [
-            'action'       => 'DecryptPassword',
-            'identifier'   => $identifier,
-            'secret'       => $secret,
-            'password2'    => $cipher,
-            'responsetype' => 'json',
-        ];
-        // Also support Admin username + md5(password) if identifier does not look like an API credential
-        $ch = curl_init($endpoint);
-        if ($ch === false) {
-            return null;
-        }
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST           => true,
-            CURLOPT_POSTFIELDS     => http_build_query($payload),
-            CURLOPT_TIMEOUT        => 8,
-            CURLOPT_CONNECTTIMEOUT => 4,
-            CURLOPT_SSL_VERIFYPEER => false,
-            CURLOPT_HTTPHEADER     => ['Accept: application/json'],
-        ]);
-        $raw = curl_exec($ch);
-        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        if ($code === 200 && is_string($raw)) {
-            $json = json_decode($raw, true);
-            if (is_array($json) && ($json['result'] ?? '') === 'success' && isset($json['password'])) {
-                return (string) $json['password'];
+        static $ch = null;
+        static $lastEndpoint = '';
+        if ($ch === null || $lastEndpoint !== $endpoint) {
+            $ch = curl_init($endpoint);
+            if ($ch === false) {
+                return null;
             }
-            // Retry with username + password if API credentials were admin login
-            if (is_array($json) && stripos((string) ($json['message'] ?? ''), 'Authentication') !== false) {
-                $payload2 = [
-                    'action'       => 'DecryptPassword',
-                    'username'     => $identifier,
-                    'password'     => md5($secret),
-                    'password2'    => $cipher,
-                    'responsetype' => 'json',
-                ];
-                curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($payload2));
-                $raw2 = curl_exec($ch);
-                $j2 = is_string($raw2) ? json_decode($raw2, true) : null;
-                if (is_array($j2) && ($j2['result'] ?? '') === 'success' && isset($j2['password'])) {
-                    return (string) $j2['password'];
-                }
+            $lastEndpoint = $endpoint;
+        }
+
+        $sendCall = static function (array $fields) use ($ch): array {
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_POST           => true,
+                CURLOPT_POSTFIELDS     => http_build_query($fields),
+                CURLOPT_TIMEOUT        => 4,
+                CURLOPT_CONNECTTIMEOUT => 2,
+                CURLOPT_SSL_VERIFYPEER => false,
+                CURLOPT_HTTPHEADER     => ['Accept: application/json'],
+            ]);
+            $raw  = curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $json = ($code === 200 && is_string($raw)) ? json_decode($raw, true) : null;
+            return is_array($json) ? $json : [];
+        };
+
+        $apiPayload = ['action' => 'DecryptPassword', 'identifier' => $identifier, 'secret' => $secret, 'password2' => $cipher, 'responsetype' => 'json'];
+        $adminPayload = ['action' => 'DecryptPassword', 'username' => $identifier, 'password' => md5($secret), 'password2' => $cipher, 'responsetype' => 'json'];
+
+        if (self::$apiMode === 'admin') {
+            $j2 = $sendCall($adminPayload);
+            return ($j2['result'] ?? '') === 'success' && isset($j2['password']) ? (string) $j2['password'] : null;
+        }
+
+        $json = $sendCall($apiPayload);
+        if (($json['result'] ?? '') === 'success' && isset($json['password'])) {
+            self::$apiMode = 'api';
+            return (string) $json['password'];
+        }
+        if (self::$apiMode === null && stripos((string) ($json['message'] ?? ''), 'Authentication') !== false) {
+            $j2 = $sendCall($adminPayload);
+            if (($j2['result'] ?? '') === 'success' && isset($j2['password'])) {
+                self::$apiMode = 'admin';
+                return (string) $j2['password'];
             }
         }
         return null;
