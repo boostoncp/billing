@@ -731,6 +731,17 @@ final class SetupController
             $remoteStats[$sid] = Cache::get("server:remote_stats:{$sid}");
         }
 
+        $groups = Database::fetchAll(
+            "SELECT sg.*, GROUP_CONCAT(s.name ORDER BY s.id ASC SEPARATOR ', ') AS server_names
+             FROM server_groups sg
+             LEFT JOIN servers s ON s.group_id = sg.id
+             GROUP BY sg.id
+             ORDER BY sg.id ASC"
+        );
+        $groupAction = (string) ($_GET['action'] ?? '');
+        $editGroupId = (int) ($_GET['group_id'] ?? 0);
+        $editGroup = $editGroupId > 0 ? Database::fetchOne('SELECT * FROM server_groups WHERE id = :id LIMIT 1', ['id' => $editGroupId]) : null;
+
         view('admin/setup/servers', [
             'pageTitle'     => 'Servers',
             'admin'         => $admin,
@@ -738,12 +749,57 @@ final class SetupController
             'version'       => Settings::get('version', '1.0.0'),
             'cacheDriver'   => Cache::driver(),
             'servers'       => $servers,
+            'groups'        => $groups,
+            'groupAction'   => $groupAction,
+            'editGroup'     => $editGroup,
             'remoteStats'   => $remoteStats,
             'editServer'    => $editServer,
             'serverModules' => ModuleLoader::listServerModules(),
             'success'       => flash('success'),
             'error'         => flash('error'),
         ]);
+    }
+
+    public function saveServerGroup(): void
+    {
+        Auth::requireAdmin();
+        $gid  = (int) ($_POST['group_id'] ?? 0);
+        $name = trim((string) ($_POST['name'] ?? ''));
+        $fill = in_array($_POST['fill_type'] ?? 'least_used', ['least_used', 'fill_until_full'], true) ? (string) $_POST['fill_type'] : 'least_used';
+        $sids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['server_ids'] ?? [])))));
+
+        if ($name === '') {
+            flash('error', 'Server Group name is required.');
+            redirect(admin_url('setup/servers'));
+        }
+
+        if ($gid > 0) {
+            Database::execute('UPDATE server_groups SET name = :n, fill_type = :ft WHERE id = :id', ['n' => $name, 'ft' => $fill, 'id' => $gid]);
+            flash('success', "Server group '{$name}' updated.");
+        } else {
+            Database::execute('INSERT INTO server_groups (name, fill_type) VALUES (:n, :ft)', ['n' => $name, 'ft' => $fill]);
+            $gid = (int) Database::lastInsertId();
+            flash('success', "Server group '{$name}' created.");
+        }
+
+        Database::execute('UPDATE servers SET group_id = NULL WHERE group_id = :gid', ['gid' => $gid]);
+        if (!empty($sids)) {
+            $inSql = implode(',', $sids);
+            Database::execute("UPDATE servers SET group_id = :gid WHERE id IN ({$inSql})", ['gid' => $gid]);
+        }
+        redirect(admin_url('setup/servers'));
+    }
+
+    public function deleteServerGroup(array $params): void
+    {
+        Auth::requireAdmin();
+        $gid = (int) ($params['id'] ?? 0);
+        if ($gid > 0) {
+            Database::execute('UPDATE servers SET group_id = NULL WHERE group_id = :gid', ['gid' => $gid]);
+            Database::execute('DELETE FROM server_groups WHERE id = :id', ['id' => $gid]);
+            flash('success', 'Server group deleted.');
+        }
+        redirect(admin_url('setup/servers'));
     }
 
     public function storeServer(): void

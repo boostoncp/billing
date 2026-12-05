@@ -149,6 +149,8 @@ $router->post('/admin/setup/products/{id}', [SetupController::class, 'updateProd
 $router->post('/admin/setup/products/{id}/delete', [SetupController::class, 'deleteProduct']);
 $router->get('/admin/setup/servers', [SetupController::class, 'servers']);
 $router->post('/admin/setup/servers', [SetupController::class, 'storeServer']);
+$router->post('/admin/setup/servers/groups', [SetupController::class, 'saveServerGroup']);
+$router->post('/admin/setup/servers/groups/{id}/delete', [SetupController::class, 'deleteServerGroup']);
 $router->post('/admin/setup/servers/test-draft', [SetupController::class, 'testDraftServer']);
 $router->post('/admin/setup/servers/{id}/update', [SetupController::class, 'updateServer']);
 $router->post('/admin/setup/servers/{id}/test', [SetupController::class, 'testServer']);

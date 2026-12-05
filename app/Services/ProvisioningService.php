@@ -17,6 +17,16 @@ final class ProvisioningService
     public static function pickDefaultServer(string $module = 'boostoncp', int $groupId = 0): ?array
     {
         if ($groupId > 0) {
+            $fillType = (string) Database::fetchColumn('SELECT fill_type FROM server_groups WHERE id = :gid LIMIT 1', ['gid' => $groupId]);
+            if ($fillType === 'fill_until_full') {
+                $srv = Database::fetchOne(
+                    'SELECT * FROM servers WHERE group_id = :gid AND disabled = 0 AND active_accounts < max_accounts ORDER BY id ASC LIMIT 1',
+                    ['gid' => $groupId]
+                );
+                if ($srv) {
+                    return $srv;
+                }
+            }
             $srv = Database::fetchOne(
                 'SELECT * FROM servers WHERE group_id = :gid AND disabled = 0 ORDER BY active_accounts ASC, id ASC LIMIT 1',
                 ['gid' => $groupId]
