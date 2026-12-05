@@ -9,6 +9,7 @@ use App\Core\Crypto;
 use App\Core\Database;
 use App\Core\Settings;
 use App\Services\GatewayConfig;
+use App\Services\ModuleLoader;
 use App\Services\WhmcsCrypto;
 use PDO;
 
@@ -128,13 +129,18 @@ final class MigratorController
                 $gwCount = (int) $src->query("SELECT COUNT(DISTINCT gateway) FROM tblpaymentgateways WHERE gateway != ''")->fetchColumn();
             } catch (\Throwable) {
             }
+            $regCount = 0;
+            try {
+                $regCount = (int) $src->query("SELECT COUNT(DISTINCT registrar) FROM tblregistrars WHERE registrar != ''")->fetchColumn();
+            } catch (\Throwable) {
+            }
 
             $modules = [
                 [
                     'key'     => 'configuration_gateways',
-                    'label'   => 'General Configuration & Payment Gateways',
-                    'desc'    => 'tblconfiguration (company, email, invoice/tax rules, nameservers) & tblpaymentgateways',
-                    'total'   => $count('SELECT COUNT(*) FROM tblconfiguration') + $gwCount,
+                    'label'   => 'General Configuration, Payment Gateways & Registrars',
+                    'desc'    => 'tblconfiguration, tblpaymentgateways, tblregistrars (decrypted credentials)',
+                    'total'   => $count('SELECT COUNT(*) FROM tblconfiguration') + $gwCount + $regCount,
                     'chunked' => false,
                 ],
                 [
@@ -237,9 +243,9 @@ final class MigratorController
                 ],
                 [
                     'key'     => 'content_templates',
-                    'label'   => 'Email Templates, Knowledgebase, Announcements & Predefined Replies',
-                    'desc'    => 'tblemailtemplates, tblknowledgebasecats, tblknowledgebase, tblannouncements, tblticketpredefinedreplies',
-                    'total'   => $count('SELECT COUNT(*) FROM tblemailtemplates') + $count('SELECT COUNT(*) FROM tblknowledgebase') + $count('SELECT COUNT(*) FROM tblannouncements') + $count('SELECT COUNT(*) FROM tblticketpredefinedreplies'),
+                    'label'   => 'Email Templates, KB, Announcements, Replies, Downloads & To-Do',
+                    'desc'    => 'tblemailtemplates, tblknowledgebasecats, tblknowledgebase, tblannouncements, tblticketpredefinedreplies, tbldownloads, tbltodolist',
+                    'total'   => $count('SELECT COUNT(*) FROM tblemailtemplates') + $count('SELECT COUNT(*) FROM tblknowledgebase') + $count('SELECT COUNT(*) FROM tblannouncements') + $count('SELECT COUNT(*) FROM tblticketpredefinedreplies') + $count('SELECT COUNT(*) FROM tbldownloads') + $count('SELECT COUNT(*) FROM tbltodolist'),
                     'chunked' => false,
                 ],
             ];
@@ -393,7 +399,7 @@ final class MigratorController
             @set_time_limit(45);
 
             $res = match ($step) {
-                'configuration_gateways' => $this->stepConfigurationGateways($src, $dupMode),
+                'configuration_gateways' => $this->stepConfigurationGateways($src, $cfg, $dupMode),
                 'currencies_tax'         => $this->stepCurrenciesTax($src),
                 'client_groups_fields'   => $this->stepClientGroupsFields($src),
                 'clients'                => $this->stepClients($src, $cursor, $limit, $dupMode, $filters, $startedAt),
@@ -527,9 +533,9 @@ final class MigratorController
         return substr($v, 0, 19);
     }
 
-    private function stepConfigurationGateways(PDO $src, string $dupMode): array
+    private function stepConfigurationGateways(PDO $src, array $cfg, string $dupMode): array
     {
-        $ins = 0; $upd = 0; $sk = 0; $logs = [];
+        $ins = 0; $upd = 0; $sk = 0; $decCnt = 0; $logs = [];
         $whmcsCfg = [];
         try {
             foreach ($src->query('SELECT setting, value FROM tblconfiguration') as $row) {
@@ -620,7 +626,46 @@ final class MigratorController
             $logs[] = 'Payment gateway sync warning: ' . $e->getMessage();
         }
 
-        return ['done' => true, 'processed' => $ins + $upd + $sk, 'inserted' => $ins, 'updated' => $upd, 'skipped' => $sk, 'decrypted' => 0, 'currentItem' => 'Configuration & Gateways', 'logs' => $logs];
+        try {
+            $byReg = [];
+            foreach ($src->query("SELECT registrar, setting, value FROM tblregistrars WHERE registrar != '' ORDER BY id ASC") as $rg) {
+                $slug = strtolower(preg_replace('/[^a-z0-9_]/i', '', (string) $rg['registrar']));
+                if ($slug === '') continue;
+                $rawVal = (string) $rg['value'];
+                $decVal = WhmcsCrypto::decrypt($rawVal, $cfg);
+                if ($decVal !== '') {
+                    $decCnt++;
+                    $byReg[$slug][(string) $rg['setting']] = $decVal;
+                } else {
+                    $byReg[$slug][(string) $rg['setting']] = $rawVal;
+                }
+            }
+            foreach ($byReg as $slug => $regFields) {
+                $schema = ModuleLoader::getRegistrarSchema($slug);
+                if (!empty($schema['fields'])) {
+                    ModuleLoader::saveRegistrarSettings($slug, $regFields);
+                } else {
+                    foreach ($regFields as $k => $v) {
+                        $cleanKey = preg_replace('/[^a-z0-9_]/i', '', (string) $k);
+                        if ($cleanKey === '' || $v === '') continue;
+                        $isSec = (str_contains(strtolower($cleanKey), 'pass') || str_contains(strtolower($cleanKey), 'key') || str_contains(strtolower($cleanKey), 'secret'));
+                        $store = ($isSec && defined('APP_KEY') && APP_KEY !== '') ? Crypto::encrypt($v, APP_KEY) : $v;
+                        Database::execute(
+                            "INSERT INTO module_configs (module_type, module_name, setting_key, setting_value, is_encrypted)
+                             VALUES ('registrar', :m, :k, :v, :e)
+                             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), is_encrypted = VALUES(is_encrypted)",
+                            ['m' => $slug, 'k' => $cleanKey, 'v' => $store, 'e' => $isSec ? 1 : 0]
+                        );
+                    }
+                }
+                $ins++;
+                $logs[] = "Registrar synced: {$slug}" . ($decCnt > 0 ? ' [Credentials decrypted]' : '');
+            }
+        } catch (\Throwable $e) {
+            $logs[] = 'Registrar sync warning: ' . $e->getMessage();
+        }
+
+        return ['done' => true, 'processed' => $ins + $upd + $sk, 'inserted' => $ins, 'updated' => $upd, 'skipped' => $sk, 'decrypted' => $decCnt, 'currentItem' => 'Config, Gateways & Registrars', 'logs' => $logs];
     }
 
     private function stepCurrenciesTax(PDO $src): array
@@ -877,6 +922,13 @@ final class MigratorController
             $ins++;
         }
 
+        $tplNames = [];
+        try {
+            foreach ($src->query("SELECT id, name FROM tblemailtemplates WHERE language = ''") as $etRow) {
+                $tplNames[(int) $etRow['id']] = (string) $etRow['name'];
+            }
+        } catch (\Throwable) {
+        }
         $pricingStmt = $src->prepare("SELECT * FROM tblpricing WHERE type = 'product' AND relid = :pid");
         foreach ($src->query('SELECT * FROM tblproducts ORDER BY id ASC') as $sp) {
             if (!empty($allowedPgs) && !in_array((int) $sp['gid'], $allowedPgs, true)) {
@@ -890,18 +942,39 @@ final class MigratorController
 
             $type = in_array($sp['type'], ['hostingaccount', 'reselleraccount', 'server', 'other'], true) ? $sp['type'] : 'hostingaccount';
             $payType = in_array($sp['paytype'], ['free', 'onetime', 'recurring'], true) ? $sp['paytype'] : 'recurring';
-            $autoMap = ['onpayment' => 'on_payment', 'order' => 'on_order', 'admin' => 'on_accept', '' => 'manual'];
+            $autoMap = ['payment' => 'on_payment', 'onpayment' => 'on_payment', 'order' => 'on_order', 'admin' => 'on_accept', '' => 'manual'];
             $autoSetup = $autoMap[strtolower((string) $sp['autosetup'])] ?? 'on_payment';
             $sgId = $this->mapId('tblservergroups', (int) $sp['servergroup']) ?: null;
+            $cfgOpts = [];
+            for ($ci = 1; $ci <= 10; $ci++) {
+                $ck = 'configoption' . $ci;
+                if (isset($sp[$ck]) && trim((string) $sp[$ck]) !== '') {
+                    $cfgOpts[$ck] = (string) $sp[$ck];
+                }
+            }
+            $freeType = (string) ($sp['freedomain'] ?? 'none');
+            if (!in_array($freeType, ['once', 'recurring'], true)) $freeType = 'none';
+            $affMode = (string) ($sp['affiliatepaytype'] ?? 'default');
+            if (!in_array($affMode, ['percentage', 'fixed', 'none'], true)) $affMode = 'default';
             $modCfg = [
-                'package'           => (string) ($sp['configoption1'] ?: 'default'),
-                'show_domain'       => !empty($sp['showdomainoptions']) ? 1 : 0,
-                'apply_tax'         => !empty($sp['tax']) ? 1 : 0,
-                'featured'          => !empty($sp['is_featured']) ? 1 : 0,
-                'retired'           => !empty($sp['retired']) ? 1 : 0,
-                'free_domain'       => (string) ($sp['freedomain'] ?? ''),
-                'free_domain_terms' => array_filter(explode(',', (string) ($sp['freedomainpaymentterms'] ?? ''))),
-                'free_domain_tlds'  => (string) ($sp['freedomaintlds'] ?? ''),
+                'package'             => (string) ($sp['configoption1'] ?: 'default'),
+                'configoptions'       => $cfgOpts,
+                'welcome_email'       => $tplNames[(int) ($sp['welcomeemail'] ?? 0)] ?? '',
+                'tagline'             => (string) ($sp['tagline'] ?? ''),
+                'short_description'   => (string) ($sp['short_description'] ?? ''),
+                'slug'                => strtolower(trim((string) preg_replace('/[^a-z0-9-]+/i', '-', $sp['slug'] ?: $sp['name']), '-')),
+                'color'               => (string) (($sp['color'] ?? '') ?: '#2563eb'),
+                'require_domain'      => !empty($sp['showdomainoptions']) ? 1 : 0,
+                'apply_tax'           => !empty($sp['tax']) ? 1 : 0,
+                'featured'            => !empty($sp['is_featured']) ? 1 : 0,
+                'retired'             => !empty($sp['retired']) ? 1 : 0,
+                'upgrade_config_opts' => !empty($sp['configoptionsupgrade']) ? 1 : 0,
+                'auto_terminate_days' => max(0, (int) ($sp['autoterminatedays'] ?? 0)),
+                'free_domain_type'    => $freeType,
+                'free_domain_terms'   => array_values(array_filter(explode(',', (string) ($sp['freedomainpaymentterms'] ?? '')))),
+                'free_domain_tlds'    => array_values(array_filter(explode(',', (string) ($sp['freedomaintlds'] ?? '')))),
+                'affiliate_mode'      => $affMode,
+                'affiliate_amount'    => (float) ($sp['affiliatepayamount'] ?? 0),
             ];
             Database::execute(
                 'INSERT INTO products (group_id, type, name, description, pay_type, server_module, server_group_id, module_config, auto_setup, stock_control, qty, hidden, sort_order)
@@ -948,6 +1021,21 @@ final class MigratorController
             $this->saveMap('tblcustomfields', (int) $pcf['id'], 'product_custom_fields', (int) Database::lastInsertId());
             $ins++;
         }
+        try {
+            $upgByPid = [];
+            foreach ($src->query('SELECT product_id, upgrade_product_id FROM tblproduct_upgrade_products') as $up) {
+                $pFrom = $this->mapId('tblproducts', (int) $up['product_id']);
+                $pTo   = $this->mapId('tblproducts', (int) $up['upgrade_product_id']);
+                if ($pFrom > 0 && $pTo > 0) $upgByPid[$pFrom][] = $pTo;
+            }
+            foreach ($upgByPid as $pidKey => $toList) {
+                $rawCfg = (string) (Database::fetchColumn('SELECT module_config FROM products WHERE id = :id LIMIT 1', ['id' => $pidKey]) ?: '{}');
+                $arrCfg = json_decode($rawCfg, true) ?: [];
+                $arrCfg['upgrade_products'] = array_values(array_unique($toList));
+                Database::execute('UPDATE products SET module_config = :mc WHERE id = :id', ['mc' => json_encode($arrCfg, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'id' => $pidKey]);
+            }
+        } catch (\Throwable) {
+        }
         return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'currentItem' => $currentItem ?: 'Products & Custom Fields', 'logs' => $logs ?: ["Products synced ({$ins} added)."]];
     }
 
@@ -960,15 +1048,30 @@ final class MigratorController
             $mappedPid = $this->mapId('tblproducts', (int) $lr['pid']);
             if ($mappedPid > 0) $linksByGid[(int) $lr['gid']][] = $mappedPid;
         }
+        $cfgByPid = [];
         foreach ($src->query('SELECT * FROM tblproductconfiggroups ORDER BY id ASC') as $cg) {
-            if ($this->mapId('tblproductconfiggroups', (int) $cg['id'])) { $sk++; continue; }
-            $ap = array_values(array_unique($linksByGid[(int) $cg['id']] ?? []));
-            Database::execute(
-                'INSERT INTO configurable_option_groups (name, description, assigned_products) VALUES (:n, :d, :ap)',
-                ['n' => substr((string) $cg['name'], 0, 120), 'd' => substr((string) $cg['description'], 0, 255), 'ap' => json_encode($ap)]
-            );
-            $this->saveMap('tblproductconfiggroups', (int) $cg['id'], 'configurable_option_groups', (int) Database::lastInsertId());
-            $ins++;
+            $mappedGid = $this->mapId('tblproductconfiggroups', (int) $cg['id']);
+            if ($mappedGid === 0) {
+                $ap = array_values(array_unique($linksByGid[(int) $cg['id']] ?? []));
+                Database::execute(
+                    'INSERT INTO configurable_option_groups (name, description, assigned_products) VALUES (:n, :d, :ap)',
+                    ['n' => substr((string) $cg['name'], 0, 120), 'd' => substr((string) $cg['description'], 0, 255), 'ap' => json_encode($ap)]
+                );
+                $mappedGid = (int) Database::lastInsertId();
+                $this->saveMap('tblproductconfiggroups', (int) $cg['id'], 'configurable_option_groups', $mappedGid);
+                $ins++;
+            } else {
+                $sk++;
+            }
+            foreach (array_unique($linksByGid[(int) $cg['id']] ?? []) as $pidVal) {
+                $cfgByPid[$pidVal][] = $mappedGid;
+            }
+        }
+        foreach ($cfgByPid as $pidVal => $gidList) {
+            $rawCfg = (string) (Database::fetchColumn('SELECT module_config FROM products WHERE id = :id LIMIT 1', ['id' => $pidVal]) ?: '{}');
+            $arrCfg = json_decode($rawCfg, true) ?: [];
+            $arrCfg['config_option_groups'] = array_values(array_unique($gidList));
+            Database::execute('UPDATE products SET module_config = :mc WHERE id = :id', ['mc' => json_encode($arrCfg, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'id' => $pidVal]);
         }
 
         $subStmt = $src->prepare('SELECT * FROM tblproductconfigoptionssub WHERE configid = :cid ORDER BY sortorder ASC, id ASC');
@@ -1249,6 +1352,7 @@ final class MigratorController
         $logs = []; $currentItem = '';
         $itStmt = $src->prepare('SELECT * FROM tblinvoiceitems WHERE invoiceid = :iid');
         $txStmt = $src->prepare('SELECT * FROM tblaccounts WHERE invoiceid = :iid');
+        $ordStmt = $src->prepare('SELECT id FROM tblorders WHERE invoiceid = :iid');
 
         foreach ($rows as $si) {
             if ($this->budgetExceeded($startedAt, $adv)) { $budgetCut = true; break; }
@@ -1258,7 +1362,11 @@ final class MigratorController
             $cid = $this->mapId('tblclients', (int) $si['userid']);
             if ($ex > 0 || $cid === 0) { $sk++; continue; }
             $st = in_array($si['status'], ['Draft', 'Unpaid', 'Paid', 'Overdue', 'Cancelled', 'Refunded', 'Collections'], true) ? $si['status'] : 'Unpaid';
-            $invNum = substr((string) ($si['invoicenum'] ?: ('WHM-' . $lastId)), 0, 32);
+            $rawNum = trim((string) ($si['invoicenum'] ?: $lastId));
+            $invNum = substr($rawNum, 0, 32);
+            if (Database::fetchColumn('SELECT id FROM invoices WHERE invoice_num = :n LIMIT 1', ['n' => $invNum])) {
+                $invNum = substr('WHM-' . $rawNum, 0, 32);
+            }
             $currentItem = "Invoice #{$invNum} [{$st}] ({$si['total']})";
 
             Database::execute(
@@ -1274,6 +1382,13 @@ final class MigratorController
             );
             $newIid = (int) Database::lastInsertId();
             $this->saveMap('tblinvoices', $lastId, 'invoices', $newIid);
+            $ordStmt->execute(['iid' => $lastId]);
+            foreach ($ordStmt->fetchAll() as $ordMatch) {
+                $mappedOid = $this->mapId('tblorders', (int) $ordMatch['id']);
+                if ($mappedOid > 0) {
+                    Database::execute('UPDATE orders SET invoice_id = :iid WHERE id = :oid', ['iid' => $newIid, 'oid' => $mappedOid]);
+                }
+            }
             $ins++;
             if (count($logs) < 12) $logs[] = "+ {$currentItem}";
 
@@ -1483,6 +1598,39 @@ final class MigratorController
             }
         } catch (\Throwable) {
         }
-        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'currentItem' => 'Email Templates, KB & Replies', 'logs' => ["Email Templates, KB, Announcements & Predefined Replies imported ({$ins} added)."]];
+        try {
+            $dlCats = [];
+            try {
+                foreach ($src->query('SELECT id, name FROM tbldownloadcats') as $dc) {
+                    $dlCats[(int) $dc['id']] = (string) $dc['name'];
+                }
+            } catch (\Throwable) {
+            }
+            foreach ($src->query('SELECT * FROM tbldownloads ORDER BY id ASC') as $dl) {
+                if ($this->mapId('tbldownloads', (int) $dl['id'])) { $sk++; continue; }
+                $cat = substr((string) ($dlCats[(int) ($dl['category'] ?? 0)] ?? 'General'), 0, 80) ?: 'General';
+                Database::execute(
+                    'INSERT INTO downloads (title, category, file_url, description, downloads_count) VALUES (:t, :c, :u, :d, :cnt)',
+                    ['t' => substr((string) $dl['title'], 0, 160), 'c' => $cat, 'u' => substr((string) ($dl['location'] ?? ''), 0, 255), 'd' => (string) ($dl['description'] ?? ''), 'cnt' => max(0, (int) ($dl['downloads'] ?? 0))]
+                );
+                $this->saveMap('tbldownloads', (int) $dl['id'], 'downloads', (int) Database::lastInsertId());
+                $ins++;
+            }
+        } catch (\Throwable) {
+        }
+        try {
+            foreach ($src->query('SELECT * FROM tbltodolist ORDER BY id ASC') as $td) {
+                if ($this->mapId('tbltodolist', (int) $td['id'])) { $sk++; continue; }
+                $st = in_array($td['status'], ['New', 'Pending', 'In Progress', 'Completed', 'Postponed'], true) ? $td['status'] : 'Pending';
+                Database::execute(
+                    'INSERT INTO todos (title, description, status, due_date) VALUES (:t, :d, :st, :dd)',
+                    ['t' => substr((string) $td['title'], 0, 200), 'd' => (string) ($td['description'] ?? ''), 'st' => $st, 'dd' => $this->cleanDate($td['duedate'] ?? null)]
+                );
+                $this->saveMap('tbltodolist', (int) $td['id'], 'todos', (int) Database::lastInsertId());
+                $ins++;
+            }
+        } catch (\Throwable) {
+        }
+        return ['done' => true, 'processed' => $ins + $sk, 'inserted' => $ins, 'updated' => 0, 'skipped' => $sk, 'decrypted' => 0, 'currentItem' => 'Templates, KB, Downloads & To-Do', 'logs' => ["Templates, KB, Announcements, Replies, Downloads & To-Do imported ({$ins} added)."]];
     }
 }
