@@ -117,6 +117,7 @@ final class SetupController
             'orderform_template', 'tos_url', 'auto_redirect_checkout',
             // Domains
             'default_ns1', 'default_ns2', 'default_ns3', 'default_ns4',
+            'domain_dns_price', 'domain_email_price', 'domain_idprotect_price',
             // Mail
             'mail_driver', 'mail_encoding', 'smtp_from_name', 'smtp_from_email', 'mail_bcc',
             'mail_signature', 'mail_header_html', 'mail_footer_html',
@@ -177,6 +178,7 @@ final class SetupController
             'enable_language_menu', 'phone_cc_input',
             'enable_tos', 'allow_order_notes', 'block_existing_domains', 'only_auto_provision_existing', 'enable_cart_recommendations',
             'allow_domain_register', 'allow_domain_transfer', 'allow_own_domain', 'allow_idn_domains',
+            'domain_dns_enabled', 'domain_email_enabled', 'domain_idprotect_enabled',
             'auto_renew_on_payment', 'domain_sync_enabled', 'domain_sync_next_due', 'allow_client_whois_edit',
             'ticket_client_only', 'show_closed_tickets', 'kb_suggest_on_ticket', 'ticket_rating_enabled', 'ticket_email_all_replies',
             'continuous_invoice_gen', 'sequential_paid_numbering', 'enable_invoice_tax',

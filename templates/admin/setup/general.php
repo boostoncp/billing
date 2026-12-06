@@ -384,6 +384,38 @@ $activeTab = $activeTab ?? 'general';
             <div class="col-md-3"><label class="form-label">Default Nameserver 3</label><input type="text" name="default_ns3" class="form-control" value="<?= e($v('default_ns3')) ?>"></div>
             <div class="col-md-3"><label class="form-label">Default Nameserver 4</label><input type="text" name="default_ns4" class="form-control" value="<?= e($v('default_ns4')) ?>"></div>
 
+            <div class="col-12"><hr class="my-1"><h4 class="h6 fw-semibold mb-0">Domain Addons &amp; Pricing</h4></div>
+            <div class="col-md-4">
+              <div class="border rounded p-2 bg-body-tertiary">
+                <label class="form-check form-switch mb-2">
+                  <input type="checkbox" name="domain_dns_enabled" value="1" class="form-check-input" <?= $isOn('domain_dns_enabled', '1') ? 'checked' : '' ?>>
+                  <span class="form-check-label fw-medium">Offer DNS Management</span>
+                </label>
+                <label class="form-label small mb-1">Yearly Price (0 = Free)</label>
+                <input type="number" step="0.01" min="0" name="domain_dns_price" class="form-control form-control-sm" value="<?= e($v('domain_dns_price', '0.00')) ?>">
+              </div>
+            </div>
+            <div class="col-md-4">
+              <div class="border rounded p-2 bg-body-tertiary">
+                <label class="form-check form-switch mb-2">
+                  <input type="checkbox" name="domain_email_enabled" value="1" class="form-check-input" <?= $isOn('domain_email_enabled', '1') ? 'checked' : '' ?>>
+                  <span class="form-check-label fw-medium">Offer Email Forwarding</span>
+                </label>
+                <label class="form-label small mb-1">Yearly Price (0 = Free)</label>
+                <input type="number" step="0.01" min="0" name="domain_email_price" class="form-control form-control-sm" value="<?= e($v('domain_email_price', '0.00')) ?>">
+              </div>
+            </div>
+            <div class="col-md-4">
+              <div class="border rounded p-2 bg-body-tertiary">
+                <label class="form-check form-switch mb-2">
+                  <input type="checkbox" name="domain_idprotect_enabled" value="1" class="form-check-input" <?= $isOn('domain_idprotect_enabled', '1') ? 'checked' : '' ?>>
+                  <span class="form-check-label fw-medium">Offer ID Protection (WHOIS Privacy)</span>
+                </label>
+                <label class="form-label small mb-1">Yearly Price (0 = Free)</label>
+                <input type="number" step="0.01" min="0" name="domain_idprotect_price" class="form-control form-control-sm" value="<?= e($v('domain_idprotect_price', '2.00')) ?>">
+              </div>
+            </div>
+
             <div class="col-12"><hr class="my-1"><h4 class="h6 fw-semibold mb-0">Domain Renewal &amp; Sync Automation</h4></div>
             <div class="col-md-4">
               <label class="form-check form-switch">

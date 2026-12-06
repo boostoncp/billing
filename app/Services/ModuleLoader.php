@@ -563,6 +563,7 @@ final class ModuleLoader
             'DeleteNameserver'    => function_exists($slug . '_DeleteNameserver'),
             'DNSManagement'       => function_exists($slug . '_GetDNS'),
             'EmailForwarding'     => function_exists($slug . '_GetEmailForwarding'),
+            'IDProtectToggle'     => function_exists($slug . '_IDProtectToggle'),
             'ContactDetails'      => function_exists($slug . '_GetContactDetails'),
             'Sync'                => function_exists($slug . '_Sync'),
         ];

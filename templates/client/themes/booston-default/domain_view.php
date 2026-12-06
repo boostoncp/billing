@@ -30,6 +30,24 @@ if (!empty($caps['ContactDetails'])) {
         &bull; Expires: <?= e(format_date($domain['expiry_date'], true)) ?>
       <?php endif; ?>
     </div>
+    <div class="d-flex flex-wrap gap-1 mt-2">
+      <span class="badge border <?= !empty($domain['dns_management']) ? 'bg-success-subtle text-success border-success-subtle' : 'text-bg-light text-secondary' ?>">
+        DNS Management: <?= !empty($domain['dns_management']) ? 'Active' : 'Off' ?>
+      </span>
+      <span class="badge border <?= !empty($domain['email_forwarding']) ? 'bg-success-subtle text-success border-success-subtle' : 'text-bg-light text-secondary' ?>">
+        Email Forwarding: <?= !empty($domain['email_forwarding']) ? 'Active' : 'Off' ?>
+      </span>
+      <span class="badge border <?= !empty($domain['id_protection']) ? 'bg-primary-subtle text-primary border-primary-subtle' : 'text-bg-light text-secondary' ?>">
+        ID Protection: <?= !empty($domain['id_protection']) ? 'Enabled' : 'Disabled' ?>
+      </span>
+      <?php if (!empty($domain['id_protection']) && !empty($caps['IDProtectToggle'])): ?>
+        <form method="post" action="<?= e(app_url("client/domains/{$id}")) ?>" class="d-inline m-0">
+          <?= \App\Core\Csrf::field() ?>
+          <input type="hidden" name="action" value="toggle_idprotect">
+          <button type="submit" class="badge border bg-body-tertiary text-body" style="cursor:pointer;">Sync Privacy</button>
+        </form>
+      <?php endif; ?>
+    </div>
   </div>
   <a href="<?= e(app_url('client/domains')) ?>" class="btn btn-outline-secondary btn-sm">&larr; Back to Domains</a>
 </div>

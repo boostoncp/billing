@@ -10,7 +10,7 @@ final class SchemaSync
 {
     public static function ensure(): void
     {
-        $done = Cache::get('system:schema_sync:v17', false);
+        $done = Cache::get('system:schema_sync:v18', false);
         if ($done === true) {
             return;
         }
@@ -354,6 +354,9 @@ final class SchemaSync
         self::addColumnIfMissing($pdo, 'domains', 'ns3', "VARCHAR(191) NOT NULL DEFAULT ''");
         self::addColumnIfMissing($pdo, 'domains', 'ns4', "VARCHAR(191) NOT NULL DEFAULT ''");
         self::addColumnIfMissing($pdo, 'domains', 'registrar_lock', 'TINYINT(1) NOT NULL DEFAULT 1');
+        self::addColumnIfMissing($pdo, 'domains', 'dns_management', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'domains', 'email_forwarding', 'TINYINT(1) NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'domains', 'id_protection', 'TINYINT(1) NOT NULL DEFAULT 0');
         self::addColumnIfMissing($pdo, 'clients', 'two_factor_secret', 'VARCHAR(255) NULL');
         self::addColumnIfMissing($pdo, 'clients', 'disable_cc_processing', 'TINYINT(1) NOT NULL DEFAULT 0');
         self::addColumnIfMissing($pdo, 'clients', 'overdue_notices', 'TINYINT(1) NOT NULL DEFAULT 1');
@@ -423,7 +426,7 @@ final class SchemaSync
             ]);
         }
 
-        Cache::set('system:schema_sync:v17', true, 86400);
+        Cache::set('system:schema_sync:v18', true, 86400);
     }
 
     private static function addColumnIfMissing(\PDO $pdo, string $table, string $col, string $def): void

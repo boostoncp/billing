@@ -881,9 +881,12 @@ final class ClientsController
             $ns3 = trim((string) ($_POST['ns3'] ?? ''));
             $ns4 = trim((string) ($_POST['ns4'] ?? ''));
             $lk  = isset($_POST['registrar_lock']) ? 1 : 0;
+            $hasDns = isset($_POST['dns_management']) ? 1 : 0;
+            $hasEm  = isset($_POST['email_forwarding']) ? 1 : 0;
+            $hasIdp = isset($_POST['id_protection']) ? 1 : 0;
 
             Database::execute(
-                'UPDATE domains SET domain=:dom, registrar=:reg, registration_period=:per, recurring_amount=:amt, registration_date=:rd, expiry_date=:ed, next_due_date=:nd, status=:st, ns1=:n1, ns2=:n2, ns3=:n3, ns4=:n4, registrar_lock=:lk, do_not_renew=:dnr WHERE id=:id AND client_id=:cid',
+                'UPDATE domains SET domain=:dom, registrar=:reg, registration_period=:per, recurring_amount=:amt, registration_date=:rd, expiry_date=:ed, next_due_date=:nd, status=:st, ns1=:n1, ns2=:n2, ns3=:n3, ns4=:n4, registrar_lock=:lk, do_not_renew=:dnr, dns_management=:dns, email_forwarding=:em, id_protection=:idp WHERE id=:id AND client_id=:cid',
                 [
                     'dom' => $domName,
                     'reg' => $regSlug,
@@ -899,6 +902,9 @@ final class ClientsController
                     'n4'  => $ns4,
                     'lk'  => $lk,
                     'dnr' => isset($_POST['do_not_renew']) ? 1 : 0,
+                    'dns' => $hasDns,
+                    'em'  => $hasEm,
+                    'idp' => $hasIdp,
                     'id'  => $did,
                     'cid' => $clientId,
                 ]
@@ -925,8 +931,13 @@ final class ClientsController
             $did = (int) ($_POST['domain_id'] ?? 0);
             $cmd = (string) ($_POST['cmd'] ?? '');
             $domRow = Database::fetchOne('SELECT * FROM domains WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $did, 'cid' => $clientId]);
-            if ($domRow && in_array($cmd, ['RegisterDomain', 'TransferDomain', 'RenewDomain', 'Sync'], true)) {
+            if ($domRow && in_array($cmd, ['RegisterDomain', 'TransferDomain', 'RenewDomain', 'Sync', 'IDProtectToggle'], true)) {
                 $extra = [];
+                if ($cmd === 'IDProtectToggle') {
+                    $newIdp = !empty($domRow['id_protection']) ? 0 : 1;
+                    $extra['protectenable'] = (bool) $newIdp;
+                    $domRow['id_protection'] = $newIdp;
+                }
                 if ($cmd === 'TransferDomain') {
                     $extra['transfersecret'] = trim((string) ($_POST['epp_secret'] ?? ''));
                     $extra['eppcode']        = $extra['transfersecret'];
@@ -938,6 +949,8 @@ final class ClientsController
                     }
                     if ($cmd === 'RegisterDomain') {
                         Database::execute('UPDATE domains SET status = "Active" WHERE id = :id', ['id' => $did]);
+                    } elseif ($cmd === 'IDProtectToggle') {
+                        Database::execute('UPDATE domains SET id_protection = :p WHERE id = :id', ['p' => (int) $domRow['id_protection'], 'id' => $did]);
                     }
                     flash('success', "{$cmd} executed cleanly for {$domRow['domain']}.");
                 } else {

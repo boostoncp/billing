@@ -177,14 +177,16 @@ final class OrderCartController
             : (float) ($tldRow['register_price'] ?? 12.99);
         $renewUnit = (float) ($tldRow['renew_price'] ?? $baseUnit);
 
-        $addonIds = !empty($_POST['dom_addon_idprotect']) ? 1 : 0;
-        $addonDns = !empty($_POST['dom_addon_dns']) ? 1 : 0;
-        $addonFwd = !empty($_POST['dom_addon_email']) ? 1 : 0;
-        $idProtectUnit = $addonIds ? convert_currency((float) Settings::get('domain_idprotect_price', '2.00')) : 0.0;
+        $addonIds = (Settings::get('domain_idprotect_enabled', '1') === '1' && !empty($_POST['dom_addon_idprotect'])) ? 1 : 0;
+        $addonDns = (Settings::get('domain_dns_enabled', '1') === '1' && !empty($_POST['dom_addon_dns'])) ? 1 : 0;
+        $addonFwd = (Settings::get('domain_email_enabled', '1') === '1' && !empty($_POST['dom_addon_email'])) ? 1 : 0;
+        $dnsUnit       = $addonDns ? convert_currency(max(0.0, (float) Settings::get('domain_dns_price', '0.00'))) : 0.0;
+        $emailUnit     = $addonFwd ? convert_currency(max(0.0, (float) Settings::get('domain_email_price', '0.00'))) : 0.0;
+        $idProtectUnit = $addonIds ? convert_currency(max(0.0, (float) Settings::get('domain_idprotect_price', '2.00'))) : 0.0;
 
         $unitPrice  = convert_currency($baseUnit);
         $renewPrice = convert_currency($renewUnit);
-        $subtotal   = round(($unitPrice + $idProtectUnit) * $years, 2);
+        $subtotal   = round(($unitPrice + $dnsUnit + $emailUnit + $idProtectUnit) * $years, 2);
 
         $curId    = (int) (active_currency()['id'] ?? 1);
         $client   = Auth::client();
@@ -208,7 +210,7 @@ final class OrderCartController
         if ($addonIds) $domAddonsNotes[] = 'ID Protection';
         $domNotesStr = ($epp !== '' ? "EPP:{$epp}" : '') . (!empty($domAddonsNotes) ? ($epp !== '' ? ' | ' : '') . 'Addons: ' . implode(', ', $domAddonsNotes) : '');
 
-        $invoiceId = Database::transaction(static function () use ($clientId, $domain, $mode, $years, $domNotesStr, $gateway, $regSlug, $renewPrice, $subtotal, $taxAmt, $taxRate, $total, $orderNum, $dueDays, $ns1, $ns2, $ns3, $ns4, $domAddonsNotes): int {
+        $invoiceId = Database::transaction(static function () use ($clientId, $domain, $mode, $years, $domNotesStr, $gateway, $regSlug, $renewPrice, $subtotal, $taxAmt, $taxRate, $total, $orderNum, $dueDays, $ns1, $ns2, $ns3, $ns4, $domAddonsNotes, $addonDns, $addonFwd, $addonIds): int {
             Database::execute(
                 'INSERT INTO invoices (client_id, date_created, due_date, subtotal, tax, tax_rate, total, payment_method, status)
                  VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL :dueDays DAY), :sub, :tax, :tr, :tot, :pm, :st)',
@@ -226,9 +228,9 @@ final class OrderCartController
             $orderId = (int) Database::lastInsertId();
 
             Database::execute(
-                'INSERT INTO domains (client_id, order_id, domain, registrar, registration_period, recurring_amount, registration_date, expiry_date, next_due_date, status, ns1, ns2, ns3, ns4, registrar_lock)
-                 VALUES (:cid, :oid, :dom, :reg, :yrs, :rec, CURDATE(), DATE_ADD(CURDATE(), INTERVAL :yrs2 YEAR), DATE_ADD(CURDATE(), INTERVAL :yrs3 YEAR), "Pending", :n1, :n2, :n3, :n4, 1)',
-                ['cid' => $clientId, 'oid' => $orderId, 'dom' => $domain, 'reg' => $regSlug, 'yrs' => $years, 'rec' => $renewPrice, 'yrs2' => $years, 'yrs3' => $years, 'n1' => $ns1, 'n2' => $ns2, 'n3' => $ns3, 'n4' => $ns4]
+                'INSERT INTO domains (client_id, order_id, domain, registrar, registration_period, recurring_amount, registration_date, expiry_date, next_due_date, status, ns1, ns2, ns3, ns4, registrar_lock, dns_management, email_forwarding, id_protection)
+                 VALUES (:cid, :oid, :dom, :reg, :yrs, :rec, CURDATE(), DATE_ADD(CURDATE(), INTERVAL :yrs2 YEAR), DATE_ADD(CURDATE(), INTERVAL :yrs3 YEAR), "Pending", :n1, :n2, :n3, :n4, 1, :dns, :em, :idp)',
+                ['cid' => $clientId, 'oid' => $orderId, 'dom' => $domain, 'reg' => $regSlug, 'yrs' => $years, 'rec' => $renewPrice, 'yrs2' => $years, 'yrs3' => $years, 'n1' => $ns1, 'n2' => $ns2, 'n3' => $ns3, 'n4' => $ns4, 'dns' => $addonDns, 'em' => $addonFwd, 'idp' => $addonIds]
             );
             $domId = (int) Database::lastInsertId();
 
@@ -1189,9 +1191,9 @@ final class OrderCartController
         $ns1 = $useDefNs ? trim(Settings::get('default_ns1', '')) : trim((string) ($_POST['ns1'] ?? Settings::get('default_ns1', '')));
         $ns2 = $useDefNs ? trim(Settings::get('default_ns2', '')) : trim((string) ($_POST['ns2'] ?? Settings::get('default_ns2', '')));
         $addons = array_values(array_filter([
-            !empty($_POST['dom_addon_dns']) ? 'DNS Management' : null,
-            !empty($_POST['dom_addon_email']) ? 'Email Forwarding' : null,
-            !empty($_POST['dom_addon_idprotect']) ? 'ID Protection' : null,
+            (Settings::get('domain_dns_enabled', '1') === '1' && !empty($_POST['dom_addon_dns'])) ? 'DNS Management' : null,
+            (Settings::get('domain_email_enabled', '1') === '1' && !empty($_POST['dom_addon_email'])) ? 'Email Forwarding' : null,
+            (Settings::get('domain_idprotect_enabled', '1') === '1' && !empty($_POST['dom_addon_idprotect'])) ? 'ID Protection' : null,
         ]));
 
         $replaced = false;
@@ -1363,20 +1365,29 @@ final class OrderCartController
                 $unit = convert_currency((float) ($mode === 'transfer' ? ($tldRow['transfer_price'] ?? 12.99) : ($tldRow['register_price'] ?? 12.99)));
                 $ren  = convert_currency((float) ($tldRow['renew_price'] ?? ($tldRow['register_price'] ?? 13.99)));
                 $domAddons = array_values(array_filter((array) ($item['dom_addons'] ?? [])));
-                $idProtCost = in_array('ID Protection', $domAddons, true) ? convert_currency((float) Settings::get('domain_idprotect_price', '2.00')) : 0.0;
-                $lineTotal = round(($unit + $idProtCost) * $yrs, 2);
+                $hasDns    = in_array('DNS Management', $domAddons, true) ? 1 : 0;
+                $hasEmail  = in_array('Email Forwarding', $domAddons, true) ? 1 : 0;
+                $hasIdp    = in_array('ID Protection', $domAddons, true) ? 1 : 0;
+                $dnsCost   = $hasDns ? convert_currency(max(0.0, (float) Settings::get('domain_dns_price', '0.00'))) : 0.0;
+                $emCost    = $hasEmail ? convert_currency(max(0.0, (float) Settings::get('domain_email_price', '0.00'))) : 0.0;
+                $idProtCost = $hasIdp ? convert_currency(max(0.0, (float) Settings::get('domain_idprotect_price', '2.00'))) : 0.0;
+                $addonsUnit = $dnsCost + $emCost + $idProtCost;
+                $lineTotal = round(($unit + $addonsUnit) * $yrs, 2);
                 $subtotal += $lineTotal;
                 $priced[] = [
-                    'idx'       => $idx,
-                    'type'      => 'domain',
-                    'title'     => ($mode === 'transfer' ? 'Domain Transfer' : 'Domain Registration') . " — {$dom}",
-                    'meta'      => "{$yrs} Year(s)" . (!empty($domAddons) ? ' + ' . implode(', ', $domAddons) : ''),
-                    'years'     => $yrs,
-                    'unit'      => round($unit + $idProtCost, 2),
-                    'amount'    => $lineTotal,
-                    'recurring' => round($ren, 2),
-                    'registrar' => (string) ($tldRow['registrar'] ?? 'manual'),
-                    'raw'       => $item,
+                    'idx'          => $idx,
+                    'type'         => 'domain',
+                    'title'        => ($mode === 'transfer' ? 'Domain Transfer' : 'Domain Registration') . " — {$dom}",
+                    'meta'         => "{$yrs} Year(s)" . (!empty($domAddons) ? ' + ' . implode(', ', $domAddons) : ''),
+                    'years'        => $yrs,
+                    'unit'         => round($unit + $addonsUnit, 2),
+                    'amount'       => $lineTotal,
+                    'recurring'    => round($ren, 2),
+                    'registrar'    => (string) ($tldRow['registrar'] ?? 'manual'),
+                    'has_dns'      => $hasDns,
+                    'has_email'    => $hasEmail,
+                    'has_idprotect'=> $hasIdp,
+                    'raw'          => $item,
                 ];
             } elseif ($type === 'domain_renew') {
                 $dom = (string) $item['domain'];
@@ -1574,9 +1585,9 @@ final class OrderCartController
                     $r = $it['raw'];
                     $yrs = (int) $r['years'];
                     Database::execute(
-                        'INSERT INTO domains (client_id, order_id, domain, registrar, registration_period, recurring_amount, registration_date, expiry_date, next_due_date, status, ns1, ns2, registrar_lock)
-                         VALUES (:cid, :oid, :dom, :reg, :yrs, :rec, CURDATE(), DATE_ADD(CURDATE(), INTERVAL :yrs2 YEAR), DATE_ADD(CURDATE(), INTERVAL :yrs3 YEAR), "Pending", :n1, :n2, 1)',
-                        ['cid' => $clientId, 'oid' => $orderId, 'dom' => $r['domain'], 'reg' => $it['registrar'], 'yrs' => $yrs, 'rec' => $it['recurring'], 'yrs2' => $yrs, 'yrs3' => $yrs, 'n1' => $r['ns1'] ?? '', 'n2' => $r['ns2'] ?? '']
+                        'INSERT INTO domains (client_id, order_id, domain, registrar, registration_period, recurring_amount, registration_date, expiry_date, next_due_date, status, ns1, ns2, registrar_lock, dns_management, email_forwarding, id_protection)
+                         VALUES (:cid, :oid, :dom, :reg, :yrs, :rec, CURDATE(), DATE_ADD(CURDATE(), INTERVAL :yrs2 YEAR), DATE_ADD(CURDATE(), INTERVAL :yrs3 YEAR), "Pending", :n1, :n2, 1, :dns, :em, :idp)',
+                        ['cid' => $clientId, 'oid' => $orderId, 'dom' => $r['domain'], 'reg' => $it['registrar'], 'yrs' => $yrs, 'rec' => $it['recurring'], 'yrs2' => $yrs, 'yrs3' => $yrs, 'n1' => $r['ns1'] ?? '', 'n2' => $r['ns2'] ?? '', 'dns' => (int) ($it['has_dns'] ?? 0), 'em' => (int) ($it['has_email'] ?? 0), 'idp' => (int) ($it['has_idprotect'] ?? 0)]
                     );
                     $domId = (int) Database::lastInsertId();
                     Database::execute(

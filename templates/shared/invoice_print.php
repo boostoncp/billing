@@ -57,8 +57,8 @@ $invNum = $invoice['invoice_num'] ?: (string) $iid;
 
     <div class="header">
       <div>
-        <?php $logoUrl = trim(\App\Core\Settings::get('logo_url', '')); $payTo = trim(\App\Core\Settings::get('pay_to_text', '')); ?>
-        <img src="<?= e($logoUrl !== '' ? $logoUrl : app_url('public/assets/img/brand/logo-horizontal.svg')) ?>" alt="<?= e($companyName) ?>" height="32" style="width:auto;margin-bottom:8px;">
+        <?php $logoUrl = brand_logo_url(); $payTo = trim(\App\Core\Settings::get('pay_to_text', '')); ?>
+        <img src="<?= e($logoUrl !== '' ? $logoUrl : app_url('public/assets/img/brand/logo-horizontal.svg')) ?>" alt="<?= e($companyName) ?>" height="32" style="max-height:36px;width:auto;margin-bottom:8px;">
         <div style="font-size:13px;color:#475569;"><?= e($companyName) ?><?= $companyEmail !== '' ? ' &bull; ' . e($companyEmail) : '' ?></div>
         <?php if ($payTo !== ''): ?><div style="font-size:12px;color:#64748b;margin-top:4px;white-space:pre-line;"><?= e($payTo) ?></div><?php endif; ?>
       </div>

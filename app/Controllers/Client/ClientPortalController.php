@@ -679,6 +679,13 @@ final class ClientPortalController
             $postedContacts = is_array($_POST['contactdetails'] ?? null) ? $_POST['contactdetails'] : [];
             $res = ModuleLoader::runRegistrarAction($domain, 'SaveContactDetails', ['contactdetails' => $postedContacts]);
             flash($res['ok'] ? 'success' : 'error', $res['ok'] ? 'WHOIS contact details saved. Check registrant email for any ICANN verification confirmation link.' : ($res['error'] ?: 'Failed to save WHOIS contact details.'));
+        } elseif ($act === 'toggle_idprotect' && !empty($domain['id_protection'])) {
+            $tab = 'nameservers';
+            if (!empty(ModuleLoader::registrarCapabilities($regSlug)['IDProtectToggle'])) {
+                $curVal = !empty($domain['id_protection']) ? 1 : 0;
+                $res = ModuleLoader::runRegistrarAction($domain, 'IDProtectToggle', ['protectenable' => (bool) $curVal]);
+                flash($res['ok'] ? 'success' : 'error', $res['ok'] ? 'WHOIS ID Protection synced with registrar.' : ($res['error'] ?: 'ID Protection sync failed.'));
+            }
         }
         redirect(app_url("client/domains/{$id}?tab=" . urlencode($tab)));
     }

@@ -43,6 +43,36 @@ if (!function_exists('admin_url')) {
     }
 }
 
+if (!function_exists('brand_logo_url')) {
+    function brand_logo_url(): string
+    {
+        try {
+            $raw = trim(\App\Core\Settings::get('logo_url', '') ?: \App\Core\Settings::get('header_logo_url', ''));
+        } catch (\Throwable) {
+            return '';
+        }
+        if ($raw === '') {
+            return '';
+        }
+        return preg_match('#^https?://#i', $raw) ? $raw : app_url(ltrim($raw, '/'));
+    }
+}
+
+if (!function_exists('brand_favicon_url')) {
+    function brand_favicon_url(): string
+    {
+        try {
+            $raw = trim(\App\Core\Settings::get('favicon_url', ''));
+        } catch (\Throwable) {
+            $raw = '';
+        }
+        if ($raw === '') {
+            return app_url('public/assets/img/brand/icon.svg');
+        }
+        return preg_match('#^https?://#i', $raw) ? $raw : app_url(ltrim($raw, '/'));
+    }
+}
+
 if (!function_exists('redirect')) {
     function redirect(string $url, int $status = 302): never
     {

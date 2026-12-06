@@ -17,7 +17,12 @@ $curSuffix = (string) ($cur['suffix'] ?? ' USD');
 $taxRate   = (float) ($taxRule['rate'] ?? 0);
 $ns1Def = trim(\App\Core\Settings::get('default_ns1', 'ns1.boostonserver.com'));
 $ns2Def = trim(\App\Core\Settings::get('default_ns2', 'ns2.boostonserver.com'));
-$idProtUnit = round(convert_currency((float) \App\Core\Settings::get('domain_idprotect_price', '2.00')), 2);
+$dnsAddonOn   = \App\Core\Settings::get('domain_dns_enabled', '1') === '1';
+$emailAddonOn = \App\Core\Settings::get('domain_email_enabled', '1') === '1';
+$idAddonOn    = \App\Core\Settings::get('domain_idprotect_enabled', '1') === '1';
+$dnsUnit      = round(convert_currency(max(0.0, (float) \App\Core\Settings::get('domain_dns_price', '0.00'))), 2);
+$emailUnit    = round(convert_currency(max(0.0, (float) \App\Core\Settings::get('domain_email_price', '0.00'))), 2);
+$idProtUnit   = round(convert_currency(max(0.0, (float) \App\Core\Settings::get('domain_idprotect_price', '2.00'))), 2);
 
 $tldPricingMap = [];
 foreach ($tlds as $tl) {
@@ -118,30 +123,38 @@ $defaultUnit = $tldPricingMap['.com'][$initMode === 'transfer' ? 'trn' : 'reg']
               </div>
             </div>
 
+            <?php if ($dnsAddonOn || $emailAddonOn || $idAddonOn): ?>
             <!-- Domain Addons -->
             <div class="col-12">
               <label class="form-label small fw-medium mb-1">Domain Addons (Optional)</label>
               <div class="row g-2">
+                <?php if ($dnsAddonOn): ?>
                 <div class="col-md-4">
                   <label class="border rounded p-2 d-flex align-items-center gap-2 small h-100" style="cursor:pointer;">
-                    <input type="checkbox" name="dom_addon_dns" value="1" class="form-check-input mt-0">
-                    <span><strong>DNS Management</strong><span class="d-block text-success">Free!</span></span>
+                    <input type="checkbox" name="dom_addon_dns" value="1" class="form-check-input mt-0 bb-dom-addon-chk" data-unit="<?= $dnsUnit ?>">
+                    <span><strong>DNS Management</strong><span class="d-block <?= $dnsUnit > 0 ? 'text-secondary' : 'text-success' ?>"><?= $dnsUnit > 0 ? '+' . e(format_currency($dnsUnit, $curPrefix, $curSuffix)) . '/yr' : 'Free!' ?></span></span>
                   </label>
                 </div>
+                <?php endif; ?>
+                <?php if ($emailAddonOn): ?>
                 <div class="col-md-4">
                   <label class="border rounded p-2 d-flex align-items-center gap-2 small h-100" style="cursor:pointer;">
-                    <input type="checkbox" name="dom_addon_email" value="1" class="form-check-input mt-0">
-                    <span><strong>Email Forwarding</strong><span class="d-block text-success">Free!</span></span>
+                    <input type="checkbox" name="dom_addon_email" value="1" class="form-check-input mt-0 bb-dom-addon-chk" data-unit="<?= $emailUnit ?>">
+                    <span><strong>Email Forwarding</strong><span class="d-block <?= $emailUnit > 0 ? 'text-secondary' : 'text-success' ?>"><?= $emailUnit > 0 ? '+' . e(format_currency($emailUnit, $curPrefix, $curSuffix)) . '/yr' : 'Free!' ?></span></span>
                   </label>
                 </div>
+                <?php endif; ?>
+                <?php if ($idAddonOn): ?>
                 <div class="col-md-4">
                   <label class="border rounded p-2 d-flex align-items-center gap-2 small h-100" style="cursor:pointer;">
-                    <input type="checkbox" name="dom_addon_idprotect" id="bb-dom-idprot" value="1" class="form-check-input mt-0">
-                    <span><strong>ID Protection</strong><span class="d-block text-secondary">+<?= e(format_currency($idProtUnit, $curPrefix, $curSuffix)) ?>/yr</span></span>
+                    <input type="checkbox" name="dom_addon_idprotect" id="bb-dom-idprot" value="1" class="form-check-input mt-0 bb-dom-addon-chk" data-unit="<?= $idProtUnit ?>">
+                    <span><strong>ID Protection</strong><span class="d-block <?= $idProtUnit > 0 ? 'text-secondary' : 'text-success' ?>"><?= $idProtUnit > 0 ? '+' . e(format_currency($idProtUnit, $curPrefix, $curSuffix)) . '/yr' : 'Free!' ?></span></span>
                   </label>
                 </div>
+                <?php endif; ?>
               </div>
             </div>
+            <?php endif; ?>
 
             <!-- Nameservers Toggle -->
             <div class="col-12">
@@ -192,7 +205,7 @@ $defaultUnit = $tldPricingMap['.com'][$initMode === 'transfer' ? 'trn' : 'reg']
         <div class="d-flex justify-content-between mb-1"><span class="text-secondary">Domain:</span><span class="fw-semibold" id="bb-sum-dom">&mdash;</span></div>
         <div class="d-flex justify-content-between mb-1"><span class="text-secondary">Action:</span><span id="bb-sum-mode"><?= $initMode === 'transfer' ? 'Transfer' : 'Register' ?></span></div>
         <div class="d-flex justify-content-between mb-1"><span class="text-secondary">Period:</span><span id="bb-sum-years">1 Year</span></div>
-        <div class="d-flex justify-content-between mb-2 d-none" id="bb-sum-idprot-row"><span class="text-secondary">ID Protection:</span><span id="bb-sum-idprot">$0.00</span></div>
+        <div class="d-flex justify-content-between mb-2 d-none" id="bb-sum-idprot-row"><span class="text-secondary">Domain Addons:</span><span id="bb-sum-idprot">$0.00</span></div>
         <hr class="my-2">
         <div class="d-flex justify-content-between mb-1"><span class="text-secondary">Subtotal:</span><span id="bb-sum-sub"><?= e(format_currency($defaultUnit, $curPrefix, $curSuffix)) ?></span></div>
         <?php if ($taxRate > 0): ?>
@@ -296,8 +309,12 @@ $defaultUnit = $tldPricingMap['.com'][$initMode === 'transfer' ? 'trn' : 'reg']
         unit = mode === 'transfer' ? pricingMap[tld].trn : pricingMap[tld].reg;
       }
     }
-    const idProtTotal = idProtCk?.checked ? Math.round(idProtUnit * yrs * 100) / 100 : 0;
-    const sub = Math.round((unit * yrs + idProtTotal) * 100) / 100;
+    let addonsUnitSum = 0;
+    document.querySelectorAll('.bb-dom-addon-chk:checked').forEach(chk => {
+      addonsUnitSum += parseFloat(chk.dataset.unit || '0');
+    });
+    const addonsTotal = Math.round(addonsUnitSum * yrs * 100) / 100;
+    const sub = Math.round((unit * yrs + addonsTotal) * 100) / 100;
     const tax = taxRate > 0 ? Math.round(sub * (taxRate / 100) * 100) / 100 : 0;
     const tot = Math.round((sub + tax) * 100) / 100;
 
@@ -305,9 +322,9 @@ $defaultUnit = $tldPricingMap['.com'][$initMode === 'transfer' ? 'trn' : 'reg']
     document.getElementById('bb-sum-mode').textContent = mode === 'transfer' ? 'Transfer' : 'Register';
     document.getElementById('bb-sum-years').textContent = yrs + (yrs > 1 ? ' Years' : ' Year');
     const idRow = document.getElementById('bb-sum-idprot-row');
-    if (idRow) idRow.classList.toggle('d-none', !idProtCk?.checked);
+    if (idRow) idRow.classList.toggle('d-none', addonsTotal <= 0);
     const idEl = document.getElementById('bb-sum-idprot');
-    if (idEl) idEl.textContent = fmt(idProtTotal);
+    if (idEl) idEl.textContent = fmt(addonsTotal);
     document.getElementById('bb-sum-sub').textContent = fmt(sub);
     const taxEl = document.getElementById('bb-sum-tax');
     if (taxEl) taxEl.textContent = fmt(tax);
@@ -318,7 +335,7 @@ $defaultUnit = $tldPricingMap['.com'][$initMode === 'transfer' ? 'trn' : 'reg']
   modeSel?.addEventListener('change', () => setMode(modeSel.value, false));
   yearsSel?.addEventListener('change', updateSummary);
   orderIn?.addEventListener('input', updateSummary);
-  idProtCk?.addEventListener('change', updateSummary);
+  document.querySelectorAll('.bb-dom-addon-chk').forEach(c => c.addEventListener('change', updateSummary));
 
   async function ajaxAddDomain(dom, mode, btn) {
     const fd = new FormData();

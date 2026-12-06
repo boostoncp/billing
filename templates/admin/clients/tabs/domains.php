@@ -89,6 +89,16 @@ $dnsRecords = $tabData['dnsRecords'] ?? [];
               <div class="col-md-4">
                 <label class="form-check"><input type="checkbox" name="sync_to_registrar" value="1" class="form-check-input" checked><span class="form-check-label">Push NS &amp; Lock to Registrar</span></label>
               </div>
+              <div class="col-12 pt-1"><span class="fw-semibold">Active Domain Addons</span></div>
+              <div class="col-md-4">
+                <label class="form-check"><input type="checkbox" name="dns_management" value="1" class="form-check-input" <?= !empty($selDom['dns_management']) ? 'checked' : '' ?>><span class="form-check-label">DNS Management</span></label>
+              </div>
+              <div class="col-md-4">
+                <label class="form-check"><input type="checkbox" name="email_forwarding" value="1" class="form-check-input" <?= !empty($selDom['email_forwarding']) ? 'checked' : '' ?>><span class="form-check-label">Email Forwarding</span></label>
+              </div>
+              <div class="col-md-4">
+                <label class="form-check"><input type="checkbox" name="id_protection" value="1" class="form-check-input" <?= !empty($selDom['id_protection']) ? 'checked' : '' ?>><span class="form-check-label">ID Protection (WHOIS Privacy)</span></label>
+              </div>
             </div>
             <div class="mt-3 d-flex justify-content-between">
               <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
@@ -124,6 +134,13 @@ $dnsRecords = $tabData['dnsRecords'] ?? [];
                 <?= \App\Core\Csrf::field() ?>
                 <input type="hidden" name="action" value="domain_cmd"><input type="hidden" name="domain_id" value="<?= $did ?>"><input type="hidden" name="cmd" value="Sync">
                 <button type="submit" class="btn btn-sm btn-outline-secondary">Sync Expiry</button>
+              </form>
+            <?php endif; ?>
+            <?php if (!empty($caps['IDProtectToggle'])): ?>
+              <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>" class="m-0">
+                <?= \App\Core\Csrf::field() ?>
+                <input type="hidden" name="action" value="domain_cmd"><input type="hidden" name="domain_id" value="<?= $did ?>"><input type="hidden" name="cmd" value="IDProtectToggle">
+                <button type="submit" class="btn btn-sm btn-outline-info">Toggle ID Protect (<?= !empty($selDom['id_protection']) ? 'ON' : 'OFF' ?>)</button>
               </form>
             <?php endif; ?>
           </div>
