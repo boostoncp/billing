@@ -107,6 +107,15 @@ if ($showSidebar) {
         </ul>
 
         <ul class="navbar-nav flex-row flex-wrap align-items-center justify-content-start justify-content-lg-end gap-2 mt-2 mt-lg-0 pt-2 pt-lg-0 bb-nav-utility">
+          <?php $navCartCnt = is_array($_SESSION['_bb_cart'] ?? null) ? count($_SESSION['_bb_cart']) : 0; ?>
+          <li class="nav-item">
+            <a class="nav-link position-relative px-2" href="<?= e(app_url('cart/view')) ?>" title="View Shopping Cart">
+              <i class="bi bi-cart3"></i>
+              <?php if ($navCartCnt > 0): ?>
+                <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style="font-size:10px;"><?= $navCartCnt ?></span>
+              <?php endif; ?>
+            </a>
+          </li>
           <?php $allCur = all_currencies(); $actCur = active_currency(); if (count($allCur) > 1): ?>
             <li class="nav-item dropdown">
               <a class="nav-link dropdown-toggle py-1 px-2 border rounded small" href="#" data-bs-toggle="dropdown" title="Switch Currency">

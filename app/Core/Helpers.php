@@ -290,6 +290,57 @@ if (!function_exists('header_menu_items')) {
                 }
             }
 
+            if ($onlyVisible && empty($children)) {
+                $normUrl = trim($rawUrl, '/');
+                if ($normUrl === 'cart') {
+                    try {
+                        $visGroups = \App\Core\Database::fetchAll('SELECT id, name FROM product_groups WHERE hidden = 0 ORDER BY sort_order ASC, id ASC');
+                        foreach ($visGroups as $vg) {
+                            $gUrl = 'cart?group=' . (int) $vg['id'];
+                            $children[] = [
+                                'label'   => (string) $vg['name'],
+                                'url'     => $gUrl,
+                                'href'    => resolve_menu_url($gUrl, $isClient),
+                                'new_tab' => false,
+                            ];
+                        }
+                        if (!empty($children)) {
+                            $children[] = [
+                                'label'   => 'All Hosting & Services',
+                                'url'     => 'cart',
+                                'href'    => resolve_menu_url('cart', $isClient),
+                                'new_tab' => false,
+                            ];
+                        }
+                    } catch (\Throwable $e) {}
+                } elseif ($normUrl === 'cart/domains') {
+                    if (\App\Core\Settings::get('allow_domain_register', '1') === '1') {
+                        $children[] = [
+                            'label'   => 'Register a New Domain',
+                            'url'     => 'cart/domains?mode=register',
+                            'href'    => resolve_menu_url('cart/domains?mode=register', $isClient),
+                            'new_tab' => false,
+                        ];
+                    }
+                    if (\App\Core\Settings::get('allow_domain_transfer', '1') === '1') {
+                        $children[] = [
+                            'label'   => 'Transfer Domains to Us',
+                            'url'     => 'cart/domains?mode=transfer',
+                            'href'    => resolve_menu_url('cart/domains?mode=transfer', $isClient),
+                            'new_tab' => false,
+                        ];
+                    }
+                    if ($isClient) {
+                        $children[] = [
+                            'label'   => 'My Domains',
+                            'url'     => 'client/domains',
+                            'href'    => resolve_menu_url('client/domains', $isClient),
+                            'new_tab' => false,
+                        ];
+                    }
+                }
+            }
+
             $out[] = [
                 'label'      => $label,
                 'url'        => $rawUrl,
