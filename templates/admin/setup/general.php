@@ -131,6 +131,48 @@ $activeTab = $activeTab ?? 'general';
               </select>
             </div>
 
+            <div class="col-12">
+              <label class="form-label fw-semibold">Multi-Header Design (Client Area &amp; Order Form)</label>
+              <div class="row g-2">
+                <?php
+                  $hdrCur = $v('header_style', 'classic');
+                  $hdrOpts = [
+                    'classic'      => ['title' => 'Classic Navy', 'desc' => 'Dark navy bar with crisp white nav', 'bg' => '#0f2c59', 'bar' => '#ffffff', 'top' => false, 'center' => false],
+                    'modern_light' => ['title' => 'Modern Light + Topbar', 'desc' => 'Utility top strip + clean sticky white navbar', 'bg' => '#ffffff', 'bar' => '#0f2c59', 'top' => true, 'center' => false],
+                    'centered_pro' => ['title' => 'Centered Brand Pro', 'desc' => 'Centered logo + balanced menu row', 'bg' => '#1e293b', 'bar' => '#ffffff', 'top' => false, 'center' => true],
+                    'gradient_hero'=> ['title' => 'Gradient Indigo', 'desc' => 'Modern indigo-to-blue gradient header', 'bg' => 'linear-gradient(135deg,#1e3a8a,#4f46e5)', 'bar' => '#ffffff', 'top' => true, 'center' => false],
+                  ];
+                  foreach ($hdrOpts as $hk => $ho):
+                    $chk = $hdrCur === $hk;
+                ?>
+                  <div class="col-sm-6 col-lg-3">
+                    <label class="d-block border rounded p-2 h-100 <?= $chk ? 'border-primary bg-primary-subtle bg-opacity-10' : '' ?>" style="cursor:pointer;">
+                      <div class="border rounded overflow-hidden mb-2" style="height:56px;background:#f8fafc;">
+                        <?php if ($ho['top']): ?>
+                          <div style="height:12px;background:#0f172a;opacity:.85;"></div>
+                        <?php endif; ?>
+                        <div class="d-flex align-items-center <?= $ho['center'] ? 'justify-content-center' : 'justify-content-between' ?> px-2" style="height:<?= $ho['top'] ? '44px' : '56px' ?>;background:<?= $ho['bg'] ?>;">
+                          <span style="display:inline-block;width:34px;height:8px;border-radius:3px;background:<?= $ho['bar'] ?>;"></span>
+                          <?php if (!$ho['center']): ?>
+                            <span class="d-flex gap-1">
+                              <span style="display:inline-block;width:16px;height:5px;border-radius:2px;background:<?= $ho['bar'] ?>;opacity:.65;"></span>
+                              <span style="display:inline-block;width:16px;height:5px;border-radius:2px;background:<?= $ho['bar'] ?>;opacity:.65;"></span>
+                              <span style="display:inline-block;width:16px;height:5px;border-radius:2px;background:<?= $ho['bar'] ?>;opacity:.65;"></span>
+                            </span>
+                          <?php endif; ?>
+                        </div>
+                      </div>
+                      <div class="form-check mb-0">
+                        <input type="radio" name="header_style" value="<?= e($hk) ?>" class="form-check-input" <?= $chk ? 'checked' : '' ?>>
+                        <span class="form-check-label fw-semibold small"><?= e($ho['title']) ?></span>
+                      </div>
+                      <div class="text-secondary" style="font-size:11px;"><?= e($ho['desc']) ?></div>
+                    </label>
+                  </div>
+                <?php endforeach; ?>
+              </div>
+            </div>
+
             <div class="col-12"><hr class="my-1"><h4 class="h6 fw-semibold mb-0">Maintenance Mode</h4></div>
             <div class="col-md-4">
               <label class="form-check form-switch mt-2">
@@ -208,13 +250,60 @@ $activeTab = $activeTab ?? 'general';
         <!-- 3. ORDERING -->
         <div class="tab-pane fade <?= $activeTab === 'ordering' ? 'show active' : '' ?>" id="pane-ordering" role="tabpanel">
           <div class="row g-3">
-            <div class="col-md-6">
-              <label class="form-label">Default Order Form Template (<code>templates/orderforms/</code>)</label>
-              <select name="orderform_template" class="form-select">
-                <?php foreach (($orderForms ?? ['standard_cart']) as $of): ?>
-                  <option value="<?= e($of) ?>" <?= $v('orderform_template', 'standard_cart') === $of ? 'selected' : '' ?>><?= e($of) ?></option>
+            <div class="col-12">
+              <label class="form-label fw-semibold">Default Order Form Template (<code>templates/orderforms/</code>)</label>
+              <div class="row g-3">
+                <?php
+                  $ofCur = $v('orderform_template', 'standard_cart');
+                  $ofMeta = [
+                    'standard_cart'     => ['title' => 'Standard Cart', 'desc' => 'Classic WHMCS product grid + domain bar'],
+                    'modern_comparison' => ['title' => 'Premium Comparison', 'desc' => 'Dark header pricing columns + featured highlight'],
+                    'pure_comparison'   => ['title' => 'Pure Comparison', 'desc' => 'Clean side-by-side plan comparison matrix'],
+                    'cloud_slider'      => ['title' => 'Cloud Slider', 'desc' => 'Interactive slider to pick plan & specs live'],
+                  ];
+                  $ofList = array_unique(array_merge(['standard_cart', 'modern_comparison', 'pure_comparison', 'cloud_slider'], (array) ($orderForms ?? [])));
+                  foreach ($ofList as $of):
+                    $m = $ofMeta[$of] ?? ['title' => ucwords(str_replace('_', ' ', $of)), 'desc' => 'Custom order form template'];
+                    $chk = $ofCur === $of;
+                ?>
+                  <div class="col-sm-6 col-lg-3">
+                    <label class="d-block border rounded p-2 h-100 <?= $chk ? 'border-primary bg-primary-subtle bg-opacity-10' : '' ?>" style="cursor:pointer;">
+                      <div class="border rounded bg-white p-2 mb-2 d-flex align-items-center justify-content-center" style="height:92px;">
+                        <?php if ($of === 'modern_comparison'): ?>
+                          <div class="d-flex align-items-end gap-1 w-100 justify-content-center">
+                            <div class="border rounded" style="width:26%;height:56px;background:#f8fafc;"><div style="height:20px;background:#1e40af;"></div></div>
+                            <div class="border border-primary rounded shadow-sm" style="width:30%;height:70px;background:#ffffff;"><div style="height:24px;background:#0f2c59;"></div></div>
+                            <div class="border rounded" style="width:26%;height:56px;background:#f8fafc;"><div style="height:20px;background:#1e40af;"></div></div>
+                          </div>
+                        <?php elseif ($of === 'pure_comparison'): ?>
+                          <div class="d-flex gap-1 w-100 justify-content-center">
+                            <div class="border rounded" style="width:22%;height:64px;background:#fefce8;"></div>
+                            <div class="border border-danger rounded" style="width:24%;height:68px;background:#fff1f2;"><div style="height:8px;background:#dc2626;"></div></div>
+                            <div class="border rounded" style="width:22%;height:64px;background:#fefce8;"></div>
+                            <div class="border rounded" style="width:22%;height:64px;background:#fefce8;"></div>
+                          </div>
+                        <?php elseif ($of === 'cloud_slider'): ?>
+                          <div class="w-100 px-2">
+                            <div style="height:6px;background:#22c55e;border-radius:4px;position:relative;margin-bottom:10px;"><span style="position:absolute;right:25%;top:-4px;width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid #0f2c59;"></span></div>
+                            <div class="d-flex justify-content-between gap-1"><div class="border rounded bg-light" style="height:26px;flex:1;"></div><div class="rounded" style="height:26px;width:32px;background:#0284c7;"></div></div>
+                          </div>
+                        <?php else: ?>
+                          <div class="row g-1 w-100">
+                            <div class="col-4"><div class="border rounded bg-light" style="height:62px;"><div style="height:14px;background:#0f2c59;"></div></div></div>
+                            <div class="col-4"><div class="border rounded bg-light" style="height:62px;"><div style="height:14px;background:#0f2c59;"></div></div></div>
+                            <div class="col-4"><div class="border rounded bg-light" style="height:62px;"><div style="height:14px;background:#0f2c59;"></div></div></div>
+                          </div>
+                        <?php endif; ?>
+                      </div>
+                      <div class="form-check mb-0">
+                        <input type="radio" name="orderform_template" value="<?= e($of) ?>" class="form-check-input" <?= $chk ? 'checked' : '' ?>>
+                        <span class="form-check-label fw-semibold small"><?= e($m['title']) ?></span>
+                      </div>
+                      <div class="text-secondary" style="font-size:11px;"><?= e($m['desc']) ?></div>
+                    </label>
+                  </div>
                 <?php endforeach; ?>
-              </select>
+              </div>
             </div>
             <div class="col-md-6">
               <label class="form-label">Auto Redirect on Checkout</label>

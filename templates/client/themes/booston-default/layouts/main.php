@@ -37,6 +37,7 @@ if ($showSidebar) {
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
   <link rel="stylesheet" href="<?= e(app_url('public/assets/css/booston-admin.css')) ?>?v=<?= (int) @filemtime(base_path('public/assets/css/booston-admin.css')) ?>">
   <script src="<?= e(app_url('public/assets/js/booston-admin.js')) ?>?v=<?= (int) @filemtime(base_path('public/assets/js/booston-admin.js')) ?>"></script>
+  <style>.bb-hdr-light .nav-link,.bb-hdr-light .navbar-brand{color:var(--bs-body-color)!important;}.bb-hdr-light .nav-link:hover{opacity:.75;}</style>
 </head>
 <body class="d-flex flex-column min-vh-100">
   <?php
@@ -47,6 +48,14 @@ if ($showSidebar) {
     $logoSrc    = $customLogo !== ''
         ? (preg_match('#^https?://#i', $customLogo) ? $customLogo : app_url(ltrim($customLogo, '/')))
         : '';
+    $headerStyle = \App\Core\Settings::get('header_style', 'classic');
+    $isLightHdr  = $headerStyle === 'modern_light';
+    $navStyleCss = match ($headerStyle) {
+        'modern_light'  => 'background:var(--bs-body-bg);border-bottom:1px solid var(--bs-border-color);color:var(--bs-body-color);',
+        'centered_pro'  => 'background:#1e293b;',
+        'gradient_hero' => 'background:linear-gradient(135deg,#1e3a8a,#4f46e5);',
+        default         => '',
+    };
   ?>
   <?php if ($annEnabled && $annText !== ''): ?>
     <div class="bg-primary text-white text-center py-1 px-3 small">
@@ -58,16 +67,31 @@ if ($showSidebar) {
     </div>
   <?php endif; ?>
 
+  <?php if (in_array($headerStyle, ['modern_light', 'gradient_hero'], true)): ?>
+    <div class="bg-dark text-white-50 py-1 px-3 small d-none d-md-flex justify-content-between align-items-center" style="font-size:12px;">
+      <div class="d-flex align-items-center gap-3">
+        <?php $sysMail = trim(\App\Core\Settings::get('system_email', '')); if ($sysMail !== ''): ?>
+          <span><i class="bi bi-envelope me-1"></i><?= e($sysMail) ?></span>
+        <?php endif; ?>
+        <a href="<?= e(app_url('network-issues')) ?>" class="text-white-50 text-decoration-none"><i class="bi bi-activity me-1"></i>Network Status</a>
+      </div>
+      <div class="d-flex align-items-center gap-3">
+        <a href="<?= e(app_url('client/tickets/open')) ?>" class="text-white-50 text-decoration-none">Open Support Ticket</a>
+        <a href="<?= e(app_url('cart/view')) ?>" class="text-white text-decoration-none fw-medium"><i class="bi bi-cart3 me-1"></i>View Cart</a>
+      </div>
+    </div>
+  <?php endif; ?>
+
   <!-- Top Bar -->
-  <nav class="navbar navbar-expand-lg bb-topbar px-3">
+  <nav class="navbar navbar-expand-lg bb-topbar px-3 <?= $isLightHdr ? 'bb-hdr-light shadow-sm' : '' ?>" <?= $navStyleCss !== '' ? 'style="' . e($navStyleCss) . '"' : '' ?>>
     <div class="container-fluid px-0">
       <div class="d-flex align-items-center gap-2">
         <?php if ($showSidebar): ?>
-          <button type="button" id="bb-mobile-sidebar-toggle" class="btn btn-sm text-white d-lg-none border-0 p-1" aria-label="Toggle Sidebar">
+          <button type="button" id="bb-mobile-sidebar-toggle" class="btn btn-sm <?= $isLightHdr ? 'text-body' : 'text-white' ?> d-lg-none border-0 p-1" aria-label="Toggle Sidebar">
             <i class="bi bi-list fs-4"></i>
           </button>
         <?php endif; ?>
-        <a class="navbar-brand d-flex align-items-center me-3 text-white fw-bold" href="<?= e(app_url($clientUser ? 'client' : '')) ?>">
+        <a class="navbar-brand d-flex align-items-center me-3 <?= $isLightHdr ? 'text-body' : 'text-white' ?> fw-bold" href="<?= e(app_url($clientUser ? 'client' : '')) ?>">
           <?php if ($logoSrc !== ''): ?>
             <img src="<?= e($logoSrc) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="32" style="width:auto;display:block;max-height:36px;">
           <?php else: ?>
@@ -76,12 +100,12 @@ if ($showSidebar) {
         </a>
       </div>
 
-      <button class="navbar-toggler border-0 text-white" type="button" data-bs-toggle="collapse" data-bs-target="#bbClientNav" aria-label="Toggle Navigation">
+      <button class="navbar-toggler border-0 <?= $isLightHdr ? 'text-body' : 'text-white' ?>" type="button" data-bs-toggle="collapse" data-bs-target="#bbClientNav" aria-label="Toggle Navigation">
         <i class="bi bi-three-dots-vertical"></i>
       </button>
 
       <div class="collapse navbar-collapse" id="bbClientNav">
-        <ul class="navbar-nav me-auto gap-1">
+        <ul class="navbar-nav <?= $headerStyle === 'centered_pro' ? 'mx-auto' : 'me-auto' ?> gap-1">
           <?php foreach (header_menu_items(true) as $navItem): ?>
             <?php if (!empty($navItem['children'])): ?>
               <li class="nav-item dropdown">

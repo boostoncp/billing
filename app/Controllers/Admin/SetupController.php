@@ -109,7 +109,7 @@ final class SetupController
         $textKeys = [
             // General
             'company_name', 'system_email', 'domain', 'logo_url', 'favicon_url', 'system_url', 'pay_to_text',
-            'frontend_theme', 'client_theme', 'default_theme', 'records_per_page',
+            'frontend_theme', 'client_theme', 'default_theme', 'header_style', 'records_per_page',
             'maintenance_message', 'maintenance_redirect_url',
             // Localisation
             'charset', 'date_format', 'client_date_format', 'default_country', 'default_language',
