@@ -1,7 +1,7 @@
 <?php
 $curStep = (int) ($orderStep ?? 1);
 $steps = [
-    1 => ['label' => 'Choose Plan / Domain', 'url' => app_url('cart')],
+    1 => ['label' => 'Choose Plan', 'url' => app_url('cart')],
     2 => ['label' => 'Configure', 'url' => app_url('cart/domains')],
     3 => ['label' => 'Review Cart', 'url' => app_url('cart/view')],
     4 => ['label' => 'Invoice & Payment', 'url' => '#'],

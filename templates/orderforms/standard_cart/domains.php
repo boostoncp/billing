@@ -239,7 +239,7 @@ $defaultUnit = $tldPricingMap['.com'][$initMode === 'transfer' ? 'trn' : 'reg']
   const idProtUnit = <?= json_encode($idProtUnit) ?>;
   const taxRate    = <?= json_encode($taxRate) ?>;
   const curPre     = <?= json_encode($curPrefix) ?>;
-  const curSuf     = json_encode($curSuffix) ?>;
+  const curSuf     = <?= json_encode($curSuffix) ?>;
   const csrfToken  = document.querySelector('#bb-dom-order-form input[name="_csrf"]')?.value || '';
 
   const modeSel  = document.getElementById('bb-dom-mode');
