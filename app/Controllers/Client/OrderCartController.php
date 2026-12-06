@@ -41,7 +41,7 @@ final class OrderCartController
 
         $groups = Database::fetchAll(
             'SELECT pg.*,
-                    (SELECT COUNT(*) FROM products p WHERE p.group_id = pg.id AND p.hidden = 0 AND p.retired = 0) AS prod_cnt
+                    (SELECT COUNT(*) FROM products p WHERE p.group_id = pg.id AND p.hidden = 0) AS prod_cnt
              FROM product_groups pg
              WHERE pg.hidden = 0
              ORDER BY pg.sort_order ASC, pg.id ASC'
@@ -71,17 +71,32 @@ final class OrderCartController
                       LEFT JOIN product_pricing pp_c ON pp_c.product_id = p.id AND pp_c.currency_id = :cur';
 
         if ($groupId > 0) {
-            $products = Database::fetchAll(
-                $sqlSelect . ' WHERE p.group_id = :gid AND p.hidden = 0 AND p.retired = 0 ORDER BY p.featured DESC, p.sort_order ASC, p.id ASC',
+            $rawProducts = Database::fetchAll(
+                $sqlSelect . ' WHERE p.group_id = :gid AND p.hidden = 0 ORDER BY p.sort_order ASC, p.id ASC',
                 ['cur' => $curId, 'gid' => $groupId]
             );
         } else {
-            // Fallback when all groups are hidden: show any non-hidden, non-retired products instead of empty store
-            $products = Database::fetchAll(
-                $sqlSelect . ' WHERE p.hidden = 0 AND p.retired = 0 ORDER BY p.featured DESC, p.sort_order ASC, p.id ASC',
+            // Fallback when all groups are hidden: show any non-hidden products instead of empty store
+            $rawProducts = Database::fetchAll(
+                $sqlSelect . ' WHERE p.hidden = 0 ORDER BY p.sort_order ASC, p.id ASC',
                 ['cur' => $curId]
             );
         }
+
+        $products = [];
+        foreach ($rawProducts as $p) {
+            $mc = json_decode((string) ($p['module_config'] ?? '{}'), true);
+            if (!is_array($mc)) $mc = [];
+            if (!empty($mc['retired'])) {
+                continue;
+            }
+            $p['featured']          = !empty($mc['featured']) ? 1 : 0;
+            $p['tagline']           = (string) ($mc['tagline'] ?? '');
+            $p['short_description'] = (string) ($mc['short_description'] ?? '');
+            $p['product_color']     = (string) ($mc['product_color'] ?? '');
+            $products[] = $p;
+        }
+        usort($products, static fn(array $a, array $b): int => ($b['featured'] <=> $a['featured']) ?: ((int) $a['sort_order'] <=> (int) $b['sort_order']) ?: ((int) $a['id'] <=> (int) $b['id']));
 
         $tlds = Database::fetchAll('SELECT * FROM domain_pricing ORDER BY sort_order ASC, id ASC LIMIT 12');
 
