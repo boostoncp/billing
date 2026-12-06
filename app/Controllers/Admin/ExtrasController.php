@@ -98,20 +98,59 @@ final class ExtrasController
 
     public function affiliates(): void
     {
-        $rows = Database::fetchAll(
-            'SELECT a.*, c.first_name, c.last_name FROM affiliates a LEFT JOIN clients c ON c.id = a.client_id ORDER BY a.id DESC LIMIT 100'
+        \App\Services\AffiliateService::maturePendingCommissions();
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $act = (string) ($_POST['act'] ?? '');
+            if ($act === 'process_withdrawal') {
+                $wdId = (int) ($_POST['withdrawal_id'] ?? 0);
+                $dec  = (string) ($_POST['decision'] ?? '');
+                $note = trim((string) ($_POST['admin_note'] ?? ''));
+                $res = \App\Services\AffiliateService::processWithdrawal($wdId, $dec, $note);
+                flash($res['ok'] ? 'success' : 'error', (string) ($res['message'] ?? $res['error'] ?? 'Action failed.'));
+            } elseif ($act === 'clear_referral') {
+                $rid = (int) ($_POST['referral_id'] ?? 0);
+                $ref = Database::fetchOne("SELECT * FROM affiliate_referrals WHERE id = :id AND status = 'Pending' LIMIT 1", ['id' => $rid]);
+                if ($ref) {
+                    Database::transaction(static function () use ($ref): void {
+                        Database::execute("UPDATE affiliate_referrals SET status = 'Completed' WHERE id = :id", ['id' => (int) $ref['id']]);
+                        Database::execute('UPDATE affiliates SET balance = balance + :c WHERE id = :aid', ['c' => (float) $ref['commission'], 'aid' => (int) $ref['affiliate_id']]);
+                    });
+                    flash('success', 'Referral commission approved and credited to balance.');
+                }
+            } elseif ($act === 'reverse_referral') {
+                $rid = (int) ($_POST['referral_id'] ?? 0);
+                $ref = Database::fetchOne('SELECT * FROM affiliate_referrals WHERE id = :id LIMIT 1', ['id' => $rid]);
+                if ($ref && ($ref['status'] ?? '') !== 'Reversed') {
+                    Database::transaction(static function () use ($ref): void {
+                        if (($ref['status'] ?? '') === 'Completed') {
+                            Database::execute('UPDATE affiliates SET balance = GREATEST(0, balance - :c) WHERE id = :aid', ['c' => (float) $ref['commission'], 'aid' => (int) $ref['affiliate_id']]);
+                        }
+                        Database::execute("UPDATE affiliate_referrals SET status = 'Reversed' WHERE id = :id", ['id' => (int) $ref['id']]);
+                    });
+                    flash('success', 'Referral commission reversed.');
+                }
+            }
+            redirect(admin_url('affiliates'));
+        }
+
+        $affiliates = Database::fetchAll(
+            'SELECT a.*, c.first_name, c.last_name, c.email FROM affiliates a LEFT JOIN clients c ON c.id = a.client_id ORDER BY a.id DESC LIMIT 100'
         );
-        view('admin/extras/list', $this->baseData('Manage Affiliates') + [
-            'headers' => ['ID', 'Client', 'Visitors', 'Signups', 'Balance', 'Withdrawn'],
-            'rows'    => array_map(static fn($r) => [
-                '#' . $r['id'],
-                '<a href="' . e(admin_url('clients/' . $r['client_id'])) . '">' . e($r['first_name'] . ' ' . $r['last_name']) . '</a>',
-                (string) $r['visitors'],
-                (string) $r['signups'],
-                e(format_currency($r['balance'])),
-                e(format_currency($r['withdrawn'])),
-            ], $rows),
-            'empty'   => 'No affiliates activated yet.',
+        $withdrawals = Database::fetchAll(
+            'SELECT aw.*, c.first_name, c.last_name, c.email FROM affiliate_withdrawals aw LEFT JOIN clients c ON c.id = aw.client_id ORDER BY FIELD(aw.status,"Pending","Paid","Rejected"), aw.id DESC LIMIT 100'
+        );
+        $referrals = Database::fetchAll(
+            'SELECT ar.*, rc.first_name AS ref_first, rc.last_name AS ref_last, ac.client_id AS aff_client_id, pc.first_name AS aff_first, pc.last_name AS aff_last
+             FROM affiliate_referrals ar
+             LEFT JOIN affiliates ac ON ac.id = ar.affiliate_id
+             LEFT JOIN clients pc ON pc.id = ac.client_id
+             LEFT JOIN clients rc ON rc.id = ar.client_id
+             ORDER BY ar.id DESC LIMIT 100'
+        );
+        view('admin/extras/affiliates', $this->baseData('Manage Affiliates & Payouts') + [
+            'affiliates'  => $affiliates,
+            'withdrawals' => $withdrawals,
+            'referrals'   => $referrals,
         ]);
     }
 

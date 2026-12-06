@@ -69,7 +69,14 @@ $total   = round($subtotal + $taxAmt, 2);
                         </select>
                       </form>
                     <?php else: ?>
-                      <?= e($it['meta']) ?>
+                      <div><?= e($it['meta']) ?></div>
+                      <?php if (!empty($it['extras']) && is_array($it['extras'])): ?>
+                        <ul class="list-unstyled mb-0 mt-1" style="font-size:.78rem;">
+                          <?php foreach ($it['extras'] as $ex): ?>
+                            <li><i class="bi bi-dot"></i><?= e($ex['desc']) ?> (<?= e(format_currency((float) $ex['amount'], $curPre, $curSuf)) ?>)</li>
+                          <?php endforeach; ?>
+                        </ul>
+                      <?php endif; ?>
                     <?php endif; ?>
                   </td>
                   <td class="text-end fw-semibold text-nowrap"><?= e(format_currency((float) $it['amount'], $curPre, $curSuf)) ?></td>

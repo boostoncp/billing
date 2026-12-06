@@ -19,7 +19,18 @@ $sid = (int) $service['id'];
         <div class="mb-1"><strong>Username:</strong> <?= e($service['username'] ?: '-') ?></div>
         <div class="mb-1"><strong>Server:</strong> <?= e($service['server_name'] ?? 'Unassigned') ?> (<?= e($service['server_module'] ?: 'boostoncp') ?>)</div>
         <div class="mb-1"><strong>Billing Cycle:</strong> <?= e($service['billing_cycle']) ?> — <?= e(format_currency($service['amount'])) ?></div>
-        <div><strong>Status:</strong> <span class="badge text-bg-light border"><?= e($service['status']) ?></span></div>
+        <div class="mb-2"><strong>Status:</strong> <span class="badge text-bg-light border"><?= e($service['status']) ?></span></div>
+        <?php if (!empty($configRows)): ?>
+          <div class="border-top pt-2 mt-2">
+            <div class="fw-semibold mb-1">Configurable Options</div>
+            <?php foreach ($configRows as $cr): ?>
+              <div class="d-flex justify-content-between text-secondary">
+                <span><?= e($cr['option_name']) ?></span>
+                <span class="text-body fw-medium"><?= e($cr['display_value']) ?></span>
+              </div>
+            <?php endforeach; ?>
+          </div>
+        <?php endif; ?>
       </div>
     </div>
   </div>

@@ -78,27 +78,66 @@ final class ProvisioningService
             Settings::set('sequential_paid_next', (string) ($seq + 1));
         }
 
-        // Apply any paid Upgrade items
+        // Apply any paid Upgrade items (upgrade_orders table + legacy [pid:X] fallback)
+        $upgOrders = Database::fetchAll("SELECT * FROM upgrade_orders WHERE invoice_id = :iid AND status = 'Pending'", ['iid' => $invoiceId]);
+        $handledSvcUpg = [];
+        foreach ($upgOrders as $uo) {
+            $svcId = (int) $uo['service_id'];
+            $svc = Database::fetchOne('SELECT id, client_id, product_id, status FROM hosting_services WHERE id = :id LIMIT 1', ['id' => $svcId]);
+            if (!$svc) {
+                continue;
+            }
+            $handledSvcUpg[$svcId] = true;
+            if (($uo['upgrade_type'] ?? 'package') === 'configoptions') {
+                $newCfg = json_decode((string) ($uo['new_config_json'] ?? '[]'), true);
+                if (is_array($newCfg)) {
+                    ConfigOptionsService::saveServiceConfigOptions($svcId, $newCfg, (int) $svc['product_id']);
+                }
+                Database::execute('UPDATE hosting_services SET amount = :amt WHERE id = :id', ['amt' => max(0.0, (float) $uo['new_amount']), 'id' => $svcId]);
+                Database::execute('INSERT INTO activity_logs (client_id, description, ip_address, created_at) VALUES (:cid, :d, "127.0.0.1", NOW())', ['cid' => (int) $svc['client_id'], 'd' => "Service #{$svcId} configurable options upgraded via Invoice #{$invoiceId}"]);
+            } else {
+                $newPid = (int) $uo['new_product_id'];
+                if ($newPid > 0) {
+                    Database::execute('UPDATE hosting_services SET product_id = :pid, amount = :amt WHERE id = :id', ['pid' => $newPid, 'amt' => max(0.0, (float) $uo['new_amount']), 'id' => $svcId]);
+                    Database::execute('INSERT INTO activity_logs (client_id, description, ip_address, created_at) VALUES (:cid, :d, "127.0.0.1", NOW())', ['cid' => (int) $svc['client_id'], 'd' => "Service #{$svcId} upgraded to product #{$newPid} via Invoice #{$invoiceId}"]);
+                }
+            }
+            Database::execute("UPDATE upgrade_orders SET status = 'Completed' WHERE id = :id", ['id' => (int) $uo['id']]);
+            if (($svc['status'] ?? '') === 'Active') {
+                self::runAction($svcId, 'ChangePackage');
+            }
+        }
+
         $upgItems = Database::fetchAll("SELECT rel_id, description, client_id FROM invoice_items WHERE invoice_id = :iid AND rel_type = 'Upgrade' AND rel_id > 0", ['iid' => $invoiceId]);
         foreach ($upgItems as $ui) {
+            if (!empty($handledSvcUpg[(int) $ui['rel_id']])) {
+                continue;
+            }
             if (preg_match('/\[pid:(\d+)\]/', (string) $ui['description'], $m)) {
                 $newPid = (int) $m[1];
-                $svc = Database::fetchOne('SELECT id, billing_cycle FROM hosting_services WHERE id = :id LIMIT 1', ['id' => (int) $ui['rel_id']]);
+                $svc = Database::fetchOne('SELECT id, billing_cycle, status FROM hosting_services WHERE id = :id LIMIT 1', ['id' => (int) $ui['rel_id']]);
                 if ($svc && $newPid > 0) {
-                    $cycleCol = match ((string) $svc['billing_cycle']) {
-                        'Quarterly'     => 'quarterly',
-                        'Semi-Annually' => 'semiannually',
-                        'Annually'      => 'annually',
-                        'Biennially'    => 'biennially',
-                        'Triennially'   => 'triennially',
-                        default         => 'monthly',
-                    };
+                    $cycleCol = ConfigOptionsService::cycleColumn((string) $svc['billing_cycle'])['col'];
                     $newPrice = (float) Database::fetchColumn("SELECT {$cycleCol} FROM product_pricing WHERE product_id = :pid AND currency_id = 1 LIMIT 1", ['pid' => $newPid]);
-                    Database::execute('UPDATE hosting_services SET product_id = :pid, amount = :amt WHERE id = :id', ['pid' => $newPid, 'amt' => max(0.0, $newPrice), 'id' => (int) $svc['id']]);
-                    Database::execute('INSERT INTO activity_logs (client_id, description, ip_address, created_at) VALUES (:cid, :d, "127.0.0.1", NOW())', ['cid' => (int) $ui['client_id'], 'd' => "Service #{$svc['id']} upgraded to product #{$newPid} via Invoice #{$invoiceId}",]);
+                    $cfgTotal = ConfigOptionsService::calculateServiceConfigTotal((int) $svc['id'], (string) $svc['billing_cycle']);
+                    Database::execute('UPDATE hosting_services SET product_id = :pid, amount = :amt WHERE id = :id', ['pid' => $newPid, 'amt' => max(0.0, $newPrice) + $cfgTotal, 'id' => (int) $svc['id']]);
+                    Database::execute('INSERT INTO activity_logs (client_id, description, ip_address, created_at) VALUES (:cid, :d, "127.0.0.1", NOW())', ['cid' => (int) $ui['client_id'], 'd' => "Service #{$svc['id']} upgraded to product #{$newPid} via Invoice #{$invoiceId}"]);
+                    if (($svc['status'] ?? '') === 'Active') {
+                        self::runAction((int) $svc['id'], 'ChangePackage');
+                    }
                 }
             }
         }
+
+        // Activate any pending service addons ordered via Invoice
+        $addonItems = Database::fetchAll("SELECT rel_id, description FROM invoice_items WHERE invoice_id = :iid AND rel_type = 'Addon'", ['iid' => $invoiceId]);
+        foreach ($addonItems as $ai) {
+            if (preg_match('/\[ha:(\d+)\]/', (string) $ai['description'], $am)) {
+                Database::execute("UPDATE hosting_addons SET status = 'Active' WHERE id = :id AND status = 'Pending'", ['id' => (int) $am[1]]);
+            }
+        }
+
+        AffiliateService::recordPaidInvoiceCommission($invoiceId);
 
         $items = Database::fetchAll(
             "SELECT ii.rel_id, ii.description, hs.status AS svc_status, hs.order_id, hs.billing_cycle, hs.next_due_date, p.auto_setup
@@ -284,6 +323,15 @@ final class ProvisioningService
         $modCfg = json_decode((string) ($service['module_config'] ?? '{}'), true) ?: [];
         $useSsl = (bool) ($service['use_ssl'] ?? true);
         $pkg = (string) ($modCfg['package'] ?? 'default');
+        $cfgDetails = ConfigOptionsService::getServiceConfigDetails($serviceId);
+        $cfRows = Database::fetchAll(
+            'SELECT pcf.field_name, cfv.value FROM product_custom_fields pcf LEFT JOIN custom_field_values cfv ON cfv.field_id = pcf.id AND cfv.rel_id = :sid WHERE pcf.product_id = :pid',
+            ['sid' => $serviceId, 'pid' => (int) ($service['product_id'] ?? 0)]
+        );
+        $customFieldsMap = [];
+        foreach ($cfRows as $cfr) {
+            $customFieldsMap[(string) $cfr['field_name']] = (string) ($cfr['value'] ?? '');
+        }
 
         $params = [
             // Booston Billing Native Params
@@ -313,6 +361,8 @@ final class ProvisioningService
             'serverpassword'  => $serverPass,
             'serveraccesshash'=> $serverToken,
             'configoption1'   => $pkg,
+            'configoptions'   => $cfgDetails['params'],
+            'customfields'    => $customFieldsMap,
             'suspendreason'   => (string) ($service['suspend_reason'] ?? ''),
             'clientsdetails'  => [
                 'userid'      => (int) $service['client_id'],

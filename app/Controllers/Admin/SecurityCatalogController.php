@@ -369,11 +369,14 @@ final class SecurityCatalogController
                 $gid   = (int) ($_POST['group_id'] ?? 0);
                 $oid   = (int) ($_POST['option_id'] ?? 0);
                 $oName = trim((string) ($_POST['option_name'] ?? ''));
-                $oType = in_array($_POST['option_type'] ?? 'dropdown', ['dropdown', 'quantity', 'yesno'], true) ? (string) $_POST['option_type'] : 'dropdown';
+                $oType = in_array($_POST['option_type'] ?? 'dropdown', ['dropdown', 'radio', 'quantity', 'yesno'], true) ? (string) $_POST['option_type'] : 'dropdown';
+                $qMin  = max(0, (int) ($_POST['qty_minimum'] ?? 0));
+                $qMax  = max(0, (int) ($_POST['qty_maximum'] ?? 0));
                 $grp   = Database::fetchOne('SELECT name FROM configurable_option_groups WHERE id = :id LIMIT 1', ['id' => $gid]);
                 $gName = $grp ? (string) $grp['name'] : 'Default';
 
                 $subNames = is_array($_POST['sub_name'] ?? null) ? $_POST['sub_name'] : [];
+                $subHiddenArr = is_array($_POST['sub_hidden'] ?? null) ? $_POST['sub_hidden'] : [];
                 $subs = [];
                 $firstMonthly = 0.0;
                 foreach ($subNames as $idx => $sn) {
@@ -390,7 +393,7 @@ final class SecurityCatalogController
                         'biennially'   => (float) ($_POST['sub_biennially'][$idx] ?? 0),
                         'triennially'  => (float) ($_POST['sub_triennially'][$idx] ?? 0),
                         'sort_order'   => (int) ($_POST['sub_order'][$idx] ?? 0),
-                        'hidden'       => !empty($_POST['sub_hidden'][$idx]) ? 1 : 0,
+                        'hidden'       => !empty($subHiddenArr[$idx]) ? 1 : 0,
                     ];
                 }
 
@@ -414,14 +417,14 @@ final class SecurityCatalogController
                 if ($oName !== '' && $gid > 0) {
                     if ($oid > 0) {
                         Database::execute(
-                            'UPDATE configurable_options SET group_id=:gid, group_name=:gn, option_name=:on, option_type=:ot, monthly_price=:mp, sub_options=:sub WHERE id=:id',
-                            ['gid' => $gid, 'gn' => $gName, 'on' => $oName, 'ot' => $oType, 'mp' => $firstMonthly, 'sub' => json_encode($subs), 'id' => $oid]
+                            'UPDATE configurable_options SET group_id=:gid, group_name=:gn, option_name=:on, option_type=:ot, monthly_price=:mp, qty_minimum=:qmin, qty_maximum=:qmax, sub_options=:sub WHERE id=:id',
+                            ['gid' => $gid, 'gn' => $gName, 'on' => $oName, 'ot' => $oType, 'mp' => $firstMonthly, 'qmin' => $qMin, 'qmax' => $qMax, 'sub' => json_encode($subs), 'id' => $oid]
                         );
                     } else {
                         Database::execute(
-                            'INSERT INTO configurable_options (group_id, group_name, option_name, option_type, monthly_price, sub_options)
-                             VALUES (:gid, :gn, :on, :ot, :mp, :sub)',
-                            ['gid' => $gid, 'gn' => $gName, 'on' => $oName, 'ot' => $oType, 'mp' => $firstMonthly, 'sub' => json_encode($subs)]
+                            'INSERT INTO configurable_options (group_id, group_name, option_name, option_type, monthly_price, qty_minimum, qty_maximum, sub_options)
+                             VALUES (:gid, :gn, :on, :ot, :mp, :qmin, :qmax, :sub)',
+                            ['gid' => $gid, 'gn' => $gName, 'on' => $oName, 'ot' => $oType, 'mp' => $firstMonthly, 'qmin' => $qMin, 'qmax' => $qMax, 'sub' => json_encode($subs)]
                         );
                         $oid = (int) Database::lastInsertId();
                     }

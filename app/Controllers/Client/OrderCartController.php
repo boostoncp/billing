@@ -10,6 +10,7 @@ use App\Core\Database;
 use App\Core\HookEngine;
 use App\Core\Settings;
 use App\Core\Theme;
+use App\Services\ConfigOptionsService;
 use App\Services\MailerService;
 use App\Services\ModuleLoader;
 use App\Services\ProvisioningService;
@@ -551,21 +552,7 @@ final class OrderCartController
         $setupFee = max(0.0, $resolveCycle('setup_fee'));
 
         $modCfg = json_decode((string) ($product['module_config'] ?? '{}'), true) ?: [];
-        $assignedCogIds = array_map('intval', (array) ($modCfg['config_option_groups'] ?? []));
-        // Also scan configurable_option_groups where assigned_products includes $pid
-        foreach (Database::fetchAll('SELECT id, assigned_products FROM configurable_option_groups') as $cgRow) {
-            $ap = json_decode((string) ($cgRow['assigned_products'] ?? '[]'), true);
-            if (is_array($ap) && in_array($pid, array_map('intval', $ap), true)) {
-                $assignedCogIds[] = (int) $cgRow['id'];
-            }
-        }
-        $assignedCogIds = array_values(array_unique(array_filter($assignedCogIds)));
-        if (!empty($assignedCogIds)) {
-            $inSql = implode(',', $assignedCogIds);
-            $configOptions = Database::fetchAll("SELECT * FROM configurable_options WHERE group_id IN ({$inSql}) AND hidden = 0 ORDER BY sort_order ASC, id ASC");
-        } else {
-            $configOptions = [];
-        }
+        $configOptions = ConfigOptionsService::getProductOptions($pid, $modCfg);
         $customFields = Database::fetchAll('SELECT * FROM product_custom_fields WHERE product_id = :pid AND admin_only = 0 AND show_order = 1 ORDER BY sort_order ASC, id ASC', ['pid' => $pid]);
         $addons = Database::fetchAll('SELECT * FROM product_addons WHERE hidden = 0 ORDER BY id ASC');
         $client = Auth::client();
@@ -888,44 +875,10 @@ final class OrderCartController
             ];
         }
         $postedOpts = is_array($_POST['config_opt'] ?? null) ? $_POST['config_opt'] : [];
-        $savedConfigOpts = [];
-        if (!empty($postedOpts)) {
-            $allOpts = Database::fetchAll('SELECT * FROM configurable_options');
-            $cycleCol = $meta['col'];
-            foreach ($allOpts as $opt) {
-                $oid = (int) $opt['id'];
-                if (!isset($postedOpts[$oid])) continue;
-                $rawVal = $postedOpts[$oid];
-                $subs = json_decode((string) ($opt['sub_options'] ?? '[]'), true);
-                if (is_array($subs) && !empty($subs) && $opt['option_type'] === 'dropdown') {
-                    $idx = (int) $rawVal - 1; // 1-based sub-option index from select (0 = None)
-                    if ($idx >= 0 && isset($subs[$idx])) {
-                        $sub = $subs[$idx];
-                        $subPrice = (float) ($sub[$cycleCol] ?? ($sub['monthly'] ?? 0) * $cycleMult);
-                        if ($subPrice < 0) $subPrice = 0.0;
-                        $extraItems[] = [
-                            'rel_type' => 'ConfigOption',
-                            'rel_id'   => $oid,
-                            'desc'     => $opt['option_name'] . ': ' . ($sub['name'] ?? 'Selected'),
-                            'amount'   => round(convert_currency($subPrice), 2),
-                        ];
-                        $savedConfigOpts[] = ['config_id' => $oid, 'option_id' => $idx + 1, 'qty' => 1];
-                    }
-                } else {
-                    $qty = (int) $rawVal;
-                    if ($qty > 0 && (float) $opt['monthly_price'] >= 0) {
-                        $lineAmt = round(convert_currency((float) $opt['monthly_price']) * $qty * $cycleMult, 2);
-                        $extraItems[] = [
-                            'rel_type' => 'ConfigOption',
-                            'rel_id'   => $oid,
-                            'desc'     => $opt['group_name'] . ': ' . $opt['option_name'] . ($qty > 1 ? " x{$qty}" : ''),
-                            'amount'   => $lineAmt,
-                        ];
-                        $savedConfigOpts[] = ['config_id' => $oid, 'option_id' => 0, 'qty' => $qty];
-                    }
-                }
-            }
-        }
+        $evalOpts = ConfigOptionsService::evaluatePostedOptions($postedOpts, $cycle, $pid, true);
+        $extraItems = array_merge($extraItems, $evalOpts['items']);
+        $savedConfigOpts = $evalOpts['saved'];
+        $configOptsTotal = (float) $evalOpts['total'];
 
         // Handle bundled Domain Registration / Transfer if selected during product order
         $bundledDomain = null;
@@ -1026,10 +979,11 @@ final class OrderCartController
             $assignedSrvId = $assignedSrv ? (int) $assignedSrv['id'] : null;
             $svcUser = 'u' . $clientId . substr(bin2hex(random_bytes(3)), 0, 5);
             $svcPassEnc = defined('APP_KEY') && APP_KEY !== '' ? Crypto::encrypt(bin2hex(random_bytes(6)), APP_KEY) : '';
+            $svcAmount = round($discountedProduct + $configOptsTotal, 2);
             Database::execute(
-                'INSERT INTO hosting_services (client_id, order_id, product_id, server_id, domain, username, password_enc, billing_cycle, amount, next_due_date, status)
-                 VALUES (:cid, :oid, :pid, :sid, :dom, :u, :p, :cyc, :amt, :due, "Pending")',
-                ['cid' => $clientId, 'oid' => $orderId, 'pid' => $pid, 'sid' => $assignedSrvId, 'dom' => $domain, 'u' => $svcUser, 'p' => $svcPassEnc, 'cyc' => $cycle, 'amt' => $discountedProduct, 'due' => $dueDate]
+                'INSERT INTO hosting_services (client_id, order_id, product_id, server_id, domain, username, password_enc, billing_cycle, first_payment_amount, amount, next_due_date, status)
+                 VALUES (:cid, :oid, :pid, :sid, :dom, :u, :p, :cyc, :fpa, :amt, :due, "Pending")',
+                ['cid' => $clientId, 'oid' => $orderId, 'pid' => $pid, 'sid' => $assignedSrvId, 'dom' => $domain, 'u' => $svcUser, 'p' => $svcPassEnc, 'cyc' => $cycle, 'fpa' => $svcAmount + $setupFee, 'amt' => $svcAmount, 'due' => $dueDate]
             );
             $serviceId = (int) Database::lastInsertId();
             $createdServiceId = $serviceId;
@@ -1353,6 +1307,7 @@ final class OrderCartController
             ]
         );
         $clientId = (int) Database::lastInsertId();
+        \App\Services\AffiliateService::attributeSignup($clientId);
         Cache::forget('admin:dashboard:stats');
         HookEngine::run('ClientAdd', ['client_id' => $clientId, 'email' => $email]);
         MailerService::sendTemplate('Client Signup Welcome Email', $clientId);
@@ -1393,7 +1348,6 @@ final class OrderCartController
             'One Time'      => ['col' => 'monthly', 'mult' => 1, 'due' => '+10 years'],
             'Free Account'  => ['col' => 'free', 'mult' => 1, 'due' => '+10 years'],
         ];
-        $allOpts = Database::fetchAll('SELECT * FROM configurable_options');
         $allAddons = Database::fetchAll('SELECT * FROM product_addons WHERE hidden = 0');
         $priced = [];
         $subtotal = 0.0;
@@ -1465,34 +1419,12 @@ final class OrderCartController
                 };
                 $baseAmt  = ($product['pay_type'] ?? 'recurring') === 'free' ? 0.0 : $resolvePrice($meta['col']);
                 $setupFee = ($product['pay_type'] ?? 'recurring') === 'free' ? 0.0 : max(0.0, $resolvePrice('setup_fee'));
-                $extras = [];
-                $extraSum = 0.0;
                 $postedOpts = is_array($item['config_opt'] ?? null) ? $item['config_opt'] : [];
-                $savedOpts = [];
-                foreach ($allOpts as $opt) {
-                    $oid = (int) $opt['id'];
-                    if (!isset($postedOpts[$oid])) continue;
-                    $rawVal = $postedOpts[$oid];
-                    $subs = json_decode((string) ($opt['sub_options'] ?? '[]'), true);
-                    if (is_array($subs) && !empty($subs) && $opt['option_type'] === 'dropdown') {
-                        $sIdx = (int) $rawVal - 1;
-                        if ($sIdx >= 0 && isset($subs[$sIdx])) {
-                            $sp = max(0.0, (float) ($subs[$sIdx][$meta['col']] ?? ($subs[$sIdx]['monthly'] ?? 0) * $meta['mult']));
-                            $amt = round(convert_currency($sp), 2);
-                            $extraSum += $amt;
-                            $extras[] = ['rel_type' => 'ConfigOption', 'rel_id' => $oid, 'desc' => $opt['option_name'] . ': ' . ($subs[$sIdx]['name'] ?? 'Selected'), 'amount' => $amt];
-                            $savedOpts[] = ['config_id' => $oid, 'option_id' => $sIdx + 1, 'qty' => 1];
-                        }
-                    } else {
-                        $qty = (int) $rawVal;
-                        if ($qty > 0 && (float) $opt['monthly_price'] >= 0) {
-                            $amt = round(convert_currency((float) $opt['monthly_price']) * $qty * $meta['mult'], 2);
-                            $extraSum += $amt;
-                            $extras[] = ['rel_type' => 'ConfigOption', 'rel_id' => $oid, 'desc' => $opt['option_name'] . ($qty > 1 ? " x{$qty}" : ''), 'amount' => $amt];
-                            $savedOpts[] = ['config_id' => $oid, 'option_id' => 0, 'qty' => $qty];
-                        }
-                    }
-                }
+                $evalOpts = ConfigOptionsService::evaluatePostedOptions($postedOpts, $cycle, (int) $product['id'], true);
+                $extras = $evalOpts['items'];
+                $savedOpts = $evalOpts['saved'];
+                $configTotal = (float) $evalOpts['total'];
+                $extraSum = $configTotal;
                 foreach ((array) ($item['addons'] ?? []) as $adId) {
                     foreach ($allAddons as $ad) {
                         if ((int) $ad['id'] === (int) $adId) {
@@ -1525,20 +1457,21 @@ final class OrderCartController
                 $lineTotal = round($baseAmt + $setupFee + $extraSum + $domCharge, 2);
                 $subtotal += $lineTotal;
                 $priced[] = [
-                    'idx'         => $idx,
-                    'type'        => 'product',
-                    'product'     => $product,
-                    'title'       => $product['name'] . ($dom !== '' ? " ({$dom})" : ''),
-                    'meta'        => $cycle . ($setupFee > 0 ? ' + Setup ' . format_currency($setupFee) : '') . ($domBundled ? ' + Domain' . ($domBundled['is_free'] ? ' (FREE)' : '') : ''),
-                    'base'        => $baseAmt,
-                    'setup'       => $setupFee,
-                    'extras'      => $extras,
-                    'saved_opts'  => $savedOpts,
-                    'bundled_dom' => $domBundled,
-                    'due_offset'  => $meta['due'],
-                    'cycle'       => $cycle,
-                    'amount'      => $lineTotal,
-                    'raw'         => $item,
+                    'idx'          => $idx,
+                    'type'         => 'product',
+                    'product'      => $product,
+                    'title'        => $product['name'] . ($dom !== '' ? " ({$dom})" : ''),
+                    'meta'         => $cycle . ($setupFee > 0 ? ' + Setup ' . format_currency($setupFee) : '') . ($domBundled ? ' + Domain' . ($domBundled['is_free'] ? ' (FREE)' : '') : ''),
+                    'base'         => $baseAmt,
+                    'config_total' => $configTotal,
+                    'setup'        => $setupFee,
+                    'extras'       => $extras,
+                    'saved_opts'   => $savedOpts,
+                    'bundled_dom'  => $domBundled,
+                    'due_offset'   => $meta['due'],
+                    'cycle'        => $cycle,
+                    'amount'       => $lineTotal,
+                    'raw'          => $item,
                 ];
             }
         }
@@ -1660,11 +1593,14 @@ final class OrderCartController
                     $p = $it['product'];
                     $r = $it['raw'];
                     $dueDate = date('Y-m-d', strtotime($it['due_offset']));
+                    $assignedSrv = ProvisioningService::pickDefaultServer((string) ($p['server_module'] ?: 'boostoncp'), (int) ($p['server_group_id'] ?? 0));
+                    $assignedSrvId = $assignedSrv ? (int) $assignedSrv['id'] : null;
                     $uname = $r['domain'] !== '' ? substr(preg_replace('/[^a-z0-9]/', '', explode('.', $r['domain'])[0]), 0, 8) . random_int(10, 99) : 'u' . random_int(10000, 99999);
+                    $svcAmount = round((float) $it['base'] + (float) ($it['config_total'] ?? 0), 2);
                     Database::execute(
-                        'INSERT INTO hosting_services (client_id, order_id, product_id, server_id, domain, username, password_enc, billing_cycle, first_payment_amount, recurring_amount, next_due_date, status, notes)
-                         VALUES (:cid, :oid, :pid, NULL, :dom, :un, "", :bc, :fpa, :ra, :ndd, "Pending", :notes)',
-                        ['cid' => $clientId, 'oid' => $orderId, 'pid' => (int) $p['id'], 'dom' => $r['domain'], 'un' => $uname, 'bc' => $it['cycle'], 'fpa' => $it['amount'], 'ra' => $it['base'], 'ndd' => $dueDate, 'notes' => $r['order_notes'] ?? '']
+                        'INSERT INTO hosting_services (client_id, order_id, product_id, server_id, domain, username, password_enc, billing_cycle, first_payment_amount, amount, next_due_date, status, notes)
+                         VALUES (:cid, :oid, :pid, :sid, :dom, :un, "", :bc, :fpa, :amt, :ndd, "Pending", :notes)',
+                        ['cid' => $clientId, 'oid' => $orderId, 'pid' => (int) $p['id'], 'sid' => $assignedSrvId, 'dom' => $r['domain'], 'un' => $uname, 'bc' => $it['cycle'], 'fpa' => $it['amount'], 'amt' => $svcAmount, 'ndd' => $dueDate, 'notes' => $r['order_notes'] ?? '']
                     );
                     $svcId = (int) Database::lastInsertId();
                     if (($p['auto_setup'] ?? '') === 'on_order') {

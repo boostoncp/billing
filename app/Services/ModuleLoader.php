@@ -333,15 +333,43 @@ final class ModuleLoader
         $modCfg = json_decode((string) ($svc['module_config'] ?? '{}'), true) ?: [];
         $useSsl = (bool) ($svc['use_ssl'] ?? true);
         $pkg = (string) ($modCfg['package'] ?? 'default');
+        $svcPass = '';
+        if (!empty($svc['password_enc']) && defined('APP_KEY') && APP_KEY !== '') {
+            try {
+                $svcPass = Crypto::decrypt((string) $svc['password_enc'], APP_KEY);
+            } catch (\Throwable) {
+            }
+        }
+        $cfgDetails = ConfigOptionsService::getServiceConfigDetails($serviceId);
+        $cfRows = Database::fetchAll(
+            'SELECT pcf.field_name, cfv.value FROM product_custom_fields pcf LEFT JOIN custom_field_values cfv ON cfv.field_id = pcf.id AND cfv.rel_id = :sid WHERE pcf.product_id = :pid',
+            ['sid' => $serviceId, 'pid' => (int) ($svc['product_id'] ?? 0)]
+        );
+        $customFieldsMap = [];
+        foreach ($cfRows as $cfr) {
+            $customFieldsMap[(string) $cfr['field_name']] = (string) ($cfr['value'] ?? '');
+        }
+        if (str_starts_with($module, 'virtualizor')) {
+            if (empty($_SESSION['tkval'])) {
+                $_SESSION['tkval'] = bin2hex(random_bytes(8));
+            }
+            $_GET['vtoken'] = md5((string) $_SESSION['tkval']);
+        }
 
         $params = array_merge([
             'service_id'      => $serviceId,
             'serviceid'       => $serviceId,
+            'pid'             => (int) ($svc['product_id'] ?? 0),
+            'packageid'       => (int) ($svc['product_id'] ?? 0),
+            'status'          => (string) ($svc['status'] ?? 'Active'),
             'domain'          => (string) $svc['domain'],
             'username'        => (string) $svc['username'],
+            'password'        => $svcPass,
             'client_email'    => (string) ($svc['client_email'] ?? ''),
             'package'         => $pkg,
             'configoption1'   => $pkg,
+            'configoptions'   => $cfgDetails['params'],
+            'customfields'    => $customFieldsMap,
             'server_hostname' => (string) ($svc['hostname'] ?? ''),
             'serverhostname'  => (string) ($svc['hostname'] ?? ''),
             'server_ip'       => (string) ($svc['server_ip'] ?? ''),
@@ -365,6 +393,86 @@ final class ModuleLoader
             return ['ok' => empty($res['error']) && empty($res['errorMsg']), 'data' => $res, 'error' => (string) ($res['error'] ?? $res['errorMsg'] ?? '')];
         }
         return ['ok' => $res === 'success', 'data' => $res, 'error' => $res === 'success' ? '' : (string) $res];
+    }
+
+    public static function getServerClientButtons(int $serviceId): array
+    {
+        $moduleRaw = (string) Database::fetchColumn(
+            'SELECT p.server_module FROM hosting_services hs LEFT JOIN products p ON p.id = hs.product_id WHERE hs.id = :id LIMIT 1',
+            ['id' => $serviceId]
+        );
+        $module = preg_replace('/[^a-z0-9_]/i', '', $moduleRaw ?: 'boostoncp');
+        $file = base_path("modules/servers/{$module}/{$module}.php");
+        if (!WhmcsBridge::includeModule($file)) {
+            return [];
+        }
+        $fn = $module . '_ClientAreaCustomButtonArray';
+        if (!function_exists($fn)) {
+            return [];
+        }
+        $svc = Database::fetchOne('SELECT hs.*, p.module_config FROM hosting_services hs LEFT JOIN products p ON p.id = hs.product_id WHERE hs.id = :id LIMIT 1', ['id' => $serviceId]) ?: [];
+        try {
+            $btns = $fn(['serviceid' => $serviceId, 'status' => $svc['status'] ?? 'Active']);
+            return is_array($btns) ? $btns : [];
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    public static function getServerResourceSummary(int $serviceId): ?array
+    {
+        $svc = Database::fetchOne(
+            'SELECT hs.*, p.server_module, p.module_config, s.hostname, s.ip_address AS server_ip, s.port, s.use_ssl, s.username AS server_user, s.password_enc AS server_pass_enc, s.api_token_enc
+             FROM hosting_services hs
+             LEFT JOIN products p ON p.id = hs.product_id
+             LEFT JOIN servers s ON s.id = hs.server_id
+             WHERE hs.id = :id LIMIT 1',
+            ['id' => $serviceId]
+        );
+        if (!$svc || ($svc['status'] ?? '') !== 'Active') {
+            return null;
+        }
+        $module = preg_replace('/[^a-z0-9_]/i', '', (string) ($svc['server_module'] ?? ''));
+        if ($module === 'virtualizor' && !empty($svc['server_ip']) && !empty($svc['api_token_enc'])) {
+            $file = base_path("modules/servers/{$module}/{$module}.php");
+            if (WhmcsBridge::includeModule($file) && class_exists('Virtualizor_Curl') && function_exists('virtualizor_getvpsid')) {
+                try {
+                    $tok = defined('APP_KEY') && APP_KEY !== '' ? Crypto::decrypt((string) $svc['api_token_enc'], APP_KEY) : '';
+                    $pass = (!empty($svc['server_pass_enc']) && defined('APP_KEY') && APP_KEY !== '') ? Crypto::decrypt((string) $svc['server_pass_enc'], APP_KEY) : '';
+                    $params = [
+                        'serviceid' => $serviceId,
+                        'serverip' => (string) $svc['server_ip'],
+                        'serverhostname' => (string) ($svc['hostname'] ?: $svc['server_ip']),
+                        'serverport' => (string) ($svc['port'] ?: '4085'),
+                        'serversecure' => !empty($svc['use_ssl']) ? 'on' : '',
+                        'serverusername' => (string) ($svc['server_user'] ?? 'root'),
+                        'serverpassword' => $pass,
+                        'serveraccesshash' => $tok,
+                    ];
+                    $vpsid = \virtualizor_getvpsid($serviceId);
+                    if (!empty($vpsid)) {
+                        $params['customfields'] = ['vpsid' => $vpsid];
+                        $info = \Virtualizor_Curl::action($params, 'act=vpsmanage');
+                        if (is_array($info) && !empty($info['info']['vps'])) {
+                            $vps = $info['info']['vps'];
+                            return [
+                                'status'    => !empty($info['info']['status']) ? 'Online' : 'Offline',
+                                'vpsid'     => $vps['vpsid'] ?? $vpsid,
+                                'hostname'  => $vps['hostname'] ?? $svc['domain'],
+                                'ram_mb'    => (int) ($vps['ram'] ?? 0),
+                                'disk_gb'   => (int) ($vps['space'] ?? 0),
+                                'cores'     => (int) ($vps['cores'] ?? 0),
+                                'bw_used'   => round(((float) ($vps['used_bandwidth'] ?? 0)), 2),
+                                'bw_limit'  => round(((float) ($vps['bandwidth'] ?? 0)), 2),
+                                'ips'       => is_array($vps['ips'] ?? null) ? implode(', ', $vps['ips']) : ($svc['dedicated_ip'] ?: ''),
+                            ];
+                        }
+                    }
+                } catch (\Throwable) {
+                }
+            }
+        }
+        return null;
     }
 
     public static function runRegistrarAction(array $domainRow, string $action, array $extra = []): array

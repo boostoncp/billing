@@ -329,6 +329,7 @@ final class AutomationService
         }
 
         // 3c. Process Client Cancellation Requests (Immediate or End of Billing Period when due)
+        AffiliateService::maturePendingCommissions();
         if (Settings::get('cron_process_cancellations', '1') === '1') {
             $cancels = Database::fetchAll(
                 "SELECT cr.id AS req_id, cr.type, hs.id AS svc_id, hs.status AS svc_status, hs.next_due_date

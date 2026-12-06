@@ -18,21 +18,23 @@ function sslcommerz_link(array $params): string
             ? 'https://sandbox.sslcommerz.com/gwprocess/v4/api.php'
             : 'https://securepay.sslcommerz.com/gwprocess/v4/api.php';
 
+        $cl = $params['client'] ?? [];
+        $curCode = strtoupper((string) ($params['currency'] ?? 'BDT')) ?: 'BDT';
         $post = [
             'store_id'         => $cfg['store_id'],
             'store_passwd'     => $cfg['store_pass'],
             'total_amount'     => number_format((float) $params['amount'], 2, '.', ''),
-            'currency'         => 'BDT',
+            'currency'         => $curCode,
             'tran_id'          => 'INV' . $params['invoice_id'] . '-' . time(),
             'success_url'      => $params['callback'] . '?invoice_id=' . $params['invoice_id'],
-            'fail_url'         => app_url('client/invoices/' . $params['invoice_id']),
-            'cancel_url'       => app_url('client/invoices/' . $params['invoice_id']),
-            'cus_name'         => trim(($params['client']['first_name'] ?? 'Client') . ' ' . ($params['client']['last_name'] ?? '')),
-            'cus_email'        => (string) ($params['client']['email'] ?? 'client@example.com'),
-            'cus_add1'         => 'Dhaka',
-            'cus_city'         => 'Dhaka',
-            'cus_country'      => 'Bangladesh',
-            'cus_phone'        => '01700000000',
+            'fail_url'         => app_url('client/invoices/' . $params['invoice_id'] . '?status=failed'),
+            'cancel_url'       => app_url('client/invoices/' . $params['invoice_id'] . '?status=cancelled'),
+            'cus_name'         => trim(($cl['first_name'] ?? 'Client') . ' ' . ($cl['last_name'] ?? '')),
+            'cus_email'        => (string) ($cl['email'] ?? 'client@example.com'),
+            'cus_add1'         => (string) ($cl['address1'] ?: 'Dhaka'),
+            'cus_city'         => (string) ($cl['city'] ?: 'Dhaka'),
+            'cus_country'      => (string) ($cl['country'] ?: 'Bangladesh'),
+            'cus_phone'        => (string) ($cl['phone'] ?: '01700000000'),
             'shipping_method'  => 'NO',
             'product_name'     => 'Invoice #' . $params['invoice_num'],
             'product_category' => 'Hosting',

@@ -60,6 +60,7 @@ final class ServicesController
             'version'     => Settings::get('version', '1.0.0'),
             'cacheDriver' => Cache::driver(),
             'service'     => $service,
+            'configRows'  => \App\Services\ConfigOptionsService::getServiceConfigDetails($id)['rows'],
             'success'     => flash('success'),
             'error'       => flash('error'),
         ]);

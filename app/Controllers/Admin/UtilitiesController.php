@@ -256,6 +256,75 @@ final class UtilitiesController
         ]);
     }
 
+    public function downloadDatabaseBackup(): void
+    {
+        $admin = Auth::requireAdmin();
+        @set_time_limit(0);
+        $pdo = Database::pdo();
+        $dbName = (string) ($pdo->query('SELECT DATABASE()')->fetchColumn() ?: 'booston_billing');
+        $dateTag = date('Y-m-d_His');
+        $filename = preg_replace('/[^a-z0-9_-]/i', '_', $dbName) . "_{$dateTag}.sql";
+
+        try {
+            Database::execute(
+                'INSERT INTO activity_logs (client_id, description, ip_address, created_at) VALUES (NULL, :d, :ip, NOW())',
+                ['d' => "Admin #{$admin['id']} exported SQL database backup ({$filename})", 'ip' => client_ip()]
+            );
+        } catch (\Throwable) {
+        }
+
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        header('Content-Type: application/sql; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . $filename . '"');
+        header('Pragma: no-cache');
+        header('Expires: 0');
+
+        echo "-- Booston Billing SQL Backup\n";
+        echo "-- Database: `{$dbName}`\n";
+        echo '-- Generated: ' . gmdate('Y-m-d H:i:s') . " UTC\n\n";
+        echo "SET NAMES utf8mb4;\n";
+        echo "SET FOREIGN_KEY_CHECKS = 0;\n\n";
+
+        $tables = $pdo->query('SHOW TABLES')->fetchAll(\PDO::FETCH_COLUMN);
+        foreach ($tables as $tbl) {
+            $safeTbl = '`' . str_replace('`', '``', (string) $tbl) . '`';
+            $createRow = $pdo->query("SHOW CREATE TABLE {$safeTbl}")->fetch(\PDO::FETCH_NUM);
+            if (!$createRow || empty($createRow[1])) {
+                continue;
+            }
+            echo "-- Table structure for {$safeTbl}\n";
+            echo "DROP TABLE IF EXISTS {$safeTbl};\n";
+            echo $createRow[1] . ";\n\n";
+
+            $stmt = $pdo->query("SELECT * FROM {$safeTbl}", \PDO::FETCH_ASSOC);
+            $batch = [];
+            $colList = '';
+            while ($row = $stmt->fetch()) {
+                if ($colList === '') {
+                    $cols = array_map(static fn($c) => '`' . str_replace('`', '``', (string) $c) . '`', array_keys($row));
+                    $colList = implode(', ', $cols);
+                }
+                $vals = [];
+                foreach ($row as $v) {
+                    $vals[] = $v === null ? 'NULL' : $pdo->quote((string) $v);
+                }
+                $batch[] = '(' . implode(', ', $vals) . ')';
+                if (count($batch) >= 100) {
+                    echo "INSERT INTO {$safeTbl} ({$colList}) VALUES\n" . implode(",\n", $batch) . ";\n";
+                    $batch = [];
+                }
+            }
+            if (!empty($batch)) {
+                echo "INSERT INTO {$safeTbl} ({$colList}) VALUES\n" . implode(",\n", $batch) . ";\n";
+            }
+            echo "\n";
+        }
+        echo "SET FOREIGN_KEY_CHECKS = 1;\n";
+        exit;
+    }
+
     public function admins(): void
     {
         $admin = Auth::requireAdmin();

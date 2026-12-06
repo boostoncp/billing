@@ -75,14 +75,8 @@ if (\App\Core\Settings::get('display_errors', '0') === '1') {
     @ini_set('display_errors', '0');
 }
 
-if (isset($_GET['aff']) && ctype_digit((string) $_GET['aff']) && (int) $_GET['aff'] > 0 && \App\Core\Settings::get('affiliate_enabled', '1') === '1' && !headers_sent()) {
-    $cookieDays = max(1, (int) \App\Core\Settings::get('affiliate_cookie_days', '90'));
-    setcookie('bb_aff', (string) ((int) $_GET['aff']), [
-        'expires'  => time() + ($cookieDays * 86400),
-        'path'     => '/',
-        'httponly' => true,
-        'samesite' => 'Lax',
-    ]);
+if (isset($_GET['aff']) && ctype_digit((string) $_GET['aff']) && (int) $_GET['aff'] > 0) {
+    \App\Services\AffiliateService::trackVisit((int) $_GET['aff']);
 }
 
 if (\App\Core\Settings::get('whmcs_bridge_enabled', '1') !== '0') {

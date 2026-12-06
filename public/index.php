@@ -47,6 +47,8 @@ $router->get('/client/services', [ClientPortalController::class, 'services']);
 $router->get('/client/services/{id}', [ClientPortalController::class, 'showService']);
 $router->post('/client/services/{id}/action', [ClientPortalController::class, 'serviceModuleAction']);
 $router->post('/client/services/{id}/upgrade', [ClientPortalController::class, 'upgradeService']);
+$router->post('/client/services/{id}/upgrade-options', [ClientPortalController::class, 'upgradeConfigOptions']);
+$router->post('/client/services/{id}/order-addon', [ClientPortalController::class, 'orderServiceAddon']);
 $router->post('/client/services/{id}/cancel', [ClientPortalController::class, 'requestCancellation']);
 $router->get('/client/domains', [ClientPortalController::class, 'domains']);
 $router->post('/client/domains/bulk', [ClientPortalController::class, 'bulkDomains']);
@@ -101,6 +103,10 @@ $router->post('/gateway/callback/{gateway}', [GatewayController::class, 'callbac
 $router->get('/gateway/callback/{gateway}', [GatewayController::class, 'callback']);
 $router->post('/modules/gateways/callback/{file}', [GatewayController::class, 'whmcsCallback']);
 $router->get('/modules/gateways/callback/{file}', [GatewayController::class, 'whmcsCallback']);
+$router->get('/viewinvoice.php', static function (): void {
+    $id = (int) ($_GET['id'] ?? 0);
+    redirect(app_url($id > 0 ? "client/invoices/{$id}" : 'client/invoices'));
+});
 
 // Admin Auth & Dashboard (Phase 1)
 $router->get('/admin/login', [AuthController::class, 'showLogin']);
@@ -216,6 +222,7 @@ $router->post('/admin/utilities/todolist', [UtilitiesController::class, 'storeTo
 $router->post('/admin/utilities/todolist/{id}/complete', [UtilitiesController::class, 'completeTodo']);
 $router->get('/admin/utilities/whois', [UtilitiesController::class, 'whois']);
 $router->get('/admin/utilities/database', [UtilitiesController::class, 'databaseStatus']);
+$router->post('/admin/utilities/database/backup', [UtilitiesController::class, 'downloadDatabaseBackup']);
 $router->get('/admin/utilities/update', [UtilitiesController::class, 'updater']);
 $router->post('/admin/utilities/update', [UtilitiesController::class, 'updater']);
 
@@ -230,6 +237,7 @@ $router->get('/admin/addons/services', [ExtrasController::class, 'serviceAddons'
 $router->get('/admin/domains', [ExtrasController::class, 'domains']);
 $router->get('/admin/cancellations', [ExtrasController::class, 'cancellations']);
 $router->get('/admin/affiliates', [ExtrasController::class, 'affiliates']);
+$router->post('/admin/affiliates', [ExtrasController::class, 'affiliates']);
 $router->get('/admin/billing/billable-items', [ExtrasController::class, 'billableItems']);
 $router->get('/admin/billing/quotes', [ExtrasController::class, 'quotes']);
 $router->get('/admin/billing/quotes/new', [ExtrasController::class, 'showNewQuote']);

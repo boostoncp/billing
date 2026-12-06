@@ -39,17 +39,26 @@ $mode = $mode ?? 'list';
         <input type="hidden" name="option_id" value="<?= $oid ?>">
 
         <div class="row g-3 mb-3">
-          <div class="col-md-7">
-            <label class="form-label small fw-medium">Option Name *</label>
-            <input type="text" name="option_name" class="form-control form-control-sm" value="<?= e($option['option_name'] ?? '') ?>" placeholder="e.g. Operating System, IP Address, Bandwidth" required>
-          </div>
           <div class="col-md-5">
+            <label class="form-label small fw-medium">Option Name * <span class="text-secondary fw-normal">(Supports <code>api|Display</code>)</span></label>
+            <input type="text" name="option_name" class="form-control form-control-sm" value="<?= e($option['option_name'] ?? '') ?>" placeholder="e.g. OS|Operating System, ram|Extra RAM (GB)" required>
+          </div>
+          <div class="col-md-3">
             <label class="form-label small fw-medium">Option Type</label>
-            <select name="option_type" class="form-select form-select-sm">
+            <select name="option_type" class="form-select form-select-sm" id="bb-opt-type-sel">
               <option value="dropdown" <?= $oType === 'dropdown' ? 'selected' : '' ?>>Dropdown</option>
+              <option value="radio" <?= $oType === 'radio' ? 'selected' : '' ?>>Radio</option>
               <option value="yesno" <?= $oType === 'yesno' ? 'selected' : '' ?>>Yes / No</option>
               <option value="quantity" <?= $oType === 'quantity' ? 'selected' : '' ?>>Quantity</option>
             </select>
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small fw-medium">Qty Min</label>
+            <input type="number" min="0" name="qty_minimum" class="form-control form-control-sm" value="<?= (int) ($option['qty_minimum'] ?? 0) ?>">
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small fw-medium">Qty Max <span class="text-secondary fw-normal">(0=No limit)</span></label>
+            <input type="number" min="0" name="qty_maximum" class="form-control form-control-sm" value="<?= (int) ($option['qty_maximum'] ?? 0) ?>">
           </div>
         </div>
 
@@ -69,17 +78,17 @@ $mode = $mode ?? 'list';
               </tr>
             </thead>
             <tbody>
-              <?php foreach (($subs ?? []) as $s): ?>
+              <?php foreach (($subs ?? []) as $sIdx => $s): ?>
                 <tr>
-                  <td><input type="text" name="sub_name[]" class="form-control form-control-sm" value="<?= e($s['name'] ?? '') ?>"></td>
-                  <td><input type="number" step="0.01" name="sub_monthly[]" class="form-control form-control-sm" value="<?= e((string) ($s['monthly'] ?? 0)) ?>"></td>
-                  <td><input type="number" step="0.01" name="sub_quarterly[]" class="form-control form-control-sm" value="<?= e((string) ($s['quarterly'] ?? 0)) ?>"></td>
-                  <td><input type="number" step="0.01" name="sub_semiannually[]" class="form-control form-control-sm" value="<?= e((string) ($s['semiannually'] ?? 0)) ?>"></td>
-                  <td><input type="number" step="0.01" name="sub_annually[]" class="form-control form-control-sm" value="<?= e((string) ($s['annually'] ?? 0)) ?>"></td>
-                  <td><input type="number" step="0.01" name="sub_biennially[]" class="form-control form-control-sm" value="<?= e((string) ($s['biennially'] ?? 0)) ?>"></td>
-                  <td><input type="number" step="0.01" name="sub_triennially[]" class="form-control form-control-sm" value="<?= e((string) ($s['triennially'] ?? 0)) ?>"></td>
-                  <td><input type="number" name="sub_order[]" class="form-control form-control-sm" value="<?= (int) ($s['sort_order'] ?? 0) ?>"></td>
-                  <td class="text-center"><input type="checkbox" name="sub_hidden[]" value="1" class="form-check-input" <?= !empty($s['hidden']) ? 'checked' : '' ?>></td>
+                  <td><input type="text" name="sub_name[<?= $sIdx ?>]" class="form-control form-control-sm" value="<?= e($s['name'] ?? '') ?>"></td>
+                  <td><input type="number" step="0.01" name="sub_monthly[<?= $sIdx ?>]" class="form-control form-control-sm" value="<?= e((string) ($s['monthly'] ?? 0)) ?>"></td>
+                  <td><input type="number" step="0.01" name="sub_quarterly[<?= $sIdx ?>]" class="form-control form-control-sm" value="<?= e((string) ($s['quarterly'] ?? 0)) ?>"></td>
+                  <td><input type="number" step="0.01" name="sub_semiannually[<?= $sIdx ?>]" class="form-control form-control-sm" value="<?= e((string) ($s['semiannually'] ?? 0)) ?>"></td>
+                  <td><input type="number" step="0.01" name="sub_annually[<?= $sIdx ?>]" class="form-control form-control-sm" value="<?= e((string) ($s['annually'] ?? 0)) ?>"></td>
+                  <td><input type="number" step="0.01" name="sub_biennially[<?= $sIdx ?>]" class="form-control form-control-sm" value="<?= e((string) ($s['biennially'] ?? 0)) ?>"></td>
+                  <td><input type="number" step="0.01" name="sub_triennially[<?= $sIdx ?>]" class="form-control form-control-sm" value="<?= e((string) ($s['triennially'] ?? 0)) ?>"></td>
+                  <td><input type="number" name="sub_order[<?= $sIdx ?>]" class="form-control form-control-sm" value="<?= (int) ($s['sort_order'] ?? 0) ?>"></td>
+                  <td class="text-center"><input type="checkbox" name="sub_hidden[<?= $sIdx ?>]" value="1" class="form-check-input" <?= !empty($s['hidden']) ? 'checked' : '' ?>></td>
                 </tr>
               <?php endforeach; ?>
               <tr class="table-active">

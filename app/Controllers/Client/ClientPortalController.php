@@ -10,8 +10,10 @@ use App\Core\Database;
 use App\Core\Settings;
 use App\Core\Theme;
 use App\Core\Totp;
+use App\Services\ConfigOptionsService;
 use App\Services\MailerService;
 use App\Services\ModuleLoader;
+use App\Services\ProvisioningService;
 
 final class ClientPortalController
 {
@@ -119,37 +121,61 @@ final class ClientPortalController
         }
 
         $modCfg = json_decode((string) ($service['module_config'] ?? '{}'), true) ?: [];
+        $cycle = (string) ($service['billing_cycle'] ?? 'Monthly');
+        $cycleCol = ConfigOptionsService::cycleColumn($cycle)['col'];
         $upgIds = array_values(array_unique(array_filter(array_map('intval', (array) ($modCfg['upgrade_packages'] ?? [])))));
         $upgradeOptions = [];
         if (!empty($upgIds) && $service['status'] === 'Active') {
             $inSql = implode(',', $upgIds);
-            $cycleCol = match ((string) ($service['billing_cycle'] ?? 'Monthly')) {
-                'Quarterly'     => 'quarterly',
-                'Semi-Annually' => 'semiannually',
-                'Annually'      => 'annually',
-                'Biennially'    => 'biennially',
-                'Triennially'   => 'triennially',
-                default         => 'monthly',
-            };
             $upgradeOptions = Database::fetchAll(
                 "SELECT p.id, p.name, pp.{$cycleCol} AS cycle_price
                  FROM products p
                  LEFT JOIN product_pricing pp ON pp.product_id = p.id AND pp.currency_id = 1
                  WHERE p.id IN ({$inSql}) AND p.hidden = 0 ORDER BY pp.{$cycleCol} ASC, p.id ASC"
             );
+            foreach ($upgradeOptions as &$uo) {
+                $uo['cycle_price'] = round(convert_currency(max(0.0, (float) ($uo['cycle_price'] ?? 0))), 2);
+            }
         }
+
+        $cur = active_currency();
+        $serviceConfigDetails = ConfigOptionsService::getServiceConfigDetails($id);
+        $productConfigOptions = !empty($modCfg['upgrade_config_opts']) && $service['status'] === 'Active'
+            ? ConfigOptionsService::getProductOptions((int) $service['product_id'], $modCfg)
+            : [];
+        $baseProductPrice = max(0.0, (float) Database::fetchColumn(
+            "SELECT {$cycleCol} FROM product_pricing WHERE product_id = :pid AND currency_id = 1 LIMIT 1",
+            ['pid' => (int) $service['product_id']]
+        ));
+        $currentConfigTotal = ConfigOptionsService::calculateServiceConfigTotal($id, $cycle);
+        $serviceAddons = Database::fetchAll('SELECT * FROM hosting_addons WHERE service_id = :sid ORDER BY id DESC', ['sid' => $id]);
+        $availableAddons = $service['status'] === 'Active'
+            ? Database::fetchAll('SELECT * FROM product_addons WHERE hidden = 0 ORDER BY id ASC')
+            : [];
+        $customButtons = $service['status'] === 'Active' ? ModuleLoader::getServerClientButtons($id) : [];
+        $vpsStats = ModuleLoader::getServerResourceSummary($id);
 
         // Module-driven Panel SSO / Login Link
         $sso = ModuleLoader::runServerClientAction($id, 'ClientAreaLogin');
 
         Theme::client('service_view', [
-            'pageTitle'      => $service['product_name'] ?? 'Service Details',
-            'companyName'    => Settings::get('company_name', 'Booston Billing'),
-            'service'        => $service,
-            'sso'            => $sso,
-            'upgradeOptions' => $upgradeOptions,
-            'success'        => flash('success'),
-            'error'          => flash('error'),
+            'pageTitle'            => $service['product_name'] ?? 'Service Details',
+            'companyName'          => Settings::get('company_name', 'Booston Billing'),
+            'service'              => $service,
+            'sso'                  => $sso,
+            'currency'             => $cur,
+            'upgradeOptions'       => $upgradeOptions,
+            'serviceConfigRows'    => $serviceConfigDetails['rows'],
+            'productConfigOptions' => $productConfigOptions,
+            'upgradeConfigOpts'    => !empty($modCfg['upgrade_config_opts']),
+            'baseProductPrice'     => round(convert_currency($baseProductPrice), 2),
+            'currentConfigTotal'   => round(convert_currency($currentConfigTotal), 2),
+            'serviceAddons'        => $serviceAddons,
+            'availableAddons'      => $availableAddons,
+            'customButtons'        => $customButtons,
+            'vpsStats'             => $vpsStats,
+            'success'              => flash('success'),
+            'error'                => flash('error'),
         ]);
     }
 
@@ -172,14 +198,8 @@ final class ClientPortalController
             flash('error', 'Selected upgrade package is not permitted for this service.');
             redirect(app_url("client/services/{$id}"));
         }
-        $cycleCol = match ((string) ($service['billing_cycle'] ?? 'Monthly')) {
-            'Quarterly'     => 'quarterly',
-            'Semi-Annually' => 'semiannually',
-            'Annually'      => 'annually',
-            'Biennially'    => 'biennially',
-            'Triennially'   => 'triennially',
-            default         => 'monthly',
-        };
+        $cycle = (string) ($service['billing_cycle'] ?? 'Monthly');
+        $cycleCol = ConfigOptionsService::cycleColumn($cycle)['col'];
         $target = Database::fetchOne(
             "SELECT p.id, p.name, pp.{$cycleCol} AS cycle_price FROM products p LEFT JOIN product_pricing pp ON pp.product_id = p.id AND pp.currency_id = 1 WHERE p.id = :pid LIMIT 1",
             ['pid' => $newPid]
@@ -188,19 +208,24 @@ final class ClientPortalController
             flash('error', 'Target product not found.');
             redirect(app_url("client/services/{$id}"));
         }
-        $newAmt = max(0.0, (float) ($target['cycle_price'] ?? 0));
-        $diff = round(max(0.0, $newAmt - (float) $service['amount']), 2);
+        $cfgTotalBase = ConfigOptionsService::calculateServiceConfigTotal($id, $cycle);
+        $newRecurring = round(max(0.0, (float) ($target['cycle_price'] ?? 0)) + $cfgTotalBase, 2);
+        $oldAmt = (float) $service['amount'];
+        $diff = round(max(0.0, convert_currency($newRecurring - $oldAmt)), 2);
+
         if ($diff <= 0) {
-            Database::execute('UPDATE hosting_services SET product_id = :pid, amount = :amt WHERE id = :id', ['pid' => $newPid, 'amt' => $newAmt, 'id' => $id]);
+            Database::execute('UPDATE hosting_services SET product_id = :pid, amount = :amt WHERE id = :id', ['pid' => $newPid, 'amt' => $newRecurring, 'id' => $id]);
             Database::execute('INSERT INTO activity_logs (client_id, description, ip_address, created_at) VALUES (:cid, :d, :ip, NOW())', ['cid' => (int) $c['id'], 'd' => "Service #{$id} switched to {$target['name']}", 'ip' => client_ip()]);
-            flash('success', "Service plan updated to {$target['name']}.");
+            $prov = ProvisioningService::runAction($id, 'ChangePackage');
+            flash($prov['ok'] ? 'success' : 'error', $prov['ok'] ? "Service plan updated to {$target['name']}." : ("Plan updated in billing, server module: " . $prov['message']));
             redirect(app_url("client/services/{$id}"));
         }
 
-        $invId = Database::transaction(static function () use ($c, $id, $service, $target, $newPid, $diff): int {
+        $invId = Database::transaction(static function () use ($c, $id, $service, $target, $newPid, $oldAmt, $newRecurring, $diff): int {
+            $pm = (string) ($service['payment_method'] ?: 'banktransfer');
             Database::execute(
-                'INSERT INTO invoices (client_id, date_created, due_date, subtotal, tax, tax_rate, total, payment_method, status) VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 7 DAY), :sub, 0, 0, :tot, "bkash", "Unpaid")',
-                ['cid' => (int) $c['id'], 'sub' => $diff, 'tot' => $diff]
+                'INSERT INTO invoices (client_id, date_created, due_date, subtotal, tax, tax_rate, total, payment_method, status) VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 7 DAY), :sub, 0, 0, :tot, :pm, "Unpaid")',
+                ['cid' => (int) $c['id'], 'sub' => $diff, 'tot' => $diff, 'pm' => $pm]
             );
             $iid = (int) Database::lastInsertId();
             $invNum = 'INV-' . str_pad((string) $iid, 5, '0', STR_PAD_LEFT);
@@ -210,9 +235,112 @@ final class ClientPortalController
                 'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed) VALUES (:iid, :cid, "Upgrade", :rid, :d, :a, 1)',
                 ['iid' => $iid, 'cid' => (int) $c['id'], 'rid' => $id, 'd' => $desc, 'a' => $diff]
             );
+            Database::execute(
+                'INSERT INTO upgrade_orders (invoice_id, service_id, client_id, upgrade_type, old_product_id, new_product_id, old_amount, new_amount, status) VALUES (:iid, :sid, :cid, "package", :op, :np, :oa, :na, "Pending")',
+                ['iid' => $iid, 'sid' => $id, 'cid' => (int) $c['id'], 'op' => (int) $service['product_id'], 'np' => $newPid, 'oa' => $oldAmt, 'na' => $newRecurring]
+            );
             return $iid;
         });
         flash('success', 'Upgrade invoice generated. Complete payment to apply the new plan automatically.');
+        redirect(app_url("client/invoices/{$invId}"));
+    }
+
+    public function upgradeConfigOptions(array $params): void
+    {
+        $c = Auth::requireClient();
+        $id = (int) ($params['id'] ?? 0);
+        $service = Database::fetchOne(
+            'SELECT hs.*, p.name AS product_name, p.module_config FROM hosting_services hs LEFT JOIN products p ON p.id = hs.product_id WHERE hs.id = :id AND hs.client_id = :cid LIMIT 1',
+            ['id' => $id, 'cid' => (int) $c['id']]
+        );
+        $modCfg = json_decode((string) ($service['module_config'] ?? '{}'), true) ?: [];
+        if (!$service || $service['status'] !== 'Active' || empty($modCfg['upgrade_config_opts'])) {
+            flash('error', 'Configurable option upgrades are not enabled for this service.');
+            redirect(app_url("client/services/{$id}"));
+        }
+
+        $postedOpts = is_array($_POST['config_opt'] ?? null) ? $_POST['config_opt'] : [];
+        $cycle = (string) ($service['billing_cycle'] ?? 'Monthly');
+        $cycleCol = ConfigOptionsService::cycleColumn($cycle)['col'];
+        $pid = (int) $service['product_id'];
+
+        $eval = ConfigOptionsService::evaluatePostedOptions($postedOpts, $cycle, $pid, false);
+        $oldCfgTotal = ConfigOptionsService::calculateServiceConfigTotal($id, $cycle);
+        $newCfgTotal = (float) $eval['total'];
+        $basePkgPrice = max(0.0, (float) Database::fetchColumn(
+            "SELECT {$cycleCol} FROM product_pricing WHERE product_id = :pid AND currency_id = 1 LIMIT 1",
+            ['pid' => $pid]
+        ));
+        $newRecurring = round($basePkgPrice + $newCfgTotal, 2);
+        $diff = round(max(0.0, convert_currency($newCfgTotal - $oldCfgTotal)), 2);
+
+        if ($diff <= 0) {
+            ConfigOptionsService::saveServiceConfigOptions($id, $postedOpts, $pid);
+            Database::execute('UPDATE hosting_services SET amount = :amt WHERE id = :id', ['amt' => $newRecurring, 'id' => $id]);
+            Database::execute('INSERT INTO activity_logs (client_id, description, ip_address, created_at) VALUES (:cid, :d, :ip, NOW())', ['cid' => (int) $c['id'], 'd' => "Service #{$id} configurable options updated", 'ip' => client_ip()]);
+            $prov = ProvisioningService::runAction($id, 'ChangePackage');
+            flash($prov['ok'] ? 'success' : 'error', $prov['ok'] ? 'Configurable options updated and synced to server.' : ('Options saved, server sync: ' . $prov['message']));
+            redirect(app_url("client/services/{$id}"));
+        }
+
+        $invId = Database::transaction(static function () use ($c, $id, $service, $pid, $newRecurring, $diff, $postedOpts): int {
+            $pm = (string) ($service['payment_method'] ?: 'banktransfer');
+            Database::execute(
+                'INSERT INTO invoices (client_id, date_created, due_date, subtotal, tax, tax_rate, total, payment_method, status) VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 7 DAY), :sub, 0, 0, :tot, :pm, "Unpaid")',
+                ['cid' => (int) $c['id'], 'sub' => $diff, 'tot' => $diff, 'pm' => $pm]
+            );
+            $iid = (int) Database::lastInsertId();
+            $invNum = 'INV-' . str_pad((string) $iid, 5, '0', STR_PAD_LEFT);
+            Database::execute('UPDATE invoices SET invoice_num = :n WHERE id = :id', ['n' => $invNum, 'id' => $iid]);
+            Database::execute(
+                'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed) VALUES (:iid, :cid, "Upgrade", :rid, :d, :a, 1)',
+                ['iid' => $iid, 'cid' => (int) $c['id'], 'rid' => $id, 'd' => "Configurable Options Upgrade: {$service['product_name']}", 'a' => $diff]
+            );
+            Database::execute(
+                'INSERT INTO upgrade_orders (invoice_id, service_id, client_id, upgrade_type, old_product_id, new_product_id, old_amount, new_amount, new_config_json, status)
+                 VALUES (:iid, :sid, :cid, "configoptions", :op, :np, :oa, :na, :cfg, "Pending")',
+                ['iid' => $iid, 'sid' => $id, 'cid' => (int) $c['id'], 'op' => $pid, 'np' => $pid, 'oa' => (float) $service['amount'], 'na' => $newRecurring, 'cfg' => json_encode($postedOpts)]
+            );
+            return $iid;
+        });
+        flash('success', 'Configurable options upgrade invoice generated. Complete payment to apply automatically.');
+        redirect(app_url("client/invoices/{$invId}"));
+    }
+
+    public function orderServiceAddon(array $params): void
+    {
+        $c = Auth::requireClient();
+        $id = (int) ($params['id'] ?? 0);
+        $addonId = (int) ($_POST['addon_id'] ?? 0);
+        $service = Database::fetchOne('SELECT * FROM hosting_services WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $id, 'cid' => (int) $c['id']]);
+        $addon = $addonId > 0 ? Database::fetchOne('SELECT * FROM product_addons WHERE id = :aid AND hidden = 0 LIMIT 1', ['aid' => $addonId]) : null;
+        if (!$service || $service['status'] !== 'Active' || !$addon) {
+            flash('error', 'Addon cannot be ordered for this service.');
+            redirect(app_url("client/services/{$id}"));
+        }
+        $amt = round(convert_currency(max(0.0, (float) ($addon['price'] ?? 0))), 2);
+        $invId = Database::transaction(static function () use ($c, $id, $service, $addon, $addonId, $amt): int {
+            $pm = (string) ($service['payment_method'] ?: 'banktransfer');
+            $nextDue = date('Y-m-d', strtotime('+1 month'));
+            Database::execute(
+                'INSERT INTO hosting_addons (service_id, addon_id, name, billing_cycle, recurring, next_due_date, status) VALUES (:sid, :aid, :n, :bc, :rec, :due, "Pending")',
+                ['sid' => $id, 'aid' => $addonId, 'n' => (string) $addon['name'], 'bc' => (string) ($addon['billing_cycle'] ?? 'Monthly'), 'rec' => $amt, 'due' => $nextDue]
+            );
+            $haId = (int) Database::lastInsertId();
+            Database::execute(
+                'INSERT INTO invoices (client_id, date_created, due_date, subtotal, tax, tax_rate, total, payment_method, status) VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 7 DAY), :sub, 0, 0, :tot, :pm, "Unpaid")',
+                ['cid' => (int) $c['id'], 'sub' => $amt, 'tot' => $amt, 'pm' => $pm]
+            );
+            $iid = (int) Database::lastInsertId();
+            $invNum = 'INV-' . str_pad((string) $iid, 5, '0', STR_PAD_LEFT);
+            Database::execute('UPDATE invoices SET invoice_num = :n WHERE id = :id', ['n' => $invNum, 'id' => $iid]);
+            Database::execute(
+                'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed) VALUES (:iid, :cid, "Addon", :aid, :d, :a, 1)',
+                ['iid' => $iid, 'cid' => (int) $c['id'], 'aid' => $addonId, 'd' => "Addon: {$addon['name']} ({$service['domain']}) [ha:{$haId}]", 'a' => $amt]
+            );
+            return $iid;
+        });
+        flash('success', "Addon order invoice generated for {$addon['name']}.");
         redirect(app_url("client/invoices/{$invId}"));
     }
 
@@ -220,7 +348,7 @@ final class ClientPortalController
     {
         $c = Auth::requireClient();
         $id = (int) ($params['id'] ?? 0);
-        $service = Database::fetchOne('SELECT id FROM hosting_services WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $id, 'cid' => (int) $c['id']]);
+        $service = Database::fetchOne('SELECT id, status FROM hosting_services WHERE id = :id AND client_id = :cid LIMIT 1', ['id' => $id, 'cid' => (int) $c['id']]);
         if (!$service) {
             redirect(app_url('client/services'));
         }
@@ -233,6 +361,15 @@ final class ClientPortalController
             }
             $res = ModuleLoader::runServerClientAction($id, 'ChangePassword', ['new_password' => $newPw]);
             flash($res['ok'] ? 'success' : 'error', $res['ok'] ? 'Hosting panel password updated.' : ($res['error'] ?: 'Password change failed.'));
+        } elseif ($service['status'] === 'Active') {
+            $allowedBtns = array_values(ModuleLoader::getServerClientButtons($id));
+            if ($action !== '' && in_array($action, $allowedBtns, true)) {
+                $res = ModuleLoader::runServerClientAction($id, $action);
+                $ok = !empty($res['ok']) || ($res['data'] ?? '') === '';
+                flash($ok ? 'success' : 'error', $ok ? ("Command '{$action}' executed successfully.") : ($res['error'] ?: "Command '{$action}' failed."));
+            } else {
+                flash('error', 'Unsupported module action.');
+            }
         }
         redirect(app_url("client/services/{$id}"));
     }
@@ -838,22 +975,60 @@ final class ClientPortalController
             redirect(app_url('client'));
         }
         $cid = (int) $c['id'];
+        \App\Services\AffiliateService::maturePendingCommissions();
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $exists = Database::fetchColumn('SELECT id FROM affiliates WHERE client_id = :cid LIMIT 1', ['cid' => $cid]);
-            if (!$exists) {
-                $bonus = max(0.0, (float) Settings::get('affiliate_bonus_deposit', '0'));
-                Database::execute('INSERT INTO affiliates (client_id, balance) VALUES (:cid, :bal)', ['cid' => $cid, 'bal' => $bonus]);
+            $act = (string) ($_POST['action'] ?? 'activate');
+            if ($act === 'withdraw') {
+                $amt = (float) ($_POST['amount'] ?? 0);
+                $det = trim((string) ($_POST['payment_details'] ?? ''));
+                $res = \App\Services\AffiliateService::requestWithdrawal($cid, $amt, $det);
+                flash($res['ok'] ? 'success' : 'error', (string) ($res['message'] ?? $res['error'] ?? 'Request failed.'));
+            } else {
+                $exists = Database::fetchColumn('SELECT id FROM affiliates WHERE client_id = :cid LIMIT 1', ['cid' => $cid]);
+                if (!$exists) {
+                    $bonus = max(0.0, (float) Settings::get('affiliate_bonus_deposit', '0'));
+                    Database::execute('INSERT INTO affiliates (client_id, balance) VALUES (:cid, :bal)', ['cid' => $cid, 'bal' => $bonus]);
+                }
+                flash('success', 'Affiliate account activated!');
             }
-            flash('success', 'Affiliate account activated!');
             redirect(app_url('client/affiliates'));
         }
         $aff = Database::fetchOne('SELECT * FROM affiliates WHERE client_id = :cid LIMIT 1', ['cid' => $cid]);
+        $referrals = [];
+        $withdrawals = [];
+        $pendingMaturation = 0.0;
+        if ($aff) {
+            $aid = (int) $aff['id'];
+            $referrals = Database::fetchAll(
+                'SELECT ar.*, c.first_name, c.last_name, hs.domain, p.name AS product_name
+                 FROM affiliate_referrals ar
+                 LEFT JOIN clients c ON c.id = ar.client_id
+                 LEFT JOIN hosting_services hs ON hs.id = ar.service_id
+                 LEFT JOIN products p ON p.id = hs.product_id
+                 WHERE ar.affiliate_id = :aid ORDER BY ar.id DESC LIMIT 50',
+                ['aid' => $aid]
+            );
+            $withdrawals = Database::fetchAll(
+                'SELECT * FROM affiliate_withdrawals WHERE affiliate_id = :aid ORDER BY id DESC LIMIT 30',
+                ['aid' => $aid]
+            );
+            $pendingMaturation = (float) Database::fetchColumn(
+                "SELECT COALESCE(SUM(commission), 0) FROM affiliate_referrals WHERE affiliate_id = :aid AND status = 'Pending'",
+                ['aid' => $aid]
+            );
+        }
         Theme::client('affiliates', [
-            'pageTitle'   => 'Affiliates',
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'affiliate'   => $aff,
-            'refUrl'      => app_url('cart?aff=' . $cid),
-            'success'     => flash('success'),
+            'pageTitle'         => 'Affiliates',
+            'companyName'       => Settings::get('company_name', 'Booston Billing'),
+            'affiliate'         => $aff,
+            'referrals'         => $referrals,
+            'withdrawals'       => $withdrawals,
+            'pendingMaturation' => $pendingMaturation,
+            'minPayout'         => max(1.0, (float) Settings::get('affiliate_min_payout', '10.00')),
+            'commPct'           => (float) Settings::get('affiliate_commission_pct', '10'),
+            'refUrl'            => app_url('cart?aff=' . $cid),
+            'success'           => flash('success'),
+            'error'             => flash('error'),
         ]);
     }
 

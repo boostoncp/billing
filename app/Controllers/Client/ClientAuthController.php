@@ -181,6 +181,7 @@ final class ClientAuthController
             ]
         );
         $clientId = (int) Database::lastInsertId();
+        \App\Services\AffiliateService::attributeSignup($clientId);
         Cache::forget('admin:dashboard:stats');
         HookEngine::run('ClientAdd', ['client_id' => $clientId, 'email' => $email]);
         MailerService::sendTemplate('Client Signup Welcome Email', $clientId);

@@ -272,6 +272,7 @@ if (!class_exists(Manager::class)) {
             'lastname'    => 'last_name',
             'companyname' => 'company_name',
             'phonenumber' => 'phone',
+            'currency'    => 'currency_id',
             'setting'     => 'setting_key',
             'value'       => 'setting_value',
         ];
@@ -497,6 +498,41 @@ namespace WHMCS {
             public function isLoggedIn(): bool
             {
                 return \App\Core\Auth::checkClient();
+            }
+        }
+    }
+}
+
+namespace WHMCS\Config {
+    if (!class_exists(Setting::class)) {
+        final class Setting
+        {
+            public static function getValue(string $key, mixed $default = ''): string
+            {
+                $map = ['SystemURL' => 'system_url', 'CompanyName' => 'company_name', 'Domain' => 'domain'];
+                $k = $map[$key] ?? strtolower($key);
+                return \App\Core\Settings::get($k, (string) $default);
+            }
+        }
+    }
+}
+
+namespace Carbon {
+    if (!class_exists(Carbon::class)) {
+        final class Carbon extends \DateTimeImmutable
+        {
+            public static function now(\DateTimeZone|string|null $tz = null): self
+            {
+                $zone = is_string($tz) ? new \DateTimeZone($tz) : $tz;
+                return new self('now', $zone);
+            }
+            public function toDateTimeString(): string
+            {
+                return $this->format('Y-m-d H:i:s');
+            }
+            public function toDateString(): string
+            {
+                return $this->format('Y-m-d');
             }
         }
     }

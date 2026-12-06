@@ -230,6 +230,46 @@ namespace {
                 addInvoicePayment($postData['invoiceid'] ?? 0, $postData['transid'] ?? '', $postData['amount'] ?? 0, $postData['fees'] ?? 0, $postData['gateway'] ?? 'manual');
                 return ['result' => 'success'];
             }
+            if ($cmd === 'getinvoice') {
+                $iid = (int) ($postData['invoiceid'] ?? 0);
+                $inv = Database::fetchOne('SELECT * FROM invoices WHERE id = :id LIMIT 1', ['id' => $iid]);
+                if (!$inv) {
+                    return ['result' => 'error', 'message' => 'Invoice ID Not Found'];
+                }
+                $paid = ($inv['status'] === 'Paid') ? (float) $inv['total'] : 0.0;
+                $bal  = ($inv['status'] === 'Paid') ? 0.0 : (float) $inv['total'];
+                return [
+                    'result'        => 'success',
+                    'invoiceid'     => $iid,
+                    'invoicenum'    => (string) ($inv['invoice_num'] ?: $iid),
+                    'userid'        => (int) $inv['client_id'],
+                    'date'          => (string) ($inv['date_created'] ?? ''),
+                    'duedate'       => (string) ($inv['due_date'] ?? ''),
+                    'subtotal'      => (string) $inv['subtotal'],
+                    'tax'           => (string) $inv['tax'],
+                    'total'         => (string) $inv['total'],
+                    'balance'       => number_format($bal, 2, '.', ''),
+                    'credit'        => number_format($paid, 2, '.', ''),
+                    'status'        => (string) $inv['status'],
+                    'paymentmethod' => (string) ($inv['payment_method'] ?? ''),
+                ];
+            }
+            if ($cmd === 'gettransactions') {
+                $tid = trim((string) ($postData['transid'] ?? ''));
+                $iid = (int) ($postData['invoiceid'] ?? 0);
+                if ($tid !== '') {
+                    $rows = Database::fetchAll('SELECT * FROM transactions WHERE trans_id = :t', ['t' => $tid]);
+                } elseif ($iid > 0) {
+                    $rows = Database::fetchAll('SELECT * FROM transactions WHERE invoice_id = :i', ['i' => $iid]);
+                } else {
+                    $rows = [];
+                }
+                return [
+                    'result'       => 'success',
+                    'totalresults' => count($rows),
+                    'transactions' => ['transaction' => $rows],
+                ];
+            }
             if ($cmd === 'logactivity') {
                 logActivity($postData['description'] ?? '', (int) ($postData['clientid'] ?? 0));
                 return ['result' => 'success'];

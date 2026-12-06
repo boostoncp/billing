@@ -9,6 +9,7 @@ use App\Core\Crypto;
 use App\Core\Database;
 use App\Core\HookEngine;
 use App\Core\Settings;
+use App\Services\ConfigOptionsService;
 use App\Services\MailerService;
 use App\Services\ModuleLoader;
 use App\Services\ProvisioningService;
@@ -372,6 +373,8 @@ final class ClientsController
                 }
                 $tabData['services']        = $services;
                 $tabData['selectedService'] = $selected;
+                $tabData['serviceConfigOpts'] = $selected ? ConfigOptionsService::getProductOptions((int) $selected['product_id']) : [];
+                $tabData['serviceConfigRows'] = $selected ? ConfigOptionsService::getServiceConfigDetails((int) $selected['id'])['rows'] : [];
                 $tabData['products']        = Database::fetchAll('SELECT id, name, server_module FROM products ORDER BY id ASC');
                 $tabData['servers']         = Database::fetchAll('SELECT id, name, module, hostname, active_accounts, max_accounts FROM servers WHERE disabled = 0 ORDER BY id ASC');
                 $tabData['gateways']        = ModuleLoader::listGatewayModules();
@@ -826,6 +829,9 @@ final class ClientsController
             );
             if ($newPw !== '' && defined('APP_KEY') && APP_KEY !== '') {
                 Database::execute('UPDATE hosting_services SET password_enc = :p WHERE id = :id AND client_id = :cid', ['p' => Crypto::encrypt($newPw, APP_KEY), 'id' => $sid, 'cid' => $clientId]);
+            }
+            if (isset($_POST['config_opt']) && is_array($_POST['config_opt'])) {
+                ConfigOptionsService::saveServiceConfigOptions($sid, $_POST['config_opt'], $prodId);
             }
             if ($srvId > 0) {
                 ProvisioningService::syncServerAccountCount($srvId);

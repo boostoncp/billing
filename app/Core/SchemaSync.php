@@ -10,7 +10,7 @@ final class SchemaSync
 {
     public static function ensure(): void
     {
-        $done = Cache::get('system:schema_sync:v16', false);
+        $done = Cache::get('system:schema_sync:v17', false);
         if ($done === true) {
             return;
         }
@@ -295,6 +295,54 @@ final class SchemaSync
               PRIMARY KEY (`id`),
               KEY `idx_ha_svc` (`service_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS `affiliate_referrals` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `affiliate_id` INT UNSIGNED NOT NULL,
+              `client_id` INT UNSIGNED NOT NULL DEFAULT 0,
+              `service_id` INT UNSIGNED NOT NULL DEFAULT 0,
+              `invoice_id` INT UNSIGNED NOT NULL DEFAULT 0,
+              `amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+              `commission` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+              `status` ENUM('Pending','Completed','Reversed') NOT NULL DEFAULT 'Pending',
+              `clear_date` DATE NULL,
+              `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              KEY `idx_aff_ref_aff` (`affiliate_id`),
+              KEY `idx_aff_ref_inv` (`invoice_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS `affiliate_withdrawals` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `affiliate_id` INT UNSIGNED NOT NULL,
+              `client_id` INT UNSIGNED NOT NULL DEFAULT 0,
+              `amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+              `payment_details` VARCHAR(255) NOT NULL DEFAULT '',
+              `status` ENUM('Pending','Paid','Rejected') NOT NULL DEFAULT 'Pending',
+              `admin_note` VARCHAR(255) NOT NULL DEFAULT '',
+              `processed_at` DATETIME NULL,
+              `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              KEY `idx_aff_wd_aff` (`affiliate_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS `upgrade_orders` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `invoice_id` INT UNSIGNED NOT NULL,
+              `service_id` INT UNSIGNED NOT NULL,
+              `client_id` INT UNSIGNED NOT NULL DEFAULT 0,
+              `upgrade_type` ENUM('package','configoptions') NOT NULL DEFAULT 'package',
+              `old_product_id` INT UNSIGNED NOT NULL DEFAULT 0,
+              `new_product_id` INT UNSIGNED NOT NULL DEFAULT 0,
+              `old_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+              `new_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+              `new_config_json` LONGTEXT NULL,
+              `status` ENUM('Pending','Completed') NOT NULL DEFAULT 'Pending',
+              `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              KEY `idx_upg_inv` (`invoice_id`),
+              KEY `idx_upg_svc` (`service_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ];
 
         foreach ($queries as $sql) {
@@ -354,6 +402,16 @@ final class SchemaSync
         self::addColumnIfMissing($pdo, 'clients', 'email_verified', 'TINYINT(1) NOT NULL DEFAULT 1');
         self::addColumnIfMissing($pdo, 'clients', 'email_verify_token', 'VARCHAR(128) NULL');
         self::addColumnIfMissing($pdo, 'clients', 'email_verified_at', 'DATETIME NULL');
+        self::addColumnIfMissing($pdo, 'clients', 'referred_by', 'INT UNSIGNED NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'configurable_options', 'qty_minimum', 'INT NOT NULL DEFAULT 0');
+        self::addColumnIfMissing($pdo, 'configurable_options', 'qty_maximum', 'INT NOT NULL DEFAULT 0');
+        try {
+            $colType = (string) $pdo->query("SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'configurable_options' AND COLUMN_NAME = 'option_type'")->fetchColumn();
+            if ($colType !== '' && !str_contains(strtolower($colType), 'radio')) {
+                $pdo->exec("ALTER TABLE `configurable_options` MODIFY COLUMN `option_type` ENUM('dropdown','radio','quantity','yesno') NOT NULL DEFAULT 'dropdown'");
+            }
+        } catch (\Throwable) {
+        }
 
         $tplStmt = $pdo->prepare('INSERT IGNORE INTO `email_templates` (`type`, `name`, `subject`, `message`) VALUES (:t, :n, :s, :m)');
         foreach (\App\Services\MailerService::defaultTemplates() as $tplName => $tpl) {
@@ -365,7 +423,7 @@ final class SchemaSync
             ]);
         }
 
-        Cache::set('system:schema_sync:v16', true, 86400);
+        Cache::set('system:schema_sync:v17', true, 86400);
     }
 
     private static function addColumnIfMissing(\PDO $pdo, string $table, string $col, string $def): void

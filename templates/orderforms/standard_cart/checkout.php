@@ -210,38 +210,85 @@ if ($isVpsOrNoDom) {
           <div class="card-body row g-3">
             <?php foreach ($configOptions as $opt):
               $oid = (int) $opt['id'];
-              $price = convert_currency((float) $opt['monthly_price']);
-              $subs = json_decode((string) ($opt['sub_options'] ?? '[]'), true);
-              $hasSubs = is_array($subs) && !empty($subs) && $opt['option_type'] === 'dropdown';
+              $oType = (string) ($opt['option_type'] ?? 'dropdown');
+              [, $optLabel] = \App\Services\ConfigOptionsService::splitNameLabel((string) $opt['option_name']);
+              $subs = is_array($opt['parsed_subs'] ?? null) ? $opt['parsed_subs'] : \App\Services\ConfigOptionsService::parseSubOptions((string) ($opt['sub_options'] ?? '[]'), true);
+              $hasSubs = !empty($subs) && in_array($oType, ['dropdown', 'radio'], true);
+              $unitSub = !$hasSubs && !empty($subs) ? $subs[0] : [];
+              $unitBaseM = max(0.0, (float) ($opt['monthly_price'] ?? 0));
+              $unitPrices = !empty($unitSub)
+                ? \App\Services\ConfigOptionsService::subCyclePrices($unitSub, $unitBaseM)
+                : ['monthly' => $unitBaseM, 'quarterly' => $unitBaseM * 3, 'semiannually' => $unitBaseM * 6, 'annually' => $unitBaseM * 12, 'biennially' => $unitBaseM * 24, 'triennially' => $unitBaseM * 36];
+              $um = round(convert_currency($unitPrices['monthly']), 2);
+              $uq = round(convert_currency($unitPrices['quarterly']), 2);
+              $us = round(convert_currency($unitPrices['semiannually']), 2);
+              $ua = round(convert_currency($unitPrices['annually']), 2);
+              $ub = round(convert_currency($unitPrices['biennially']), 2);
+              $ut = round(convert_currency($unitPrices['triennially']), 2);
+              $qMin = max(0, (int) ($opt['qty_minimum'] ?? 0));
+              $qMax = max(0, (int) ($opt['qty_maximum'] ?? 0));
             ?>
               <div class="col-md-6">
-                <label class="form-label small fw-medium"><?= e($opt['option_name']) ?><?= !$hasSubs ? ' (' . e(format_currency($price)) . '/mo)' : '' ?></label>
-                <?php if ($opt['option_type'] === 'yesno'): ?>
+                <label class="form-label small fw-medium">
+                  <?= e($optLabel) ?>
+                  <?php if (!$hasSubs): ?>
+                    <span class="text-secondary fw-normal bb-opt-unit-lbl" data-oid="<?= $oid ?>" data-monthly="<?= $um ?>" data-quarterly="<?= $uq ?>" data-semiannually="<?= $us ?>" data-annually="<?= $ua ?>" data-biennially="<?= $ub ?>" data-triennially="<?= $ut ?>">(<?= e(format_currency($um, $curPrefix, $curSuffix)) ?>/mo)</span>
+                  <?php endif; ?>
+                </label>
+                <?php if ($oType === 'yesno'): ?>
                   <div class="form-check">
-                    <input class="form-check-input bb-opt-input" type="checkbox" name="config_opt[<?= $oid ?>]" value="1" id="opt_<?= $oid ?>" data-price="<?= $price ?>">
-                    <label class="form-check-label small" for="opt_<?= $oid ?>">Include (+<?= e(format_currency($price)) ?>/mo)</label>
+                    <input class="form-check-input bb-opt-input" type="checkbox" name="config_opt[<?= $oid ?>]" value="1" id="opt_<?= $oid ?>" data-label="<?= e($optLabel) ?>" data-price="<?= $um ?>" data-monthly="<?= $um ?>" data-quarterly="<?= $uq ?>" data-semiannually="<?= $us ?>" data-annually="<?= $ua ?>" data-biennially="<?= $ub ?>" data-triennially="<?= $ut ?>">
+                    <label class="form-check-label small" for="opt_<?= $oid ?>">Include <span class="text-secondary bb-opt-dyn-price">(+<?= e(format_currency($um, $curPrefix, $curSuffix)) ?>/mo)</span></label>
                   </div>
-                <?php elseif ($opt['option_type'] === 'quantity'): ?>
-                  <input type="number" min="0" max="100" value="0" name="config_opt[<?= $oid ?>]" class="form-control form-control-sm bb-opt-qty" data-price="<?= $price ?>">
-                <?php elseif ($hasSubs): ?>
-                  <select name="config_opt[<?= $oid ?>]" class="form-select form-select-sm bb-opt-select" data-has-subs="1" data-price="0">
-                    <option value="0" data-monthly="0" data-quarterly="0" data-semiannually="0" data-annually="0" data-biennially="0" data-triennially="0">None</option>
-                    <?php foreach ($subs as $sIdx => $sv):
-                      if (!empty($sv['hidden'])) continue;
-                      $sm = convert_currency((float) ($sv['monthly'] ?? 0));
-                      $sq = convert_currency((float) ($sv['quarterly'] ?? ($sv['monthly'] ?? 0) * 3));
-                      $ss = convert_currency((float) ($sv['semiannually'] ?? ($sv['monthly'] ?? 0) * 6));
-                      $sa = convert_currency((float) ($sv['annually'] ?? ($sv['monthly'] ?? 0) * 12));
-                      $sb = convert_currency((float) ($sv['biennially'] ?? ($sv['monthly'] ?? 0) * 24));
-                      $st = convert_currency((float) ($sv['triennially'] ?? ($sv['monthly'] ?? 0) * 36));
+                <?php elseif ($oType === 'quantity'): ?>
+                  <div class="input-group input-group-sm">
+                    <input type="number" min="<?= $qMin ?>" <?= $qMax > 0 ? 'max="' . $qMax . '"' : '' ?> value="<?= $qMin ?>" name="config_opt[<?= $oid ?>]" class="form-control bb-opt-qty" data-label="<?= e($optLabel) ?>" data-price="<?= $um ?>" data-monthly="<?= $um ?>" data-quarterly="<?= $uq ?>" data-semiannually="<?= $us ?>" data-annually="<?= $ua ?>" data-biennially="<?= $ub ?>" data-triennially="<?= $ut ?>">
+                    <span class="input-group-text text-secondary"><?= $qMax > 0 ? "{$qMin}-{$qMax}" : "Min {$qMin}" ?></span>
+                  </div>
+                <?php elseif ($oType === 'radio' && $hasSubs): ?>
+                  <div class="d-flex flex-column gap-1">
+                    <label class="form-check small mb-0">
+                      <input type="radio" name="config_opt[<?= $oid ?>]" value="0" class="form-check-input bb-opt-radio" data-label="<?= e($optLabel) ?>" data-subname="None" data-monthly="0" data-quarterly="0" data-semiannually="0" data-annually="0" data-biennially="0" data-triennially="0" checked>
+                      <span class="form-check-label">None (<?= e(format_currency(0, $curPrefix, $curSuffix)) ?>)</span>
+                    </label>
+                    <?php foreach ($subs as $sv):
+                      $sVal = (int) ($sv['orig_idx'] ?? 0) + 1;
+                      $sp = \App\Services\ConfigOptionsService::subCyclePrices($sv, $unitBaseM);
+                      $sm = round(convert_currency($sp['monthly']), 2);
+                      $sq = round(convert_currency($sp['quarterly']), 2);
+                      $ss = round(convert_currency($sp['semiannually']), 2);
+                      $sa = round(convert_currency($sp['annually']), 2);
+                      $sb = round(convert_currency($sp['biennially']), 2);
+                      $st = round(convert_currency($sp['triennially']), 2);
+                      [, $subLabel] = \App\Services\ConfigOptionsService::splitNameLabel((string) ($sv['name'] ?? 'Option'));
                     ?>
-                      <option value="<?= $sIdx + 1 ?>" data-price="<?= $sm ?>" data-monthly="<?= $sm ?>" data-quarterly="<?= $sq ?>" data-semiannually="<?= $ss ?>" data-annually="<?= $sa ?>" data-biennially="<?= $sb ?>" data-triennially="<?= $st ?>"><?= e($sv['name']) ?> (+<?= e(format_currency($sm)) ?>/mo)</option>
+                      <label class="form-check small mb-0">
+                        <input type="radio" name="config_opt[<?= $oid ?>]" value="<?= $sVal ?>" class="form-check-input bb-opt-radio" data-label="<?= e($optLabel) ?>" data-subname="<?= e($subLabel) ?>" data-monthly="<?= $sm ?>" data-quarterly="<?= $sq ?>" data-semiannually="<?= $ss ?>" data-annually="<?= $sa ?>" data-biennially="<?= $sb ?>" data-triennially="<?= $st ?>">
+                        <span class="form-check-label"><?= e($subLabel) ?> <span class="text-secondary bb-radio-dyn" data-subname="<?= e($subLabel) ?>">(+<?= e(format_currency($sm, $curPrefix, $curSuffix)) ?>/mo)</span></span>
+                      </label>
+                    <?php endforeach; ?>
+                  </div>
+                <?php elseif ($hasSubs): ?>
+                  <select name="config_opt[<?= $oid ?>]" class="form-select form-select-sm bb-opt-select" data-has-subs="1" data-label="<?= e($optLabel) ?>" data-price="0">
+                    <option value="0" data-subname="None" data-monthly="0" data-quarterly="0" data-semiannually="0" data-annually="0" data-biennially="0" data-triennially="0">None</option>
+                    <?php foreach ($subs as $sv):
+                      $sVal = (int) ($sv['orig_idx'] ?? 0) + 1;
+                      $sp = \App\Services\ConfigOptionsService::subCyclePrices($sv, $unitBaseM);
+                      $sm = round(convert_currency($sp['monthly']), 2);
+                      $sq = round(convert_currency($sp['quarterly']), 2);
+                      $ss = round(convert_currency($sp['semiannually']), 2);
+                      $sa = round(convert_currency($sp['annually']), 2);
+                      $sb = round(convert_currency($sp['biennially']), 2);
+                      $st = round(convert_currency($sp['triennially']), 2);
+                      [, $subLabel] = \App\Services\ConfigOptionsService::splitNameLabel((string) ($sv['name'] ?? 'Option'));
+                    ?>
+                      <option value="<?= $sVal ?>" data-subname="<?= e($subLabel) ?>" data-price="<?= $sm ?>" data-monthly="<?= $sm ?>" data-quarterly="<?= $sq ?>" data-semiannually="<?= $ss ?>" data-annually="<?= $sa ?>" data-biennially="<?= $sb ?>" data-triennially="<?= $st ?>"><?= e($subLabel) ?> (+<?= e(format_currency($sm, $curPrefix, $curSuffix)) ?>/mo)</option>
                     <?php endforeach; ?>
                   </select>
                 <?php else: ?>
-                  <select name="config_opt[<?= $oid ?>]" class="form-select form-select-sm bb-opt-select" data-has-subs="0" data-price="<?= $price ?>">
-                    <option value="0">None ($0.00)</option>
-                    <option value="1">Enable (+<?= e(format_currency($price)) ?>/mo)</option>
+                  <select name="config_opt[<?= $oid ?>]" class="form-select form-select-sm bb-opt-select" data-has-subs="0" data-label="<?= e($optLabel) ?>" data-price="<?= $um ?>" data-monthly="<?= $um ?>" data-quarterly="<?= $uq ?>" data-semiannually="<?= $us ?>" data-annually="<?= $ua ?>" data-biennially="<?= $ub ?>" data-triennially="<?= $ut ?>">
+                    <option value="0">None (<?= e(format_currency(0, $curPrefix, $curSuffix)) ?>)</option>
+                    <option value="1" class="bb-opt-enable-opt">Enable (+<?= e(format_currency($um, $curPrefix, $curSuffix)) ?>/mo)</option>
                   </select>
                 <?php endif; ?>
               </div>
@@ -321,6 +368,7 @@ if ($isVpsOrNoDom) {
             <span id="sum-dom-val">$0.00</span>
           </div>
           <div class="d-flex justify-content-between mb-1"><span>Options &amp; Addons</span><span id="sum-extras"><?= e(format_currency(0, $curPrefix, $curSuffix)) ?></span></div>
+          <div id="sum-cfg-breakdown" class="ps-2 border-start mb-2 d-none" style="font-size:.78rem;"></div>
           <div class="d-flex justify-content-between mb-1 text-success" id="sum-disc-row" style="display:none !important;"><span>Discount</span><span id="sum-disc">-$0.00</span></div>
           <?php if ($taxRate > 0): ?>
             <div class="d-flex justify-content-between mb-1"><span><?= e($taxName) ?> (<?= e((string) $taxRate) ?>%)</span><span id="sum-tax">$0.00</span></div>
@@ -457,20 +505,83 @@ if ($isVpsOrNoDom) {
     const base = parseFloat(opt.dataset.price || '0');
     const mult = parseInt(opt.dataset.mult || '1', 10);
     const cycleColMap = { 'Monthly':'monthly', 'Quarterly':'quarterly', 'Semi-Annually':'semiannually', 'Annually':'annually', 'Biennially':'biennially', 'Triennially':'triennially', 'One Time':'monthly' };
+    const cycleLblMap = { 'Monthly':'mo', 'Quarterly':'3mo', 'Semi-Annually':'6mo', 'Annually':'yr', 'Biennially':'2yr', 'Triennially':'3yr', 'One Time':'one-time' };
     const cycleKey = cycleColMap[opt.value] || 'monthly';
+    const cycLbl = cycleLblMap[opt.value] || 'mo';
+
+    document.querySelectorAll('.bb-opt-unit-lbl').forEach(lbl => {
+      const p = parseFloat(lbl.dataset[cycleKey] || lbl.dataset.monthly || '0');
+      lbl.textContent = '(' + fmtCur(p) + '/' + cycLbl + ')';
+    });
 
     let extras = 0;
-    document.querySelectorAll('.bb-opt-input:checked').forEach(el => { extras += parseFloat(el.dataset.price || '0') * mult; });
-    document.querySelectorAll('.bb-opt-qty').forEach(el => { extras += parseFloat(el.dataset.price || '0') * Math.max(0, parseInt(el.value || '0', 10)) * mult; });
-    document.querySelectorAll('.bb-opt-select').forEach(el => {
-      if (el.dataset.hasSubs === '1') {
-        const selOpt = el.options[el.selectedIndex];
-        if (selOpt && el.value !== '0') extras += parseFloat(selOpt.dataset[cycleKey] || selOpt.dataset.monthly || '0');
-      } else {
-        extras += parseFloat(el.dataset.price || '0') * Math.max(0, parseInt(el.value || '0', 10)) * mult;
+    const breakdown = [];
+    document.querySelectorAll('.bb-opt-input').forEach(el => {
+      const p = parseFloat(el.dataset[cycleKey] || el.dataset.monthly || el.dataset.price || '0');
+      const wrapLbl = el.closest('.form-check')?.querySelector('.bb-opt-dyn-price');
+      if (wrapLbl) wrapLbl.textContent = '(+' + fmtCur(p) + '/' + cycLbl + ')';
+      if (el.checked) {
+        extras += p;
+        breakdown.push([el.dataset.label || 'Option', p]);
       }
     });
-    document.querySelectorAll('.bb-addon-check:checked').forEach(el => { extras += parseFloat(el.dataset.price || '0') * curRate; });
+    document.querySelectorAll('.bb-opt-qty').forEach(el => {
+      const q = Math.max(parseInt(el.min || '0', 10), parseInt(el.value || '0', 10));
+      const unitP = parseFloat(el.dataset[cycleKey] || el.dataset.monthly || el.dataset.price || '0');
+      const lineP = unitP * Math.max(0, q);
+      if (q > 0) {
+        extras += lineP;
+        breakdown.push([(el.dataset.label || 'Qty') + ' x' + q, lineP]);
+      }
+    });
+    document.querySelectorAll('.bb-opt-radio').forEach(el => {
+      const p = parseFloat(el.dataset[cycleKey] || el.dataset.monthly || '0');
+      const rSpan = el.closest('label')?.querySelector('.bb-radio-dyn');
+      if (rSpan) rSpan.textContent = '(+' + fmtCur(p) + '/' + cycLbl + ')';
+      if (el.checked && el.value !== '0') {
+        extras += p;
+        breakdown.push([(el.dataset.label || 'Option') + ': ' + (el.dataset.subname || ''), p]);
+      }
+    });
+    document.querySelectorAll('.bb-opt-select').forEach(el => {
+      if (el.dataset.hasSubs === '1') {
+        Array.from(el.options).forEach(o => {
+          if (o.value !== '0' && o.dataset.subname) {
+            const op = parseFloat(o.dataset[cycleKey] || o.dataset.monthly || '0');
+            o.textContent = o.dataset.subname + ' (+' + fmtCur(op) + '/' + cycLbl + ')';
+          }
+        });
+        const selOpt = el.options[el.selectedIndex];
+        if (selOpt && el.value !== '0') {
+          const sp = parseFloat(selOpt.dataset[cycleKey] || selOpt.dataset.monthly || '0');
+          extras += sp;
+          breakdown.push([(el.dataset.label || 'Option') + ': ' + (selOpt.dataset.subname || ''), sp]);
+        }
+      } else {
+        const ep = parseFloat(el.dataset[cycleKey] || el.dataset.monthly || el.dataset.price || '0');
+        const enOpt = el.querySelector('.bb-opt-enable-opt');
+        if (enOpt) enOpt.textContent = 'Enable (+' + fmtCur(ep) + '/' + cycLbl + ')';
+        if (parseInt(el.value || '0', 10) > 0) {
+          extras += ep;
+          breakdown.push([el.dataset.label || 'Option', ep]);
+        }
+      }
+    });
+    document.querySelectorAll('.bb-addon-check:checked').forEach(el => {
+      const ap = parseFloat(el.dataset.price || '0') * curRate;
+      extras += ap;
+      breakdown.push([el.closest('label')?.querySelector('.fw-semibold')?.textContent?.split('(+')[0]?.trim() || 'Addon', ap]);
+    });
+    const bdEl = document.getElementById('sum-cfg-breakdown');
+    if (bdEl) {
+      if (breakdown.length > 0) {
+        bdEl.classList.remove('d-none');
+        bdEl.innerHTML = breakdown.map(r => '<div class="d-flex justify-content-between text-secondary"><span>' + r[0].replace(/</g, '&lt;') + '</span><span>' + fmtCur(r[1]) + '</span></div>').join('');
+      } else {
+        bdEl.classList.add('d-none');
+        bdEl.innerHTML = '';
+      }
+    }
 
     // Bundled Domain Calculation
     let domCharge = 0;
@@ -534,7 +645,7 @@ if ($isVpsOrNoDom) {
 
   document.getElementById('bb-cycle')?.addEventListener('change', calc);
   document.getElementById('bb-dom-tld')?.addEventListener('change', calc);
-  document.querySelectorAll('.bb-opt-input, .bb-opt-qty, .bb-opt-select, .bb-addon-check').forEach(el => {
+  document.querySelectorAll('.bb-opt-input, .bb-opt-qty, .bb-opt-radio, .bb-opt-select, .bb-addon-check').forEach(el => {
     el.addEventListener('change', calc);
     el.addEventListener('input', calc);
   });

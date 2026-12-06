@@ -137,6 +137,53 @@ $servers  = $tabData['servers'] ?? [];
                   </div>
                 </div>
               <?php endif; ?>
+              <?php
+                $svcOptsAvail = $tabData['serviceConfigOpts'] ?? [];
+                $svcOptsSaved = [];
+                foreach (($tabData['serviceConfigRows'] ?? []) as $scr) {
+                    $svcOptsSaved[(int) $scr['config_id']] = $scr;
+                }
+                if (!empty($svcOptsAvail)):
+              ?>
+                <div class="col-12">
+                  <div class="border rounded p-2 bg-body-tertiary">
+                    <div class="fw-semibold mb-2">Configurable Options</div>
+                    <div class="row g-2">
+                      <?php foreach ($svcOptsAvail as $co):
+                        $coid = (int) $co['id'];
+                        $coType = (string) ($co['option_type'] ?? 'dropdown');
+                        [, $coLbl] = \App\Services\ConfigOptionsService::splitNameLabel((string) $co['option_name']);
+                        $curRow = $svcOptsSaved[$coid] ?? null;
+                        $subs = is_array($co['parsed_subs'] ?? null) ? $co['parsed_subs'] : [];
+                      ?>
+                        <div class="col-md-6">
+                          <label class="form-label mb-1"><?= e($coLbl) ?></label>
+                          <?php if ($coType === 'yesno'): ?>
+                            <div class="form-check">
+                              <input type="checkbox" name="config_opt[<?= $coid ?>]" value="1" class="form-check-input" <?= ($curRow && (int) $curRow['qty'] > 0) ? 'checked' : '' ?>>
+                              <span class="form-check-label">Enabled</span>
+                            </div>
+                          <?php elseif ($coType === 'quantity'): ?>
+                            <input type="number" min="<?= max(0, (int) ($co['qty_minimum'] ?? 0)) ?>" <?= (int) ($co['qty_maximum'] ?? 0) > 0 ? 'max="' . (int) $co['qty_maximum'] . '"' : '' ?> name="config_opt[<?= $coid ?>]" class="form-control form-control-sm" value="<?= (int) ($curRow['qty'] ?? 0) ?>">
+                          <?php elseif (!empty($subs)): ?>
+                            <select name="config_opt[<?= $coid ?>]" class="form-select form-select-sm">
+                              <option value="0">None</option>
+                              <?php foreach ($subs as $sv):
+                                $sVal = (int) ($sv['orig_idx'] ?? 0) + 1;
+                                [, $svLbl] = \App\Services\ConfigOptionsService::splitNameLabel((string) ($sv['name'] ?? 'Option'));
+                              ?>
+                                <option value="<?= $sVal ?>" <?= ($curRow && (int) $curRow['option_id'] === $sVal) ? 'selected' : '' ?>><?= e($svLbl) ?></option>
+                              <?php endforeach; ?>
+                            </select>
+                          <?php else: ?>
+                            <input type="number" min="0" name="config_opt[<?= $coid ?>]" class="form-control form-control-sm" value="<?= (int) ($curRow['qty'] ?? 0) ?>">
+                          <?php endif; ?>
+                        </div>
+                      <?php endforeach; ?>
+                    </div>
+                  </div>
+                </div>
+              <?php endif; ?>
               <div class="col-12"><label class="form-label">Admin Notes</label><textarea name="notes" rows="2" class="form-control form-control-sm"><?= e($sel['notes'] ?? '') ?></textarea></div>
             </div>
             <div class="mt-3 d-flex justify-content-between align-items-center">
