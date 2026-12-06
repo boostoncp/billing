@@ -30,28 +30,115 @@ $preDomain = trim((string) ($_GET['domain'] ?? ''));
   </div>
 </div>
 
-<ul class="nav nav-pills mb-4 gap-2">
-  <?php foreach ($groups as $g): ?>
-    <li class="nav-item">
-      <a class="nav-link <?= (int) $activeGroup === (int) $g['id'] ? 'active' : 'border' ?>" href="<?= e(app_url('cart?group=' . $g['id'])) ?>">
-        <?= e($g['name']) ?>
-      </a>
-    </li>
-  <?php endforeach; ?>
-</ul>
+<?php if (!empty($groups)): ?>
+  <ul class="nav nav-pills mb-3 gap-2">
+    <?php foreach ($groups as $g): ?>
+      <li class="nav-item">
+        <a class="nav-link <?= (int) $activeGroup === (int) $g['id'] ? 'active' : 'border' ?>" href="<?= e(app_url('cart?group=' . $g['id'])) ?>">
+          <?= e($g['name']) ?>
+        </a>
+      </li>
+    <?php endforeach; ?>
+  </ul>
+<?php endif; ?>
 
+<?php if (!empty($activeGroupRow) && (!empty($activeGroupRow['headline']) || !empty($activeGroupRow['tagline']))): ?>
+  <div class="mb-3">
+    <?php if (!empty($activeGroupRow['headline'])): ?><h2 class="h5 fw-semibold mb-0"><?= e($activeGroupRow['headline']) ?></h2><?php endif; ?>
+    <?php if (!empty($activeGroupRow['tagline'])): ?><div class="small text-secondary"><?= e($activeGroupRow['tagline']) ?></div><?php endif; ?>
+  </div>
+<?php endif; ?>
+
+<?php
+$cur = active_currency();
+$curPre = (string) ($cur['prefix'] ?? '$');
+$curSuf = (string) ($cur['suffix'] ?? ' USD');
+$curId  = (int) ($cur['id'] ?? 1);
+$cycleList = [
+    ['col' => 'monthly',      'label' => '/mo'],
+    ['col' => 'quarterly',    'label' => '/qtr'],
+    ['col' => 'semiannually', 'label' => '/6mo'],
+    ['col' => 'annually',     'label' => '/yr'],
+    ['col' => 'biennially',   'label' => '/2yr'],
+    ['col' => 'triennially',  'label' => '/3yr'],
+];
+?>
 <div class="row g-3">
-  <?php foreach ($products as $p): ?>
+  <?php foreach ($products as $p):
+    $payType = (string) ($p['pay_type'] ?? 'recurring');
+    $resolve = static function (string $col) use ($p, $curId): float {
+        $cv = $p['c_' . $col] ?? null;
+        if ($curId !== 1 && $cv !== null && (float) $cv >= 0) {
+            return (float) $cv;
+        }
+        $bv = $p[$col] ?? -1;
+        return (float) $bv >= 0 ? convert_currency((float) $bv) : -1.0;
+    };
+    $dispPrice = 0.0;
+    $dispUnit  = '/mo';
+    $altPrice  = null;
+    $altUnit   = '/yr';
+    if ($payType === 'free') {
+        $dispPrice = 0.0;
+        $dispUnit = 'Free';
+    } elseif ($payType === 'onetime') {
+        $mVal = $resolve('monthly');
+        $dispPrice = $mVal >= 0 ? $mVal : 0.0;
+        $dispUnit = 'One Time';
+    } else {
+        $found = false;
+        foreach ($cycleList as $cy) {
+            $pv = $resolve($cy['col']);
+            if ($pv >= 0) {
+                if (!$found) {
+                    $dispPrice = $pv;
+                    $dispUnit  = $cy['label'];
+                    $found = true;
+                } elseif ($cy['col'] === 'annually') {
+                    $altPrice = $pv;
+                    $altUnit  = '/yr';
+                }
+            }
+        }
+    }
+    $isFeatured = !empty($p['featured']);
+    $outOfStock = !empty($p['stock_control']) && (int) ($p['qty'] ?? 0) <= 0;
+    $accentColor = preg_match('/^#[0-9a-f]{3,6}$/i', (string) ($p['product_color'] ?? '')) ? (string) $p['product_color'] : '';
+    $descText = trim((string) ($p['short_description'] ?? '')) !== '' ? (string) $p['short_description'] : (string) ($p['description'] ?? '');
+  ?>
     <div class="col-md-4">
-      <div class="card h-100">
-        <div class="card-header"><h3 class="card-title"><?= e($p['name']) ?></h3></div>
+      <div class="card h-100 <?= $isFeatured ? 'border-primary shadow-sm' : '' ?>" <?= $accentColor !== '' ? 'style="border-top:3px solid ' . e($accentColor) . ';"' : '' ?>>
+        <div class="card-header d-flex justify-content-between align-items-center gap-2">
+          <div>
+            <h3 class="card-title mb-0"><?= e($p['name']) ?></h3>
+            <?php if (!empty($p['tagline'])): ?><div class="small text-secondary"><?= e($p['tagline']) ?></div><?php endif; ?>
+          </div>
+          <?php if ($isFeatured): ?><span class="badge text-bg-primary">Popular</span><?php endif; ?>
+        </div>
         <div class="card-body d-flex flex-column">
-          <div class="fs-4 fw-semibold text-primary mb-2"><?= e(format_price($p['monthly'] ?? 0)) ?> <span class="fs-6 text-secondary fw-normal">/mo</span></div>
-          <?php if ((float) ($p['annually'] ?? -1) >= 0): ?>
-            <div class="small text-secondary mb-3">or <?= e(format_price($p['annually'])) ?> /yr</div>
+          <div class="fs-4 fw-semibold text-primary mb-1">
+            <?php if ($payType === 'free'): ?>
+              Free <span class="fs-6 text-secondary fw-normal">Forever</span>
+            <?php else: ?>
+              <?= e(format_currency($dispPrice, $curPre, $curSuf)) ?> <span class="fs-6 text-secondary fw-normal"><?= e($dispUnit) ?></span>
+            <?php endif; ?>
+          </div>
+          <?php if ($altPrice !== null): ?>
+            <div class="small text-secondary mb-2">or <?= e(format_currency($altPrice, $curPre, $curSuf)) ?> <?= e($altUnit) ?></div>
           <?php endif; ?>
-          <p class="small text-secondary flex-fill"><?= nl2br(e($p['description'] ?? 'High-performance NVMe hosting')) ?></p>
-          <a href="<?= e(app_url('cart/configure/' . $p['id'] . ($preDomain !== '' ? '?domain=' . urlencode($preDomain) : ''))) ?>" class="btn btn-primary w-100 mt-2">Order Now</a>
+          <div class="small text-secondary flex-fill mb-3">
+            <?= $descText !== '' ? nl2br(e($descText)) : 'High-performance NVMe hosting with 99.9% uptime.' ?>
+          </div>
+          <?php if (!empty($p['stock_control'])): ?>
+            <div class="small mb-2 <?= $outOfStock ? 'text-danger fw-semibold' : 'text-secondary' ?>">
+              <?= $outOfStock ? 'Out of Stock' : ((int) $p['qty'] . ' available in stock') ?>
+            </div>
+          <?php endif; ?>
+          <?php if ($outOfStock): ?>
+            <button type="button" class="btn btn-secondary w-100 mt-auto" disabled>Out of Stock</button>
+          <?php else: ?>
+            <a href="<?= e(app_url('cart/configure/' . $p['id'] . ($preDomain !== '' ? '?domain=' . urlencode($preDomain) : ''))) ?>" class="btn <?= $isFeatured ? 'btn-primary' : 'btn-outline-primary' ?> w-100 mt-auto">Order Now &rarr;</a>
+          <?php endif; ?>
         </div>
       </div>
     </div>

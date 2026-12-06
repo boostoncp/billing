@@ -36,26 +36,63 @@ final class OrderCartController
     public function index(): void
     {
         $groupId = (int) ($_GET['group'] ?? 0);
-        $groups = Database::fetchAll('SELECT * FROM product_groups WHERE hidden = 0 ORDER BY sort_order ASC, id ASC');
-        if ($groupId === 0 && !empty($groups)) {
-            $groupId = (int) $groups[0]['id'];
+        $cur = active_currency();
+        $curId = (int) ($cur['id'] ?? 1);
+
+        $groups = Database::fetchAll(
+            'SELECT pg.*,
+                    (SELECT COUNT(*) FROM products p WHERE p.group_id = pg.id AND p.hidden = 0 AND p.retired = 0) AS prod_cnt
+             FROM product_groups pg
+             WHERE pg.hidden = 0
+             ORDER BY pg.sort_order ASC, pg.id ASC'
+        );
+
+        if ($groupId === 0) {
+            foreach ($groups as $g) {
+                if ((int) ($g['prod_cnt'] ?? 0) > 0) {
+                    $groupId = (int) $g['id'];
+                    break;
+                }
+            }
+            if ($groupId === 0 && !empty($groups)) {
+                $groupId = (int) $groups[0]['id'];
+            }
         }
 
-        $products = $groupId > 0
-            ? Database::fetchAll(
-                'SELECT p.*, pp.monthly, pp.annually FROM products p LEFT JOIN product_pricing pp ON pp.product_id = p.id AND pp.currency_id = 1 WHERE p.group_id = :gid AND p.hidden = 0 ORDER BY p.sort_order ASC, p.id ASC',
-                ['gid' => $groupId]
-            )
-            : [];
+        $activeGroupRow = $groupId > 0
+            ? Database::fetchOne('SELECT * FROM product_groups WHERE id = :id LIMIT 1', ['id' => $groupId])
+            : null;
+
+        $sqlSelect = 'SELECT p.*,
+                             pp.setup_fee, pp.monthly, pp.quarterly, pp.semiannually, pp.annually, pp.biennially, pp.triennially,
+                             pp_c.setup_fee AS c_setup, pp_c.monthly AS c_monthly, pp_c.quarterly AS c_quarterly, pp_c.semiannually AS c_semiannually, pp_c.annually AS c_annually, pp_c.biennially AS c_biennially, pp_c.triennially AS c_triennially
+                      FROM products p
+                      LEFT JOIN product_pricing pp ON pp.product_id = p.id AND pp.currency_id = 1
+                      LEFT JOIN product_pricing pp_c ON pp_c.product_id = p.id AND pp_c.currency_id = :cur';
+
+        if ($groupId > 0) {
+            $products = Database::fetchAll(
+                $sqlSelect . ' WHERE p.group_id = :gid AND p.hidden = 0 AND p.retired = 0 ORDER BY p.featured DESC, p.sort_order ASC, p.id ASC',
+                ['cur' => $curId, 'gid' => $groupId]
+            );
+        } else {
+            // Fallback when all groups are hidden: show any non-hidden, non-retired products instead of empty store
+            $products = Database::fetchAll(
+                $sqlSelect . ' WHERE p.hidden = 0 AND p.retired = 0 ORDER BY p.featured DESC, p.sort_order ASC, p.id ASC',
+                ['cur' => $curId]
+            );
+        }
+
         $tlds = Database::fetchAll('SELECT * FROM domain_pricing ORDER BY sort_order ASC, id ASC LIMIT 12');
 
         Theme::orderform('index', [
-            'pageTitle'   => 'Order Products & Services',
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'groups'      => $groups,
-            'activeGroup' => $groupId,
-            'products'    => $products,
-            'tlds'        => $tlds,
+            'pageTitle'      => $activeGroupRow ? ($activeGroupRow['name'] . ' — Order Store') : 'Order Products & Services',
+            'companyName'    => Settings::get('company_name', 'Booston Billing'),
+            'groups'         => $groups,
+            'activeGroup'    => $groupId,
+            'activeGroupRow' => $activeGroupRow,
+            'products'       => $products,
+            'tlds'           => $tlds,
         ]);
     }
 

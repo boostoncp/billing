@@ -47,9 +47,14 @@ $setupLabels = [
     <div class="card-body">
       <form method="post" action="<?= e(admin_url('setup/products/group')) ?>" class="row g-2 align-items-end">
         <?= \App\Core\Csrf::field() ?>
-        <div class="col-md-5"><label class="form-label small">Group Name *</label><input type="text" name="name" class="form-control form-control-sm" placeholder="Shared Hosting" required></div>
-        <div class="col-md-5"><label class="form-label small">Headline</label><input type="text" name="headline" class="form-control form-control-sm" placeholder="Fast NVMe Hosting"></div>
-        <div class="col-md-2"><button type="submit" class="btn btn-primary btn-sm w-100">Create Group</button></div>
+        <div class="col-md-3"><label class="form-label small">Group Name *</label><input type="text" name="name" class="form-control form-control-sm" placeholder="Shared Hosting" required></div>
+        <div class="col-md-3"><label class="form-label small">Headline</label><input type="text" name="headline" class="form-control form-control-sm" placeholder="Fast NVMe Hosting"></div>
+        <div class="col-md-3"><label class="form-label small">Tagline</label><input type="text" name="tagline" class="form-control form-control-sm" placeholder="99.9% Uptime Guarantee"></div>
+        <div class="col-md-1"><label class="form-label small">Order</label><input type="number" name="sort_order" class="form-control form-control-sm" value="0"></div>
+        <div class="col-md-2 d-flex align-items-center gap-2">
+          <label class="form-check small mb-0"><input type="checkbox" name="hidden" value="1" class="form-check-input"> Hide</label>
+          <button type="submit" class="btn btn-primary btn-sm flex-fill">Create</button>
+        </div>
       </form>
     </div>
   </div>
@@ -149,8 +154,34 @@ $setupLabels = [
         <?php else: foreach ($byGroup as $blk): $g = $blk['group']; ?>
           <tr class="table-secondary">
             <td colspan="6" class="fw-semibold small py-2">
-              Group Name: <?= e($g['name']) ?>
-              <?php if (!empty($g['hidden'])): ?><span class="badge text-bg-warning-subtle text-warning border ms-1">Hidden</span><?php endif; ?>
+              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                  Group Name: <?= e($g['name']) ?>
+                  <?php if (!empty($g['headline'])): ?><span class="text-secondary fw-normal ms-2">&mdash; <?= e($g['headline']) ?></span><?php endif; ?>
+                  <?php if (!empty($g['hidden'])): ?><span class="badge text-bg-warning-subtle text-warning border ms-1">Hidden</span><?php endif; ?>
+                </div>
+                <?php if (!empty($g['id'])): ?>
+                  <div class="d-flex align-items-center gap-1">
+                    <a href="<?= e(app_url('cart?group=' . (int) $g['id'])) ?>" target="_blank" class="btn btn-sm btn-outline-secondary py-0 px-2" title="Preview Storefront"><i class="bi bi-box-arrow-up-right"></i></a>
+                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 bb-edit-grp-btn"
+                      data-id="<?= (int) $g['id'] ?>"
+                      data-name="<?= e((string) $g['name']) ?>"
+                      data-slug="<?= e((string) ($g['slug'] ?? '')) ?>"
+                      data-headline="<?= e((string) ($g['headline'] ?? '')) ?>"
+                      data-tagline="<?= e((string) ($g['tagline'] ?? '')) ?>"
+                      data-order="<?= (int) ($g['sort_order'] ?? 0) ?>"
+                      data-hidden="<?= !empty($g['hidden']) ? '1' : '0' ?>">
+                      <i class="bi bi-pencil me-1"></i>Edit Group
+                    </button>
+                    <?php if (empty($blk['items'])): ?>
+                      <form method="post" action="<?= e(admin_url('setup/products/group/' . (int) $g['id'] . '/delete')) ?>" class="d-inline m-0">
+                        <?= \App\Core\Csrf::field() ?>
+                        <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="return confirm('Delete empty group <?= e($g['name']) ?>?')" title="Delete Group"><i class="bi bi-trash"></i></button>
+                      </form>
+                    <?php endif; ?>
+                  </div>
+                <?php endif; ?>
+              </div>
             </td>
           </tr>
           <?php if (empty($blk['items'])): ?>
@@ -182,7 +213,49 @@ $setupLabels = [
   </div>
 </div>
 
+<div class="modal fade" id="bbEditGroupModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="post" action="" id="bb-edit-grp-form" class="modal-content">
+      <?= \App\Core\Csrf::field() ?>
+      <div class="modal-header py-2">
+        <h5 class="modal-title h6 fw-semibold">Edit Product Group</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-2"><label class="form-label small fw-medium">Group Name *</label><input type="text" name="name" id="eg-name" class="form-control form-control-sm" required></div>
+        <div class="mb-2"><label class="form-label small fw-medium">URL Slug</label><input type="text" name="slug" id="eg-slug" class="form-control form-control-sm"></div>
+        <div class="mb-2"><label class="form-label small fw-medium">Headline</label><input type="text" name="headline" id="eg-headline" class="form-control form-control-sm"></div>
+        <div class="mb-2"><label class="form-label small fw-medium">Tagline</label><input type="text" name="tagline" id="eg-tagline" class="form-control form-control-sm"></div>
+        <div class="row g-2 align-items-center">
+          <div class="col-6"><label class="form-label small fw-medium">Sort Order</label><input type="number" name="sort_order" id="eg-order" class="form-control form-control-sm" value="0"></div>
+          <div class="col-6 pt-3">
+            <label class="form-check small"><input type="checkbox" name="hidden" value="1" id="eg-hidden" class="form-check-input"> <span class="form-check-label">Hidden from Order Store</span></label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer py-2">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary">Save Group</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <script>
+document.querySelectorAll('.bb-edit-grp-btn').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    const form = document.getElementById('bb-edit-grp-form');
+    form.action = '<?= e(admin_url('setup/products/group')) ?>/' + btn.dataset.id;
+    document.getElementById('eg-name').value = btn.dataset.name || '';
+    document.getElementById('eg-slug').value = btn.dataset.slug || '';
+    document.getElementById('eg-headline').value = btn.dataset.headline || '';
+    document.getElementById('eg-tagline').value = btn.dataset.tagline || '';
+    document.getElementById('eg-order').value = btn.dataset.order || '0';
+    document.getElementById('eg-hidden').checked = btn.dataset.hidden === '1';
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('bbEditGroupModal')).show();
+  });
+});
+
 document.getElementById('bb-fetch-pkgs')?.addEventListener('click', function (e) {
   e.preventDefault();
   const mod = document.getElementById('bb-prod-module')?.value || 'boostoncp';

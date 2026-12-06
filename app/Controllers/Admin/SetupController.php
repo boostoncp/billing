@@ -397,10 +397,62 @@ final class SetupController
             redirect(admin_url('setup/products'));
         }
         Database::execute(
-            'INSERT INTO product_groups (name, slug, headline) VALUES (:n, :s, :h)',
-            ['n' => $name, 's' => $slug ?: ('group-' . time()), 'h' => trim((string) ($_POST['headline'] ?? ''))]
+            'INSERT INTO product_groups (name, slug, headline, tagline, hidden, sort_order) VALUES (:n, :s, :h, :t, :hd, :ord)',
+            [
+                'n'   => $name,
+                's'   => $slug ?: ('group-' . time()),
+                'h'   => trim((string) ($_POST['headline'] ?? '')),
+                't'   => trim((string) ($_POST['tagline'] ?? '')),
+                'hd'  => !empty($_POST['hidden']) ? 1 : 0,
+                'ord' => (int) ($_POST['sort_order'] ?? 0),
+            ]
         );
         flash('success', 'Product group created.');
+        redirect(admin_url('setup/products'));
+    }
+
+    public function updateProductGroup(array $params): void
+    {
+        Auth::requireAdmin();
+        $gid = (int) ($params['id'] ?? 0);
+        $name = trim((string) ($_POST['name'] ?? ''));
+        if ($gid <= 0 || $name === '') {
+            flash('error', 'Group name is required.');
+            redirect(admin_url('setup/products'));
+        }
+        $slug = trim((string) ($_POST['slug'] ?? ''));
+        if ($slug === '') {
+            $slug = strtolower(trim((string) preg_replace('/[^a-z0-9]+/i', '-', $name), '-'));
+        }
+        Database::execute(
+            'UPDATE product_groups SET name = :n, slug = :s, headline = :h, tagline = :t, hidden = :hd, sort_order = :ord WHERE id = :id',
+            [
+                'n'   => $name,
+                's'   => $slug ?: ('group-' . $gid),
+                'h'   => trim((string) ($_POST['headline'] ?? '')),
+                't'   => trim((string) ($_POST['tagline'] ?? '')),
+                'hd'  => !empty($_POST['hidden']) ? 1 : 0,
+                'ord' => (int) ($_POST['sort_order'] ?? 0),
+                'id'  => $gid,
+            ]
+        );
+        flash('success', "Product group \"{$name}\" updated.");
+        redirect(admin_url('setup/products'));
+    }
+
+    public function deleteProductGroup(array $params): void
+    {
+        Auth::requireAdmin();
+        $gid = (int) ($params['id'] ?? 0);
+        if ($gid > 0) {
+            $cnt = (int) Database::fetchColumn('SELECT COUNT(*) FROM products WHERE group_id = :gid', ['gid' => $gid]);
+            if ($cnt > 0) {
+                flash('error', 'Cannot delete a product group that still contains products.');
+            } else {
+                Database::execute('DELETE FROM product_groups WHERE id = :id', ['id' => $gid]);
+                flash('success', 'Product group deleted.');
+            }
+        }
         redirect(admin_url('setup/products'));
     }
 
