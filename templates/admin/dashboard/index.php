@@ -171,22 +171,20 @@ $hScore = (int) ($healthScore ?? 85);
       </div>
       <div class="card-body">
         <div class="row g-3">
-          <div class="col-6">
-            <div class="fs-5 fw-bold text-success text-nowrap"><?= e(format_currency($stats['income_today'] ?? 0)) ?></div>
-            <div class="small text-secondary">Today</div>
-          </div>
-          <div class="col-6">
-            <div class="fs-5 fw-bold text-warning text-nowrap"><?= e(format_currency($stats['income_month'] ?? 0)) ?></div>
-            <div class="small text-secondary">This Month</div>
-          </div>
-          <div class="col-6">
-            <div class="fs-5 fw-bold text-danger text-nowrap"><?= e(format_currency($stats['income_year'] ?? 0)) ?></div>
-            <div class="small text-secondary">This Year</div>
-          </div>
-          <div class="col-6">
-            <div class="fs-5 fw-bold text-nowrap"><?= e(format_currency($stats['income_all'] ?? 0)) ?></div>
-            <div class="small text-secondary">All Time</div>
-          </div>
+          <?php
+            $billingMetrics = [
+              ['label' => 'Today',      'val' => $stats['income_today'] ?? 0, 'cls' => 'text-success'],
+              ['label' => 'This Month', 'val' => $stats['income_month'] ?? 0, 'cls' => 'text-warning'],
+              ['label' => 'This Year',  'val' => $stats['income_year'] ?? 0,  'cls' => 'text-danger'],
+              ['label' => 'All Time',   'val' => $stats['income_all'] ?? 0,   'cls' => ''],
+            ];
+            foreach ($billingMetrics as $bm):
+          ?>
+            <div class="col-6 min-w-0">
+              <div class="fw-semibold lh-sm text-break <?= $bm['cls'] ?>" style="font-size:clamp(0.85rem,1.05vw,1.06rem);"><?= e(format_currency($bm['val'])) ?></div>
+              <div class="small text-secondary mt-1"><?= $bm['label'] ?></div>
+            </div>
+          <?php endforeach; ?>
         </div>
         <hr class="my-3">
         <div class="d-flex justify-content-between small">
