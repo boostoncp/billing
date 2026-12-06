@@ -4,7 +4,12 @@ $preDomain = trim((string) ($_GET['domain'] ?? ''));
 ?>
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <h1 class="h4 fw-semibold mb-0">Order Hosting &amp; Services</h1>
-  <a href="<?= e(app_url('cart/domains')) ?>" class="btn btn-outline-primary btn-sm"><i class="bi bi-globe me-1"></i> Register / Transfer a Domain</a>
+  <div class="d-flex flex-wrap gap-2">
+    <?php $cartCnt = is_array($_SESSION['_bb_cart'] ?? null) ? count($_SESSION['_bb_cart']) : 0; if ($cartCnt > 0): ?>
+      <a href="<?= e(app_url('cart/view')) ?>" class="btn btn-primary btn-sm"><i class="bi bi-cart3 me-1"></i> View Cart (<?= $cartCnt ?>)</a>
+    <?php endif; ?>
+    <a href="<?= e(app_url('cart/domains')) ?>" class="btn btn-outline-primary btn-sm"><i class="bi bi-globe me-1"></i> Register / Transfer a Domain</a>
+  </div>
 </div>
 
 <div class="card mb-4">

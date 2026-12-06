@@ -26,7 +26,15 @@ $id = (int) $ticket['id'];
         </span>
         <span class="small text-secondary"><?= e(substr((string) ($r['created_at'] ?? ''), 0, 16)) ?></span>
       </div>
-      <div class="card-body"><?= nl2br(e($r['message'])) ?></div>
+      <div class="card-body">
+        <?php
+          $safeMsg = nl2br(e($r['message']));
+          $safeMsg = preg_replace_callback('/\[Attachment:\s*([^|\]]+)\|(uploads\/tickets\/[a-zA-Z0-9_.-]+)\]/', static function (array $m): string {
+              return '<a href="' . e(app_url($m[2])) . '" target="_blank" rel="noopener" class="badge text-bg-light border text-decoration-none me-1"><i class="bi bi-paperclip me-1"></i>' . $m[1] . '</a>';
+          }, $safeMsg);
+          echo $safeMsg;
+        ?>
+      </div>
     </div>
   <?php endforeach; ?>
 </div>
@@ -35,10 +43,14 @@ $id = (int) $ticket['id'];
   <div class="card">
     <div class="card-header fw-semibold">Post Reply</div>
     <div class="card-body">
-      <form method="post" action="<?= e(app_url("client/tickets/{$id}/reply")) ?>">
+      <form method="post" action="<?= e(app_url("client/tickets/{$id}/reply")) ?>" enctype="multipart/form-data">
         <?= \App\Core\Csrf::field() ?>
-        <div class="mb-3">
+        <div class="mb-2">
           <textarea name="message" class="form-control" rows="4" placeholder="Write your reply..." required></textarea>
+        </div>
+        <div class="mb-3">
+          <input type="file" name="attachments[]" class="form-control form-control-sm" multiple accept=".jpg,.jpeg,.png,.gif,.webp,.pdf,.txt,.log,.zip">
+          <div class="form-text">Optional attachments (max 3 files, 5MB each).</div>
         </div>
         <button type="submit" class="btn btn-primary btn-sm">Send Reply</button>
       </form>

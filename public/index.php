@@ -47,10 +47,12 @@ $router->post('/client/services/{id}/action', [ClientPortalController::class, 's
 $router->post('/client/services/{id}/upgrade', [ClientPortalController::class, 'upgradeService']);
 $router->post('/client/services/{id}/cancel', [ClientPortalController::class, 'requestCancellation']);
 $router->get('/client/domains', [ClientPortalController::class, 'domains']);
+$router->post('/client/domains/bulk', [ClientPortalController::class, 'bulkDomains']);
 $router->get('/client/domains/{id}', [ClientPortalController::class, 'showDomain']);
 $router->post('/client/domains/{id}', [ClientPortalController::class, 'updateDomain']);
 $router->get('/client/invoices', [ClientPortalController::class, 'invoices']);
 $router->get('/client/invoices/{id}', [ClientPortalController::class, 'showInvoice']);
+$router->post('/client/invoices/{id}/apply-credit', [ClientPortalController::class, 'applyCredit']);
 $router->get('/client/invoices/{id}/print', [ClientPortalController::class, 'printInvoice']);
 $router->get('/client/add-funds', [ClientPortalController::class, 'addFunds']);
 $router->post('/client/add-funds', [ClientPortalController::class, 'addFunds']);
@@ -85,6 +87,11 @@ $router->get('/cart/domain-check', [OrderCartController::class, 'checkDomain']);
 $router->get('/cart/promo-check', [OrderCartController::class, 'checkPromo']);
 $router->get('/cart/configure/{id}', [OrderCartController::class, 'configure']);
 $router->post('/cart/checkout', [OrderCartController::class, 'checkout']);
+$router->get('/cart/view', [OrderCartController::class, 'viewCart']);
+$router->post('/cart/add', [OrderCartController::class, 'addToCart']);
+$router->post('/cart/remove/{idx}', [OrderCartController::class, 'removeFromCart']);
+$router->post('/cart/empty', [OrderCartController::class, 'emptyCart']);
+$router->post('/cart/view/checkout', [OrderCartController::class, 'checkoutCart']);
 
 $router->post('/gateway/pay/{id}', [GatewayController::class, 'pay']);
 $router->post('/gateway/callback/{gateway}', [GatewayController::class, 'callback']);

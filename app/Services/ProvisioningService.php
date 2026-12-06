@@ -176,9 +176,12 @@ final class ProvisioningService
                     );
                 }
             } elseif (Settings::get('auto_renew_on_payment', '1') === '1' && in_array($dRow['status'] ?? '', ['Active', 'Expired'], true)) {
-                $dRes = ModuleLoader::runRegistrarAction($dRow, 'RenewDomain');
+                $yrs = max(1, (int) ($dRow['registration_period'] ?? 1));
+                if (preg_match('/(\d+)\s*Year/i', (string) ($dRow['description'] ?? ''), $ym)) {
+                    $yrs = max(1, min(10, (int) $ym[1]));
+                }
+                $dRes = ModuleLoader::runRegistrarAction(array_merge($dRow, ['registration_period' => $yrs]), 'RenewDomain');
                 if (!empty($dRes['ok'])) {
-                    $yrs = max(1, (int) ($dRow['registration_period'] ?? 1));
                     $baseExp = (!empty($dRow['expiry_date']) && $dRow['expiry_date'] > date('Y-m-d')) ? (string) $dRow['expiry_date'] : date('Y-m-d');
                     $newExp = date('Y-m-d', strtotime($baseExp . " +{$yrs} year"));
                     Database::execute(

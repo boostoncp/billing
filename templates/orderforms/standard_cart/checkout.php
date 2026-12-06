@@ -353,6 +353,9 @@ if ($isVpsOrNoDom) {
           <?php endif; ?>
 
           <button type="submit" class="btn btn-primary w-100" <?= !empty($outOfStock) ? 'disabled' : '' ?>>Complete Order &rarr;</button>
+          <button type="submit" formaction="<?= e(app_url('cart/add')) ?>" formnovalidate class="btn btn-outline-primary btn-sm w-100 mt-2" <?= !empty($outOfStock) ? 'disabled' : '' ?>>
+            <i class="bi bi-cart-plus me-1"></i>Add to Cart &amp; Continue
+          </button>
         </div>
       </div>
     </div>

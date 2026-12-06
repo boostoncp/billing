@@ -11,7 +11,8 @@ $iid = (int) $invoice['id'];
   </div>
 </div>
 
-<?php if (!empty($success)): ?><div class="alert alert-success"><?= e($success) ?></div><?php endif; ?>
+<?php if (!empty($success)): ?><div class="alert alert-success py-2 small"><?= e($success) ?></div><?php endif; ?>
+<?php if (!empty($error)): ?><div class="alert alert-danger py-2 small"><?= e($error) ?></div><?php endif; ?>
 
 <div class="card mb-3">
   <div class="card-body">
@@ -43,12 +44,43 @@ $iid = (int) $invoice['id'];
         </tbody>
         <tfoot>
           <tr>
-            <th class="text-end">Total</th>
+            <th class="text-end text-secondary fw-normal">Subtotal</th>
+            <th class="text-end fw-normal"><?= e(format_currency($invoice['subtotal'] ?? $invoice['total'])) ?></th>
+          </tr>
+          <?php if ((float) ($invoice['tax'] ?? 0) > 0): ?>
+            <tr>
+              <th class="text-end text-secondary fw-normal">Tax (<?= e((string) ($invoice['tax_rate'] ?? 0)) ?>%)</th>
+              <th class="text-end fw-normal"><?= e(format_currency($invoice['tax'])) ?></th>
+            </tr>
+          <?php endif; ?>
+          <?php if ((float) ($invoice['credit'] ?? 0) > 0): ?>
+            <tr>
+              <th class="text-end text-success fw-normal">Credit Applied</th>
+              <th class="text-end text-success fw-normal">-<?= e(format_currency($invoice['credit'])) ?></th>
+            </tr>
+          <?php endif; ?>
+          <tr>
+            <th class="text-end">Total Due</th>
             <th class="text-end fs-5"><?= e(format_currency($invoice['total'])) ?></th>
           </tr>
         </tfoot>
       </table>
     </div>
+
+    <?php if (in_array($invoice['status'], ['Unpaid', 'Overdue'], true) && (float) ($clientCredit ?? 0) > 0 && (float) $invoice['total'] > 0):
+      $maxApply = min((float) $clientCredit, (float) $invoice['total']);
+    ?>
+      <div class="alert alert-info py-2 px-3 mt-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="small">
+          <strong>Account Credit Available:</strong> <?= e(format_currency($clientCredit)) ?>
+        </div>
+        <form method="post" action="<?= e(app_url("client/invoices/{$iid}/apply-credit")) ?>" class="d-flex align-items-center gap-2 m-0">
+          <?= \App\Core\Csrf::field() ?>
+          <input type="number" step="0.01" min="0.01" max="<?= e(number_format($maxApply, 2, '.', '')) ?>" name="credit_amount" value="<?= e(number_format($maxApply, 2, '.', '')) ?>" class="form-control form-control-sm" style="width:110px;">
+          <button type="submit" class="btn btn-sm btn-success text-nowrap">Apply Credit</button>
+        </form>
+      </div>
+    <?php endif; ?>
 
     <?php if (in_array($invoice['status'], ['Unpaid', 'Overdue'], true) && !empty($gateways)): ?>
       <div class="mt-3 pt-3 border-top">

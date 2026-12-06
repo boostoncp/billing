@@ -11,7 +11,7 @@ ob_start();
 
 <div class="card" style="max-width:720px;">
   <div class="card-body">
-    <form method="post" action="<?= e(app_url('client/tickets/open')) ?>">
+    <form method="post" action="<?= e(app_url('client/tickets/open')) ?>" enctype="multipart/form-data">
       <?= \App\Core\Csrf::field() ?>
       <div class="row g-3 mb-3">
         <div class="col-md-6">
@@ -40,6 +40,10 @@ ob_start();
       <div class="mb-3">
         <label class="form-label small">Message *</label>
         <textarea name="message" class="form-control" rows="6" required></textarea>
+      </div>
+      <div class="mb-3">
+        <label class="form-label small">Attachments (optional — max 3 files, 5MB each: jpg, png, pdf, txt, log, zip)</label>
+        <input type="file" name="attachments[]" class="form-control form-control-sm" multiple accept=".jpg,.jpeg,.png,.gif,.webp,.pdf,.txt,.log,.zip">
       </div>
       <button type="submit" class="btn btn-primary">Submit Ticket</button>
     </form>

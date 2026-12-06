@@ -254,7 +254,46 @@ final class ClientPortalController
             'pageTitle'   => 'My Domains',
             'companyName' => Settings::get('company_name', 'Booston Billing'),
             'domains'     => $domains,
+            'success'     => flash('success'),
+            'error'       => flash('error'),
         ]);
+    }
+
+    public function bulkDomains(): void
+    {
+        $c = Auth::requireClient();
+        $cid = (int) $c['id'];
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['dom_ids'] ?? [])), static fn($v) => $v > 0)));
+        $act = (string) ($_POST['bulk_action'] ?? '');
+        if (empty($ids) || $act === '') {
+            flash('error', 'Select at least one domain and an action.');
+            redirect(app_url('client/domains'));
+        }
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $rows = Database::fetchAll("SELECT * FROM domains WHERE client_id = ? AND id IN ({$placeholders})", array_merge([$cid], $ids));
+        $done = 0;
+
+        foreach ($rows as $dom) {
+            if ($act === 'lock' || $act === 'unlock') {
+                $lk = $act === 'lock';
+                ModuleLoader::runRegistrarAction($dom, 'SaveRegistrarLock', ['lock' => $lk]);
+                Database::execute('UPDATE domains SET registrar_lock = :lk WHERE id = :id', ['lk' => $lk ? 1 : 0, 'id' => (int) $dom['id']]);
+                $done++;
+            } elseif ($act === 'autorenew_on' || $act === 'autorenew_off') {
+                Database::execute('UPDATE domains SET do_not_renew = :dnr WHERE id = :id', ['dnr' => $act === 'autorenew_off' ? 1 : 0, 'id' => (int) $dom['id']]);
+                $done++;
+            } elseif ($act === 'nameservers') {
+                $ns1 = trim((string) ($_POST['ns1'] ?? ''));
+                $ns2 = trim((string) ($_POST['ns2'] ?? ''));
+                if ($ns1 !== '' && $ns2 !== '') {
+                    ModuleLoader::runRegistrarAction($dom, 'SaveNameservers', ['ns1' => $ns1, 'ns2' => $ns2, 'ns3' => '', 'ns4' => '']);
+                    Database::execute('UPDATE domains SET ns1 = :n1, ns2 = :n2 WHERE id = :id', ['n1' => $ns1, 'n2' => $ns2, 'id' => (int) $dom['id']]);
+                    $done++;
+                }
+            }
+        }
+        flash($done > 0 ? 'success' : 'error', $done > 0 ? "Updated {$done} domain(s) successfully." : 'No domains were updated (check nameserver inputs).');
+        redirect(app_url('client/domains'));
     }
 
     public function showDomain(array $params): void
@@ -497,13 +536,88 @@ final class ClientPortalController
             $activeGateways = [['module_name' => 'banktransfer']];
         }
         Theme::client('invoice_view', [
-            'pageTitle'   => 'Invoice #' . ($invoice['invoice_num'] ?: $id),
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'invoice'     => $invoice,
-            'items'       => $items,
-            'gateways'    => $activeGateways,
-            'success'     => flash('success'),
+            'pageTitle'    => 'Invoice #' . ($invoice['invoice_num'] ?: $id),
+            'companyName'  => Settings::get('company_name', 'Booston Billing'),
+            'invoice'      => $invoice,
+            'items'        => $items,
+            'gateways'     => $activeGateways,
+            'clientCredit' => (float) ($c['credit'] ?? 0),
+            'success'      => flash('success'),
+            'error'        => flash('error'),
         ]);
+    }
+
+    public function applyCredit(array $params): void
+    {
+        $c = Auth::requireClient();
+        $id = (int) ($params['id'] ?? 0);
+        $reqAmt = (float) ($_POST['credit_amount'] ?? 0);
+
+        $becamePaid = false;
+        $appliedAmt = 0.0;
+        $errMsg = null;
+
+        Database::transaction(static function () use ($c, $id, $reqAmt, &$becamePaid, &$appliedAmt, &$errMsg): void {
+            $cl = Database::fetchOne('SELECT id, credit FROM clients WHERE id = :id FOR UPDATE', ['id' => (int) $c['id']]);
+            $inv = Database::fetchOne('SELECT * FROM invoices WHERE id = :id AND client_id = :cid FOR UPDATE', ['id' => $id, 'cid' => (int) $c['id']]);
+            if (!$cl || !$inv) {
+                $errMsg = 'Invoice not found.';
+                return;
+            }
+            if (!in_array($inv['status'], ['Unpaid', 'Overdue'], true)) {
+                $errMsg = 'Credit can only be applied to unpaid invoices.';
+                return;
+            }
+            $avail = (float) $cl['credit'];
+            $due   = (float) $inv['total'];
+            if ($avail <= 0 || $due <= 0) {
+                $errMsg = 'No available credit or zero balance due.';
+                return;
+            }
+            $appliedAmt = $reqAmt > 0 ? min($avail, $due, round($reqAmt, 2)) : min($avail, $due);
+            if ($appliedAmt <= 0) {
+                $errMsg = 'Invalid credit amount.';
+                return;
+            }
+            $newTotal = max(0.0, round($due - $appliedAmt, 2));
+            $becamePaid = $newTotal <= 0;
+
+            Database::execute('UPDATE clients SET credit = ROUND(credit - :a, 2) WHERE id = :id', ['a' => $appliedAmt, 'id' => (int) $c['id']]);
+            Database::execute(
+                'UPDATE invoices SET credit = ROUND(credit + :a, 2), total = :t' . ($becamePaid ? ', status = "Paid", date_paid = NOW(), payment_method = "credit"' : '') . ' WHERE id = :id',
+                ['a' => $appliedAmt, 't' => $newTotal, 'id' => $id]
+            );
+            Database::execute(
+                'INSERT INTO transactions (client_id, invoice_id, gateway, trans_id, description, amount_in, fees, date)
+                 VALUES (:cid, :iid, "credit", :tid, :d, :amt, 0, NOW())',
+                [
+                    'cid' => (int) $c['id'],
+                    'iid' => $id,
+                    'tid' => 'CRD-' . $id . '-' . time(),
+                    'd'   => 'Credit Applied to Invoice #' . ($inv['invoice_num'] ?: $id),
+                    'amt' => $appliedAmt,
+                ]
+            );
+        });
+
+        if ($errMsg !== null) {
+            flash('error', $errMsg);
+            redirect(app_url("client/invoices/{$id}"));
+        }
+        if ($becamePaid) {
+            ProvisioningService::provisionPaidInvoice($id);
+            $inv = Database::fetchOne('SELECT invoice_num FROM invoices WHERE id = :id LIMIT 1', ['id' => $id]);
+            MailerService::sendTemplate('Invoice Payment Confirmation', (int) $c['id'], [
+                'invoice_num' => (string) ($inv['invoice_num'] ?? ('INV-' . $id)),
+                'amount'      => format_currency($appliedAmt),
+                'gateway'     => 'Account Credit',
+                'trans_id'    => 'CRD-' . $id,
+            ]);
+            flash('success', 'Account credit applied — invoice is now Paid!');
+        } else {
+            flash('success', format_currency($appliedAmt) . ' account credit applied to this invoice.');
+        }
+        redirect(app_url("client/invoices/{$id}"));
     }
 
     public function printInvoice(array $params): void
@@ -842,14 +956,16 @@ final class ClientPortalController
         }
 
         $tid = generate_ticket_tid();
-        $ticketId = Database::transaction(static function () use ($tid, $deptId, $c, $subject, $priority, $message): int {
+        $attBlock = $this->handleTicketAttachments();
+        $fullMsg = $message . $attBlock;
+        $ticketId = Database::transaction(static function () use ($tid, $deptId, $c, $subject, $priority, $fullMsg): int {
             Database::execute(
                 'INSERT INTO tickets (tid, department_id, client_id, name, email, subject, priority, status, last_reply_at)
                  VALUES (:tid, :did, :cid, :name, :email, :sub, :pri, "Open", NOW())',
                 ['tid' => $tid, 'did' => $deptId, 'cid' => (int) $c['id'], 'name' => $c['first_name'] . ' ' . $c['last_name'], 'email' => $c['email'], 'sub' => $subject, 'pri' => $priority]
             );
             $id = (int) Database::lastInsertId();
-            Database::execute('INSERT INTO ticket_replies (ticket_id, client_id, message) VALUES (:tid, :cid, :msg)', ['tid' => $id, 'cid' => (int) $c['id'], 'msg' => $message]);
+            Database::execute('INSERT INTO ticket_replies (ticket_id, client_id, message) VALUES (:tid, :cid, :msg)', ['tid' => $id, 'cid' => (int) $c['id'], 'msg' => $fullMsg]);
             return $id;
         });
 
@@ -889,13 +1005,48 @@ final class ClientPortalController
             redirect(app_url('client/tickets'));
         }
         $msg = trim((string) ($_POST['message'] ?? ''));
-        if ($msg !== '') {
-            Database::execute('INSERT INTO ticket_replies (ticket_id, client_id, message) VALUES (:tid, :cid, :msg)', ['tid' => $id, 'cid' => (int) $c['id'], 'msg' => $msg]);
+        $attBlock = $this->handleTicketAttachments();
+        if ($msg !== '' || $attBlock !== '') {
+            $fullMsg = ($msg !== '' ? $msg : 'Attached file(s)') . $attBlock;
+            Database::execute('INSERT INTO ticket_replies (ticket_id, client_id, message) VALUES (:tid, :cid, :msg)', ['tid' => $id, 'cid' => (int) $c['id'], 'msg' => $fullMsg]);
             Database::execute('UPDATE tickets SET status = "Customer-Reply", last_reply_at = NOW() WHERE id = :id', ['id' => $id]);
             Cache::forget('admin:dashboard:stats');
             flash('success', 'Reply sent.');
         }
         redirect(app_url("client/tickets/{$id}"));
+    }
+
+    private function handleTicketAttachments(): string
+    {
+        if (empty($_FILES['attachments']) || !is_array($_FILES['attachments']['name'] ?? null)) {
+            return '';
+        }
+        $allowed = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf', 'txt', 'log', 'zip'];
+        $dir = base_path('public/uploads/tickets');
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0755, true);
+        }
+        $out = '';
+        $count = min(3, count($_FILES['attachments']['name']));
+        for ($i = 0; $i < $count; $i++) {
+            $err  = (int) ($_FILES['attachments']['error'][$i] ?? UPLOAD_ERR_NO_FILE);
+            $size = (int) ($_FILES['attachments']['size'][$i] ?? 0);
+            $tmp  = (string) ($_FILES['attachments']['tmp_name'][$i] ?? '');
+            $orig = basename((string) ($_FILES['attachments']['name'][$i] ?? ''));
+            if ($err !== UPLOAD_ERR_OK || $size <= 0 || $size > 5 * 1024 * 1024 || !is_uploaded_file($tmp)) {
+                continue;
+            }
+            $ext = strtolower(pathinfo($orig, PATHINFO_EXTENSION));
+            if (!in_array($ext, $allowed, true)) {
+                continue;
+            }
+            $safeName = date('YmdHis') . '_' . bin2hex(random_bytes(6)) . '.' . $ext;
+            if (@move_uploaded_file($tmp, $dir . DIRECTORY_SEPARATOR . $safeName)) {
+                $cleanOrig = str_replace(['[', ']', '|'], '_', $orig);
+                $out .= "\n[Attachment: {$cleanOrig}|uploads/tickets/{$safeName}]";
+            }
+        }
+        return $out;
     }
 
     public function profile(): void

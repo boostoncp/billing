@@ -98,7 +98,15 @@ $id = (int) $ticket['id'];
       <strong><?= e($r['admin_user'] ? ('Staff: ' . $r['admin_user']) : ($r['client_first'] . ' ' . $r['client_last'])) ?></strong>
       <span class="text-secondary"><?= e($r['created_at']) ?></span>
     </div>
-    <div class="card-body small"><?= nl2br(e($r['message'])) ?></div>
+    <div class="card-body small">
+      <?php
+        $safeMsg = nl2br(e($r['message']));
+        $safeMsg = preg_replace_callback('/\[Attachment:\s*([^|\]]+)\|(uploads\/tickets\/[a-zA-Z0-9_.-]+)\]/', static function (array $m): string {
+            return '<a href="' . e(app_url($m[2])) . '" target="_blank" rel="noopener" class="badge text-bg-light border text-decoration-none me-1"><i class="bi bi-paperclip me-1"></i>' . $m[1] . '</a>';
+        }, $safeMsg);
+        echo $safeMsg;
+      ?>
+    </div>
   </div>
 <?php endforeach; ?>
 <?php

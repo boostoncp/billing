@@ -145,7 +145,12 @@ $defaultUnit = round(convert_currency(12.99), 2);
             </label>
           <?php endif; ?>
 
-          <button type="submit" class="btn btn-primary mt-3" id="bb-dom-submit-btn">Place Domain Order &rarr;</button>
+          <div class="d-flex flex-wrap gap-2 mt-3">
+            <button type="submit" class="btn btn-primary" id="bb-dom-submit-btn">Place Domain Order &rarr;</button>
+            <button type="submit" formaction="<?= e(app_url('cart/add')) ?>" formnovalidate class="btn btn-outline-primary">
+              <i class="bi bi-cart-plus me-1"></i>Add to Cart
+            </button>
+          </div>
         </form>
       </div>
     </div>
