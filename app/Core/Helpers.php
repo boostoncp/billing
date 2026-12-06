@@ -44,10 +44,29 @@ if (!function_exists('admin_url')) {
 }
 
 if (!function_exists('brand_logo_url')) {
-    function brand_logo_url(): string
+    /**
+     * Resolves configured brand logo URL by visual background context:
+     * light/default, dark (dark navbar/dark mode), auth, auth_dark, invoice, invoice_dark, email.
+     */
+    function brand_logo_url(string $context = 'default'): string
     {
         try {
-            $raw = trim(\App\Core\Settings::get('logo_url', '') ?: \App\Core\Settings::get('header_logo_url', ''));
+            $keys = match ($context) {
+                'dark', 'navbar_dark' => ['logo_dark_url', 'header_logo_url', 'logo_url'],
+                'auth'                => ['auth_logo_url', 'logo_url', 'header_logo_url'],
+                'auth_dark'           => ['auth_logo_url', 'logo_dark_url', 'header_logo_url', 'logo_url'],
+                'invoice', 'email'    => ['invoice_logo_url', 'logo_url', 'header_logo_url'],
+                'invoice_dark'        => ['invoice_logo_url', 'logo_dark_url', 'logo_url', 'header_logo_url'],
+                default               => ['logo_url', 'header_logo_url'],
+            };
+            $raw = '';
+            foreach ($keys as $k) {
+                $val = trim(\App\Core\Settings::get($k, ''));
+                if ($val !== '') {
+                    $raw = $val;
+                    break;
+                }
+            }
         } catch (\Throwable) {
             return '';
         }

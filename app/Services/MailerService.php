@@ -531,11 +531,7 @@ final class MailerService
         }
         $safeCo = htmlspecialchars($company, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $safeSub = htmlspecialchars($subject, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $logoRaw = trim(Settings::get('logo_url', '') ?: Settings::get('header_logo_url', ''));
-        $logoUrl = '';
-        if ($logoRaw !== '') {
-            $logoUrl = preg_match('#^https?://#i', $logoRaw) ? $logoRaw : app_url(ltrim($logoRaw, '/'));
-        }
+        $logoUrl = brand_logo_url('email');
         $headerCustom = trim(Settings::get('mail_header_html', ''));
         $footerCustom = trim(Settings::get('mail_footer_html', ''));
         $sig = trim(Settings::get('mail_signature', ''));

@@ -42,7 +42,8 @@ if ($clientUser) {
     $annEnabled = \App\Core\Settings::get('header_announcement_enabled', '0') === '1';
     $annText    = trim(\App\Core\Settings::get('header_announcement_text', ''));
     $annUrl     = trim(\App\Core\Settings::get('header_announcement_url', ''));
-    $logoSrc    = brand_logo_url();
+    $logoLight   = brand_logo_url('light');
+    $logoDark    = brand_logo_url('dark');
     $headerStyle = \App\Core\Settings::get('header_style', 'classic');
     $isLightHdr  = $headerStyle === 'modern_light';
     $navStyleCss = match ($headerStyle) {
@@ -87,8 +88,17 @@ if ($clientUser) {
           </button>
         <?php endif; ?>
         <a class="navbar-brand d-flex align-items-center me-3 <?= $isLightHdr ? 'text-body' : 'text-white' ?> fw-bold" href="<?= e(app_url($clientUser ? 'client' : '')) ?>">
-          <?php if ($logoSrc !== ''): ?>
-            <img src="<?= e($logoSrc) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="32" style="width:auto;display:block;max-height:36px;">
+          <?php if ($isLightHdr): ?>
+            <?php if ($logoLight !== '' && $logoDark !== '' && $logoLight !== $logoDark): ?>
+              <img src="<?= e($logoLight) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="32" class="bb-logo-light" style="width:auto;max-height:36px;">
+              <img src="<?= e($logoDark) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="32" class="bb-logo-dark" style="width:auto;max-height:36px;">
+            <?php elseif ($logoLight !== '' || $logoDark !== ''): ?>
+              <img src="<?= e($logoLight !== '' ? $logoLight : $logoDark) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="32" style="width:auto;display:block;max-height:36px;">
+            <?php else: ?>
+              <span class="fs-5 tracking-tight"><?= e($companyName ?? 'Billing Portal') ?></span>
+            <?php endif; ?>
+          <?php elseif ($logoDark !== ''): ?>
+            <img src="<?= e($logoDark) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="32" style="width:auto;display:block;max-height:36px;">
           <?php else: ?>
             <span class="fs-5 tracking-tight"><?= e($companyName ?? 'Billing Portal') ?></span>
           <?php endif; ?>

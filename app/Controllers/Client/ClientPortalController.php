@@ -905,8 +905,7 @@ final class ClientPortalController
             redirect(app_url('client/quotes'));
         }
         $co = Settings::get('company_name', 'Booston Billing');
-        $logo = trim(Settings::get('logo_url', '') ?: Settings::get('header_logo_url', ''));
-        $logoUrl = $logo !== '' ? (preg_match('#^https?://#i', $logo) ? $logo : app_url(ltrim($logo, '/'))) : '';
+        $logoUrl = brand_logo_url('invoice');
         echo '<!doctype html><html><head><meta charset="utf-8"><title>Quote #' . (int) $q['id'] . '</title>'
             . '<style>body{font-family:Inter,Arial,sans-serif;color:#1e293b;margin:32px;background:#fff} .box{max-width:740px;margin:0 auto;border:1px solid #cbd5e1;border-radius:8px;padding:28px} @media print{.no-print{display:none!important} body{margin:0} .box{border:none}}</style>'
             . '</head><body><div class="box">'

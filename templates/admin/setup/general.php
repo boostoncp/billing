@@ -70,17 +70,56 @@ $activeTab = $activeTab ?? 'general';
               <div class="form-text">URL to your Booston Billing installation (no trailing slash).</div>
             </div>
             <div class="col-md-6">
-              <label class="form-label">Logo URL / Upload</label>
+              <label class="form-label">Primary / Light-BG Logo</label>
               <div class="input-group mb-1">
-                <input type="text" name="logo_url" class="form-control" value="<?= e($v('logo_url')) ?>" placeholder="https://example.com/logo.png">
+                <input type="text" name="logo_url" class="form-control" value="<?= e($v('logo_url')) ?>" placeholder="https://example.com/logo-dark-text.png">
                 <?php if ($v('logo_url') !== ''):
                   $previewLogo = preg_match('#^https?://#i', $v('logo_url')) ? $v('logo_url') : app_url(ltrim($v('logo_url'), '/'));
                 ?>
-                  <span class="input-group-text p-1 bg-white"><img src="<?= e($previewLogo) ?>" alt="Logo" style="max-height:24px;width:auto;"></span>
+                  <span class="input-group-text p-1 bg-white"><img src="<?= e($previewLogo) ?>" alt="Light Logo" style="max-height:24px;width:auto;"></span>
                 <?php endif; ?>
               </div>
               <input type="file" name="logo_file" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="form-control form-control-sm">
-              <div class="form-text">Used on Frontend, Client Portal, Invoices &amp; Emails. If blank, Company Name is displayed.</div>
+              <div class="form-text">Used on white/light backgrounds (Modern Light header, Light Mode &amp; fallback).</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Navbar / Dark-BG Logo</label>
+              <div class="input-group mb-1">
+                <input type="text" name="logo_dark_url" class="form-control" value="<?= e($v('logo_dark_url')) ?>" placeholder="https://example.com/logo-white-text.png">
+                <?php if ($v('logo_dark_url') !== ''):
+                  $previewDarkLogo = preg_match('#^https?://#i', $v('logo_dark_url')) ? $v('logo_dark_url') : app_url(ltrim($v('logo_dark_url'), '/'));
+                ?>
+                  <span class="input-group-text p-1" style="background:#0f2c59;"><img src="<?= e($previewDarkLogo) ?>" alt="Dark Logo" style="max-height:24px;width:auto;"></span>
+                <?php endif; ?>
+              </div>
+              <input type="file" name="logo_dark_file" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="form-control form-control-sm">
+              <div class="form-text">Used on Dark Blue Client Navbar &amp; Dark Mode pages (white logos go here). Falls back to Primary if blank.</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Client Login &amp; Auth Logo <span class="text-secondary fw-normal small">(Optional)</span></label>
+              <div class="input-group mb-1">
+                <input type="text" name="auth_logo_url" class="form-control" value="<?= e($v('auth_logo_url')) ?>" placeholder="Blank = auto switch Light / Dark logo">
+                <?php if ($v('auth_logo_url') !== ''):
+                  $previewAuthLogo = preg_match('#^https?://#i', $v('auth_logo_url')) ? $v('auth_logo_url') : app_url(ltrim($v('auth_logo_url'), '/'));
+                ?>
+                  <span class="input-group-text p-1 bg-white"><img src="<?= e($previewAuthLogo) ?>" alt="Auth Logo" style="max-height:24px;width:auto;"></span>
+                <?php endif; ?>
+              </div>
+              <input type="file" name="auth_logo_file" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="form-control form-control-sm">
+              <div class="form-text">Shown above Client Login, Register, Forgot Password &amp; 2FA cards. If blank, auto-picks Light/Dark logo.</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Invoice &amp; Email Logo <span class="text-secondary fw-normal small">(Optional)</span></label>
+              <div class="input-group mb-1">
+                <input type="text" name="invoice_logo_url" class="form-control" value="<?= e($v('invoice_logo_url')) ?>" placeholder="Blank = uses Primary Light-BG logo">
+                <?php if ($v('invoice_logo_url') !== ''):
+                  $previewInvLogo = preg_match('#^https?://#i', $v('invoice_logo_url')) ? $v('invoice_logo_url') : app_url(ltrim($v('invoice_logo_url'), '/'));
+                ?>
+                  <span class="input-group-text p-1 bg-white"><img src="<?= e($previewInvLogo) ?>" alt="Invoice Logo" style="max-height:24px;width:auto;"></span>
+                <?php endif; ?>
+              </div>
+              <input type="file" name="invoice_logo_file" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="form-control form-control-sm">
+              <div class="form-text">Used on Printable Invoices (white paper), Admin Invoice View &amp; outgoing Emails.</div>
             </div>
             <div class="col-md-6">
               <label class="form-label">Favicon URL / Upload</label>

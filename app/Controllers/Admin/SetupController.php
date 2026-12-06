@@ -108,7 +108,7 @@ final class SetupController
         Auth::requireAdmin();
         $textKeys = [
             // General
-            'company_name', 'system_email', 'domain', 'logo_url', 'favicon_url', 'system_url', 'pay_to_text',
+            'company_name', 'system_email', 'domain', 'logo_url', 'logo_dark_url', 'auth_logo_url', 'invoice_logo_url', 'favicon_url', 'system_url', 'pay_to_text',
             'frontend_theme', 'client_theme', 'default_theme', 'header_style', 'records_per_page',
             'maintenance_message', 'maintenance_redirect_url',
             // Localisation
@@ -144,34 +144,11 @@ final class SetupController
             }
         }
 
-        if (!empty($_FILES['logo_file']['tmp_name']) && (int) ($_FILES['logo_file']['error'] ?? 4) === UPLOAD_ERR_OK) {
-            $origName = (string) ($_FILES['logo_file']['name'] ?? '');
-            $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
-            if (in_array($ext, ['png', 'jpg', 'jpeg', 'webp', 'svg'], true) && (int) ($_FILES['logo_file']['size'] ?? 0) <= 2 * 1024 * 1024) {
-                $upDir = base_path('public/uploads');
-                if (!is_dir($upDir)) {
-                    @mkdir($upDir, 0755, true);
-                }
-                $destName = 'company-logo.' . $ext;
-                if (@move_uploaded_file($_FILES['logo_file']['tmp_name'], $upDir . DIRECTORY_SEPARATOR . $destName)) {
-                    Settings::set('logo_url', '/public/uploads/' . $destName . '?v=' . time());
-                }
-            }
-        }
-        if (!empty($_FILES['favicon_file']['tmp_name']) && (int) ($_FILES['favicon_file']['error'] ?? 4) === UPLOAD_ERR_OK) {
-            $origName = (string) ($_FILES['favicon_file']['name'] ?? '');
-            $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
-            if (in_array($ext, ['png', 'ico', 'webp', 'svg'], true) && (int) ($_FILES['favicon_file']['size'] ?? 0) <= 1024 * 1024) {
-                $upDir = base_path('public/uploads');
-                if (!is_dir($upDir)) {
-                    @mkdir($upDir, 0755, true);
-                }
-                $destName = 'company-favicon.' . $ext;
-                if (@move_uploaded_file($_FILES['favicon_file']['tmp_name'], $upDir . DIRECTORY_SEPARATOR . $destName)) {
-                    Settings::set('favicon_url', '/public/uploads/' . $destName . '?v=' . time());
-                }
-            }
-        }
+        $this->handleLogoUpload('logo_file', 'logo_url', 'company-logo');
+        $this->handleLogoUpload('logo_dark_file', 'logo_dark_url', 'company-logo-dark');
+        $this->handleLogoUpload('auth_logo_file', 'auth_logo_url', 'client-auth-logo');
+        $this->handleLogoUpload('invoice_logo_file', 'invoice_logo_url', 'invoice-logo');
+        $this->handleLogoUpload('favicon_file', 'favicon_url', 'company-favicon', 1024 * 1024, ['png', 'ico', 'webp', 'svg']);
 
         $boolKeys = [
             'maintenance_mode',
@@ -213,6 +190,25 @@ final class SetupController
         $activeTab = preg_replace('/[^a-z]/', '', (string) ($_POST['_active_tab'] ?? 'general')) ?: 'general';
         flash('success', 'General settings saved successfully.');
         redirect(admin_url('setup/general?tab=' . $activeTab));
+    }
+
+    private function handleLogoUpload(string $fileKey, string $settingKey, string $destPrefix, int $maxBytes = 2097152, array $allowedExts = ['png', 'jpg', 'jpeg', 'webp', 'svg']): void
+    {
+        if (empty($_FILES[$fileKey]['tmp_name']) || (int) ($_FILES[$fileKey]['error'] ?? 4) !== UPLOAD_ERR_OK) {
+            return;
+        }
+        $ext = strtolower(pathinfo((string) ($_FILES[$fileKey]['name'] ?? ''), PATHINFO_EXTENSION));
+        if (!in_array($ext, $allowedExts, true) || (int) ($_FILES[$fileKey]['size'] ?? 0) > $maxBytes) {
+            return;
+        }
+        $upDir = base_path('public/uploads');
+        if (!is_dir($upDir)) {
+            @mkdir($upDir, 0755, true);
+        }
+        $destName = $destPrefix . '.' . $ext;
+        if (@move_uploaded_file($_FILES[$fileKey]['tmp_name'], $upDir . DIRECTORY_SEPARATOR . $destName)) {
+            Settings::set($settingKey, '/public/uploads/' . $destName . '?v=' . time());
+        }
     }
 
     public function menus(): void
