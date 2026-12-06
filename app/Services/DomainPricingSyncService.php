@@ -238,6 +238,7 @@ final class DomainPricingSyncService
                 }
             }
             foreach ($existingMap as $bare => $r) {
+                $bare = (string) $bare;
                 if (isset($targets[$bare])) continue;
                 $regSlug = strtolower(trim((string) ($r['registrar'] ?? '')));
                 if (isset($feeds[$regSlug])) {
@@ -253,19 +254,20 @@ final class DomainPricingSyncService
                     }
                 }
                 foreach (array_keys($existingMap) as $bare) {
-                    $targets[$bare] = $provider;
+                    $targets[(string) $bare] = $provider;
                 }
             } elseif ($scope === 'all') {
                 foreach (self::POPULAR_TLDS as $bare) {
                     $targets[$bare] = $provider;
                 }
                 foreach (array_keys($existingMap) as $bare) {
-                    $targets[$bare] = $provider;
+                    $targets[(string) $bare] = $provider;
                 }
                 $ascii = [];
                 $idn   = [];
                 foreach (array_keys($catalog) as $bare) {
-                    if (isset($targets[$bare])) continue;
+                    $bare = (string) $bare;
+                    if ($bare === '' || isset($targets[$bare])) continue;
                     if (str_starts_with($bare, 'xn--')) {
                         $idn[] = $bare;
                     } else {
@@ -275,11 +277,14 @@ final class DomainPricingSyncService
                 sort($ascii, SORT_STRING);
                 sort($idn, SORT_STRING);
                 foreach (array_merge($ascii, $idn) as $bare) {
-                    $targets[$bare] = $provider;
+                    $targets[(string) $bare] = $provider;
                 }
             } else {
-                foreach (array_unique(array_merge(self::POPULAR_TLDS, array_keys($existingMap))) as $bare) {
-                    $targets[$bare] = $provider;
+                foreach (array_merge(self::POPULAR_TLDS, array_keys($existingMap)) as $bare) {
+                    $bare = (string) $bare;
+                    if ($bare !== '') {
+                        $targets[$bare] = $provider;
+                    }
                 }
             }
         }
@@ -290,6 +295,7 @@ final class DomainPricingSyncService
         $lockedSkipped = 0;
 
         foreach ($targets as $bare => $srcProv) {
+            $bare = (string) $bare;
             if (!isset($feeds[$srcProv][$bare])) {
                 continue;
             }
@@ -364,6 +370,7 @@ final class DomainPricingSyncService
                 // Normalize any legacy sort_order=0 rows not rewritten above so popular TLDs (1..30) always rank first
                 $normStmt = null;
                 foreach ($existingMap as $bare => $r) {
+                    $bare = (string) $bare;
                     if (isset($writeRows[$bare]) || (int) ($r['sort_order'] ?? 0) !== 0) {
                         continue;
                     }

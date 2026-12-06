@@ -239,11 +239,19 @@ final class SecurityCatalogController
                 \App\Services\DomainPricingSyncService::saveConfig($newCfg);
 
                 if ($act === 'sync_preview') {
-                    $res = \App\Services\DomainPricingSyncService::previewOrApply($newCfg, false);
-                    json_response($res);
+                    try {
+                        $res = \App\Services\DomainPricingSyncService::previewOrApply($newCfg, false);
+                        json_response($res);
+                    } catch (\Throwable $e) {
+                        json_response(['ok' => false, 'message' => 'Preview error: ' . $e->getMessage(), 'diffs' => []]);
+                    }
                 }
                 if ($act === 'sync_now') {
-                    $res = \App\Services\DomainPricingSyncService::previewOrApply($newCfg, true);
+                    try {
+                        $res = \App\Services\DomainPricingSyncService::previewOrApply($newCfg, true);
+                    } catch (\Throwable $e) {
+                        $res = ['ok' => false, 'message' => 'Sync error: ' . $e->getMessage()];
+                    }
                     if (!empty($res['ok'])) {
                         $msg = "Synced {$res['updated']} TLD price(s) automatically!";
                         if (!empty($res['locked_skipped'])) $msg .= " ({$res['locked_skipped']} locked skipped)";
