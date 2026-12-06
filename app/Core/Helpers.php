@@ -541,3 +541,30 @@ if (!function_exists('render_ga_snippet')) {
             . "<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','{$safeId}');</script>";
     }
 }
+
+if (!function_exists('gateway_display_name')) {
+    function gateway_display_name(string $slug): string
+    {
+        $k = strtolower(trim($slug));
+        $map = [
+            'bkash'            => 'bKash',
+            'bkashcheckouturl' => 'bKash Checkout',
+            'nagad'            => 'Nagad',
+            'rocket'           => 'DBBL Rocket',
+            'sslcommerz'       => 'SSLCommerz',
+            'uddoktapay'       => 'UddoktaPay',
+            'stripe'           => 'Credit / Debit Card (Stripe)',
+            'paypal'           => 'PayPal',
+            'paypalcheckout'   => 'PayPal Express',
+            'banktransfer'     => 'Bank Transfer',
+            'blockonomics'     => 'Bitcoin (BTC)',
+            'coinbasecommerce' => 'Crypto (Coinbase)',
+            'payeer'           => 'Payeer',
+            'credit'           => 'Account Credit',
+        ];
+        if (isset($map[$k])) {
+            return $map[$k];
+        }
+        return ucwords(str_replace(['_', '-'], ' ', $slug));
+    }
+}

@@ -22,11 +22,37 @@ final class ClientPortalController
         }
         $groups = Database::fetchAll('SELECT * FROM product_groups WHERE hidden = 0 ORDER BY sort_order ASC, id ASC LIMIT 6');
         $announcements = Database::fetchAll('SELECT * FROM announcements WHERE published = 1 ORDER BY id DESC LIMIT 3');
+        $tlds = Database::fetchAll('SELECT * FROM domain_pricing ORDER BY sort_order ASC, id ASC LIMIT 8');
+        $cur = active_currency();
+        $curId = (int) ($cur['id'] ?? 1);
+        $rawProducts = Database::fetchAll(
+            'SELECT p.*, pp.monthly, pp.annually, pp_c.monthly AS c_monthly, pp_c.annually AS c_annually
+             FROM products p
+             LEFT JOIN product_pricing pp ON pp.product_id = p.id AND pp.currency_id = 1
+             LEFT JOIN product_pricing pp_c ON pp_c.product_id = p.id AND pp_c.currency_id = :cur
+             WHERE p.hidden = 0
+             ORDER BY p.sort_order ASC, p.id ASC LIMIT 12',
+            ['cur' => $curId]
+        );
+        $featuredProducts = [];
+        foreach ($rawProducts as $rp) {
+            $mc = json_decode((string) ($rp['module_config'] ?? '{}'), true) ?: [];
+            if (!empty($mc['retired'])) continue;
+            $rp['featured'] = !empty($mc['featured']) ? 1 : 0;
+            $rp['tagline'] = (string) ($mc['tagline'] ?? '');
+            $rp['short_description'] = (string) ($mc['short_description'] ?? '');
+            $featuredProducts[] = $rp;
+        }
+        usort($featuredProducts, static fn($a, $b) => ($b['featured'] <=> $a['featured']) ?: ((int) $a['id'] <=> (int) $b['id']));
+        $featuredProducts = array_slice($featuredProducts, 0, 3);
+
         Theme::frontend('home', [
-            'pageTitle'     => 'Welcome',
-            'companyName'   => Settings::get('company_name', 'Booston Billing'),
-            'groups'        => $groups,
-            'announcements' => $announcements,
+            'pageTitle'        => 'Welcome',
+            'companyName'      => Settings::get('company_name', 'Booston Billing'),
+            'groups'           => $groups,
+            'featuredProducts' => $featuredProducts,
+            'tlds'             => $tlds,
+            'announcements'    => $announcements,
         ]);
     }
 

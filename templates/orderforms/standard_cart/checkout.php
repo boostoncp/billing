@@ -37,6 +37,7 @@ if ($isVpsOrNoDom) {
 </div>
 
 <?php if (!empty($error)): ?><div class="alert alert-danger py-2 small"><?= e($error) ?></div><?php endif; ?>
+<?php $orderStep = 2; require base_path('templates/orderforms/standard_cart/_stepper.php'); ?>
 <?php if (!empty($outOfStock)): ?>
   <div class="alert alert-danger py-2 small"><i class="bi bi-exclamation-octagon me-1"></i> This product is currently out of stock and cannot be ordered.</div>
 <?php endif; ?>
@@ -187,7 +188,7 @@ if ($isVpsOrNoDom) {
             <label class="form-label small fw-medium">Payment Method</label>
             <select name="payment_method" class="form-select form-select-sm">
               <?php foreach (($gateways ?? ['banktransfer']) as $gw): ?>
-                <option value="<?= e($gw) ?>"><?= e(ucfirst($gw)) ?></option>
+                <option value="<?= e($gw) ?>"><?= e(gateway_display_name((string) $gw)) ?></option>
               <?php endforeach; ?>
             </select>
           </div>
@@ -297,12 +298,8 @@ if ($isVpsOrNoDom) {
 
       <?php if (empty($client)): ?>
         <div class="card">
-          <div class="card-header d-flex justify-content-between"><h3 class="card-title mb-0">Account Details</h3><a href="<?= e(app_url('login')) ?>" class="small">Already registered? Login</a></div>
-          <div class="card-body row g-3">
-            <div class="col-md-6"><label class="form-label small fw-medium">First Name *</label><input type="text" name="first_name" class="form-control form-control-sm" required></div>
-            <div class="col-md-6"><label class="form-label small fw-medium">Last Name</label><input type="text" name="last_name" class="form-control form-control-sm"></div>
-            <div class="col-md-6"><label class="form-label small fw-medium">Email Address *</label><input type="email" name="email" class="form-control form-control-sm" required></div>
-            <div class="col-md-6"><label class="form-label small fw-medium">Password (8+ chars) *</label><input type="password" name="password" class="form-control form-control-sm" minlength="8" required></div>
+          <div class="card-body">
+            <?php require base_path('templates/orderforms/standard_cart/_customer_auth.php'); ?>
           </div>
         </div>
       <?php endif; ?>

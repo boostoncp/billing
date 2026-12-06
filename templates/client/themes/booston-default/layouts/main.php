@@ -130,14 +130,12 @@ if ($showSidebar) {
           <?php endforeach; ?>
         </ul>
 
-        <ul class="navbar-nav flex-row flex-wrap align-items-center justify-content-start justify-content-lg-end gap-2 mt-2 mt-lg-0 pt-2 pt-lg-0 bb-nav-utility">
+        <ul class="navbar-nav flex-row flex-wrap flex-lg-nowrap align-items-center justify-content-start justify-content-lg-end gap-2 mt-2 mt-lg-0 pt-2 pt-lg-0 bb-nav-utility text-nowrap">
           <?php $navCartCnt = is_array($_SESSION['_bb_cart'] ?? null) ? count($_SESSION['_bb_cart']) : 0; ?>
           <li class="nav-item">
             <a class="nav-link position-relative px-2" href="<?= e(app_url('cart/view')) ?>" title="View Shopping Cart">
               <i class="bi bi-cart3"></i>
-              <?php if ($navCartCnt > 0): ?>
-                <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style="font-size:10px;"><?= $navCartCnt ?></span>
-              <?php endif; ?>
+              <span id="bb-nav-cart-badge" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger <?= $navCartCnt > 0 ? '' : 'd-none' ?>" style="font-size:10px;"><?= $navCartCnt ?></span>
             </a>
           </li>
           <?php $allCur = all_currencies(); $actCur = active_currency(); if (count($allCur) > 1): ?>
@@ -181,8 +179,8 @@ if ($showSidebar) {
               </ul>
             </li>
           <?php else: ?>
-            <li class="nav-item"><a class="nav-link" href="<?= e(app_url('login')) ?>">Login</a></li>
-            <li class="nav-item"><a class="btn btn-sm btn-light fw-semibold" style="color:#0f2c59;" href="<?= e(app_url('register')) ?>">Register</a></li>
+            <li class="nav-item"><a class="nav-link text-nowrap" href="<?= e(app_url('login')) ?>">Login</a></li>
+            <li class="nav-item"><a class="btn btn-sm btn-light fw-semibold text-nowrap" style="color:#0f2c59;" href="<?= e(app_url('register')) ?>">Register</a></li>
           <?php endif; ?>
         </ul>
       </div>

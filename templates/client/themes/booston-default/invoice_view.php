@@ -84,25 +84,11 @@ $iid = (int) $invoice['id'];
 
     <?php if (in_array($invoice['status'], ['Unpaid', 'Overdue'], true) && !empty($gateways)): ?>
       <div class="mt-3 pt-3 border-top">
-        <form method="post" action="<?= e(app_url("gateway/pay/{$iid}")) ?>">
+        <form method="post" action="<?= e(app_url("gateway/pay/{$iid}")) ?>" id="bb-inv-pay-form">
           <?= \App\Core\Csrf::field() ?>
           <label class="form-label small fw-semibold mb-2">Choose Payment Method</label>
           <div class="row g-2 mb-3">
             <?php
-              $gwNames = [
-                  'bkash'            => 'bKash',
-                  'nagad'            => 'Nagad',
-                  'rocket'           => 'DBBL Rocket',
-                  'sslcommerz'       => 'SSLCommerz',
-                  'uddoktapay'       => 'UddoktaPay',
-                  'stripe'           => 'Credit / Debit Card (Stripe)',
-                  'paypal'           => 'PayPal',
-                  'paypalcheckout'   => 'PayPal Express',
-                  'banktransfer'     => 'Bank Transfer',
-                  'blockonomics'     => 'Bitcoin (BTC)',
-                  'coinbasecommerce' => 'Crypto (Coinbase)',
-                  'payeer'           => 'Payeer',
-              ];
               $selectedGw = (string) ($invoice['payment_method'] ?? '');
               $firstGw = true;
               foreach ($gateways as $gw):
@@ -116,7 +102,7 @@ $iid = (int) $invoice['id'];
                 <label class="d-flex align-items-center justify-content-between gap-2 border rounded p-2 px-3 bg-body-tertiary" style="cursor:pointer;">
                   <span class="d-flex align-items-center gap-2">
                     <input type="radio" name="gateway" value="<?= e($g) ?>" class="form-check-input mt-0" <?= $isSel ? 'checked' : '' ?> required>
-                    <span class="fw-medium small"><?= e($gwNames[$g] ?? ucfirst($g)) ?></span>
+                    <span class="fw-medium small"><?= e(gateway_display_name($g)) ?></span>
                   </span>
                   <?php if (!empty($feeInfo['enabled']) && (float) ($feeInfo['fee'] ?? 0) > 0): ?>
                     <span class="badge text-bg-warning-subtle text-warning border border-warning-subtle" style="font-size:10px;">+<?= e(format_currency($feeInfo['fee'])) ?></span>
@@ -127,6 +113,9 @@ $iid = (int) $invoice['id'];
           </div>
           <button type="submit" class="btn btn-primary">Pay Now (<?= e(format_currency($invoice['total'])) ?>) &rarr;</button>
         </form>
+        <?php if (!empty($_GET['autopay']) && (float) $invoice['total'] > 0): ?>
+          <script>setTimeout(() => document.getElementById('bb-inv-pay-form')?.submit(), 250);</script>
+        <?php endif; ?>
       </div>
     <?php endif; ?>
   </div>

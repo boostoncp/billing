@@ -2,7 +2,7 @@
   <div class="card-body">
     <form id="bb-domain-check-form" class="row g-2 align-items-center">
       <div class="col-md-9">
-        <input type="text" id="bb-domain-input" class="form-control" value="<?= e($preDomain ?? '') ?>" placeholder="Search for your domain name (e.g. mybrand.com)...">
+        <input type="text" id="bb-domain-input" class="form-control" value="<?= e($preDomain ?? '') ?>" placeholder="Find your domain (e.g. mybrand.com)">
       </div>
       <div class="col-md-3">
         <button type="submit" class="btn btn-primary w-100"><i class="bi bi-search me-1"></i> Check Domain</button>

@@ -17,6 +17,7 @@ $curSuffix = (string) ($cur['suffix'] ?? ' USD');
 $taxRate   = (float) ($taxRule['rate'] ?? 0);
 $ns1Def = trim(\App\Core\Settings::get('default_ns1', 'ns1.boostonserver.com'));
 $ns2Def = trim(\App\Core\Settings::get('default_ns2', 'ns2.boostonserver.com'));
+$idProtUnit = round(convert_currency((float) \App\Core\Settings::get('domain_idprotect_price', '2.00')), 2);
 
 $tldPricingMap = [];
 foreach ($tlds as $tl) {
@@ -26,15 +27,21 @@ foreach ($tlds as $tl) {
         'ren' => round(convert_currency((float) ($tl['renew_price'] ?? 12.99)), 2),
     ];
 }
-$defaultUnit = round(convert_currency(12.99), 2);
+$defaultUnit = $tldPricingMap['.com'][$initMode === 'transfer' ? 'trn' : 'reg']
+    ?? ($tldPricingMap[array_key_first($tldPricingMap) ?? '.com'][$initMode === 'transfer' ? 'trn' : 'reg'] ?? round(convert_currency(12.99), 2));
 ?>
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <div>
     <h1 class="h4 fw-semibold mb-0">Domain Registration &amp; Transfer</h1>
-    <div class="small text-secondary">Search domain availability, explore extension suggestions, or verify registrar unlock status before transfer.</div>
+    <div class="small text-secondary">Search domain availability, add multiple extensions to cart, or verify registrar unlock status before transfer.</div>
   </div>
-  <a href="<?= e(app_url('cart')) ?>" class="btn btn-sm btn-outline-secondary">&larr; Back to Hosting Plans</a>
+  <div class="d-flex gap-2">
+    <a href="<?= e(app_url('cart/view')) ?>" class="btn btn-sm btn-outline-primary"><i class="bi bi-cart3 me-1"></i>View Cart (<span id="bb-dom-cart-cnt"><?= is_array($_SESSION['_bb_cart'] ?? null) ? count($_SESSION['_bb_cart']) : 0 ?></span>)</a>
+    <a href="<?= e(app_url('cart')) ?>" class="btn btn-sm btn-outline-secondary">&larr; Hosting Plans</a>
+  </div>
 </div>
+
+<?php $orderStep = 2; require base_path('templates/orderforms/standard_cart/_stepper.php'); ?>
 
 <?php if (!empty($error)): ?><div class="alert alert-danger py-2 small"><?= e($error) ?></div><?php endif; ?>
 
@@ -54,31 +61,34 @@ $defaultUnit = round(convert_currency(12.99), 2);
       </div>
       <div class="card-body">
         <form id="bb-dom-search-form" class="input-group">
-          <input type="text" id="bb-dom-search-in" class="form-control" value="<?= e($preDomain) ?>" placeholder="<?= $initMode === 'transfer' ? 'Enter domain to transfer (e.g. mybrand.com)' : 'Search domain name or keyword (e.g. mybrand or mybrand.com)' ?>">
+          <input type="text" id="bb-dom-search-in" class="form-control" value="<?= e($preDomain) ?>" placeholder="<?= $initMode === 'transfer' ? 'Enter domain to transfer (e.g. mybrand.com)' : 'Search domain or keyword (e.g. mybrand.com)' ?>">
           <button type="submit" id="bb-dom-search-btn" class="btn btn-primary px-4"><i class="bi bi-search me-1"></i> Check</button>
         </form>
 
         <div id="bb-dom-search-out" class="mt-3 d-none"></div>
         <div id="bb-dom-suggestions" class="mt-3 d-none">
-          <div class="small fw-semibold text-secondary mb-2">Suggested Extensions</div>
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <span class="small fw-semibold text-secondary">Suggested Extensions (Add Multiple or Select One)</span>
+            <a href="<?= e(app_url('cart/view')) ?>" id="bb-sug-view-cart" class="small text-decoration-none d-none">Go to Cart &rarr;</a>
+          </div>
           <div class="row g-2" id="bb-dom-sug-grid"></div>
         </div>
       </div>
     </div>
 
     <div class="card mb-3">
-      <div class="card-header"><h3 class="card-title mb-0">Complete Domain Order</h3></div>
+      <div class="card-header"><h3 class="card-title mb-0">Configure &amp; Complete Domain Order</h3></div>
       <div class="card-body">
         <form method="post" action="<?= e(app_url('cart/domains/checkout')) ?>" id="bb-dom-order-form">
           <?= \App\Core\Csrf::field() ?>
           <div class="row g-3">
             <div class="col-md-6">
-              <label class="form-label">Domain Name *</label>
-              <input type="text" name="domain" id="bb-dom-order-input" class="form-control" value="<?= e($preDomain) ?>" placeholder="example.com" required>
+              <label class="form-label small fw-medium">Domain Name *</label>
+              <input type="text" name="domain" id="bb-dom-order-input" class="form-control form-control-sm" value="<?= e($preDomain) ?>" placeholder="example.com" required>
             </div>
             <div class="col-md-3">
-              <label class="form-label">Order Type</label>
-              <select name="mode" id="bb-dom-mode" class="form-select">
+              <label class="form-label small fw-medium">Order Type</label>
+              <select name="mode" id="bb-dom-mode" class="form-select form-select-sm">
                 <?php if ($allowReg): ?>
                   <option value="register" <?= $initMode === 'register' ? 'selected' : '' ?>>Register New</option>
                 <?php endif; ?>
@@ -88,8 +98,8 @@ $defaultUnit = round(convert_currency(12.99), 2);
               </select>
             </div>
             <div class="col-md-3">
-              <label class="form-label">Period</label>
-              <select name="years" id="bb-dom-years" class="form-select">
+              <label class="form-label small fw-medium">Period</label>
+              <select name="years" id="bb-dom-years" class="form-select form-select-sm">
                 <?php for ($y = 1; $y <= 5; $y++): ?>
                   <option value="<?= $y ?>"><?= $y ?> Year<?= $y > 1 ? 's' : '' ?></option>
                 <?php endfor; ?>
@@ -108,35 +118,54 @@ $defaultUnit = round(convert_currency(12.99), 2);
               </div>
             </div>
 
-            <div class="col-md-6">
-              <label class="form-label">Nameserver 1</label>
-              <input type="text" name="ns1" class="form-control" value="<?= e($ns1Def) ?>">
+            <!-- Domain Addons -->
+            <div class="col-12">
+              <label class="form-label small fw-medium mb-1">Domain Addons (Optional)</label>
+              <div class="row g-2">
+                <div class="col-md-4">
+                  <label class="border rounded p-2 d-flex align-items-center gap-2 small h-100" style="cursor:pointer;">
+                    <input type="checkbox" name="dom_addon_dns" value="1" class="form-check-input mt-0">
+                    <span><strong>DNS Management</strong><span class="d-block text-success">Free!</span></span>
+                  </label>
+                </div>
+                <div class="col-md-4">
+                  <label class="border rounded p-2 d-flex align-items-center gap-2 small h-100" style="cursor:pointer;">
+                    <input type="checkbox" name="dom_addon_email" value="1" class="form-check-input mt-0">
+                    <span><strong>Email Forwarding</strong><span class="d-block text-success">Free!</span></span>
+                  </label>
+                </div>
+                <div class="col-md-4">
+                  <label class="border rounded p-2 d-flex align-items-center gap-2 small h-100" style="cursor:pointer;">
+                    <input type="checkbox" name="dom_addon_idprotect" id="bb-dom-idprot" value="1" class="form-check-input mt-0">
+                    <span><strong>ID Protection</strong><span class="d-block text-secondary">+<?= e(format_currency($idProtUnit, $curPrefix, $curSuffix)) ?>/yr</span></span>
+                  </label>
+                </div>
+              </div>
             </div>
-            <div class="col-md-6">
-              <label class="form-label">Nameserver 2</label>
-              <input type="text" name="ns2" class="form-control" value="<?= e($ns2Def) ?>">
+
+            <!-- Nameservers Toggle -->
+            <div class="col-12">
+              <label class="form-check small fw-medium mb-2">
+                <input type="checkbox" name="use_default_ns" id="bb-def-ns-chk" value="1" class="form-check-input" checked>
+                <span class="form-check-label">Use Default Nameservers (<?= e($ns1Def) ?>, <?= e($ns2Def) ?>)</span>
+              </label>
+              <div class="row g-2 d-none" id="bb-custom-ns-wrap">
+                <div class="col-md-6"><label class="form-label small">Nameserver 1</label><input type="text" name="ns1" class="form-control form-control-sm" value="<?= e($ns1Def) ?>"></div>
+                <div class="col-md-6"><label class="form-label small">Nameserver 2</label><input type="text" name="ns2" class="form-control form-control-sm" value="<?= e($ns2Def) ?>"></div>
+              </div>
             </div>
 
             <div class="col-md-6">
-              <label class="form-label">Payment Method</label>
-              <select name="payment_method" class="form-select">
+              <label class="form-label small fw-medium">Payment Method</label>
+              <select name="payment_method" class="form-select form-select-sm">
                 <?php foreach (($gateways ?? ['banktransfer']) as $gw): ?>
-                  <option value="<?= e($gw) ?>"><?= e(ucfirst($gw)) ?></option>
+                  <option value="<?= e($gw) ?>"><?= e(gateway_display_name((string) $gw)) ?></option>
                 <?php endforeach; ?>
               </select>
             </div>
           </div>
 
-          <?php if (empty($client)): ?>
-            <hr class="my-3">
-            <h4 class="h6 fw-semibold mb-2">Account Registration Details</h4>
-            <div class="row g-3">
-              <div class="col-md-6"><label class="form-label">First Name *</label><input type="text" name="first_name" class="form-control" required></div>
-              <div class="col-md-6"><label class="form-label">Last Name</label><input type="text" name="last_name" class="form-control"></div>
-              <div class="col-md-6"><label class="form-label">Email Address *</label><input type="email" name="email" class="form-control" required></div>
-              <div class="col-md-6"><label class="form-label">Password *</label><input type="password" name="password" class="form-control" minlength="<?= max(6, (int) \App\Core\Settings::get('password_min_length', '8')) ?>" required></div>
-            </div>
-          <?php endif; ?>
+          <?php require base_path('templates/orderforms/standard_cart/_customer_auth.php'); ?>
 
           <?php if (\App\Core\Settings::get('enable_tos', '0') === '1'): $tosUrl = trim(\App\Core\Settings::get('tos_url', '')); ?>
             <label class="form-check mt-3 small">
@@ -161,8 +190,9 @@ $defaultUnit = round(convert_currency(12.99), 2);
       <div class="card-header"><h3 class="card-title mb-0">Order Summary</h3></div>
       <div class="card-body small">
         <div class="d-flex justify-content-between mb-1"><span class="text-secondary">Domain:</span><span class="fw-semibold" id="bb-sum-dom">&mdash;</span></div>
-        <div class="d-flex justify-content-between mb-1"><span class="text-secondary">Action:</span><span id="bb-sum-mode">Register</span></div>
-        <div class="d-flex justify-content-between mb-2"><span class="text-secondary">Period:</span><span id="bb-sum-years">1 Year</span></div>
+        <div class="d-flex justify-content-between mb-1"><span class="text-secondary">Action:</span><span id="bb-sum-mode"><?= $initMode === 'transfer' ? 'Transfer' : 'Register' ?></span></div>
+        <div class="d-flex justify-content-between mb-1"><span class="text-secondary">Period:</span><span id="bb-sum-years">1 Year</span></div>
+        <div class="d-flex justify-content-between mb-2 d-none" id="bb-sum-idprot-row"><span class="text-secondary">ID Protection:</span><span id="bb-sum-idprot">$0.00</span></div>
         <hr class="my-2">
         <div class="d-flex justify-content-between mb-1"><span class="text-secondary">Subtotal:</span><span id="bb-sum-sub"><?= e(format_currency($defaultUnit, $curPrefix, $curSuffix)) ?></span></div>
         <?php if ($taxRate > 0): ?>
@@ -176,17 +206,20 @@ $defaultUnit = round(convert_currency(12.99), 2);
     </div>
 
     <div class="card">
-      <div class="card-header"><h3 class="card-title mb-0">TLD Pricing (<?= e($cur['code']) ?>)</h3></div>
-      <div class="table-responsive">
-        <table class="table table-sm align-middle mb-0 small">
-          <thead><tr><th>TLD</th><th>Register</th><th>Transfer</th><th>Renew</th></tr></thead>
+      <div class="card-header d-flex justify-content-between align-items-center gap-2">
+        <h3 class="card-title mb-0">TLD Pricing (<?= e($cur['code']) ?>)</h3>
+        <input type="text" id="bb-tld-filter" class="form-control form-control-sm" style="max-width:130px;" placeholder="Filter .com...">
+      </div>
+      <div class="table-responsive" style="max-height:420px;overflow-y:auto;">
+        <table class="table table-sm table-hover align-middle mb-0 small" id="bb-tld-table">
+          <thead class="sticky-top bg-body-tertiary"><tr><th>TLD</th><th class="text-nowrap">Register</th><th class="text-nowrap">Transfer</th><th class="text-nowrap">Renew</th></tr></thead>
           <tbody>
             <?php foreach ($tlds as $tl): ?>
-              <tr>
+              <tr data-tld="<?= e(strtolower($tl['tld'])) ?>">
                 <td class="fw-semibold"><?= e($tl['tld']) ?></td>
-                <td><?= e(format_price($tl['register_price'])) ?></td>
-                <td><?= e(format_price($tl['transfer_price'])) ?></td>
-                <td><?= e(format_price($tl['renew_price'])) ?></td>
+                <td class="text-nowrap"><?= e(format_price($tl['register_price'])) ?></td>
+                <td class="text-nowrap"><?= e(format_price($tl['transfer_price'])) ?></td>
+                <td class="text-nowrap"><?= e(format_price($tl['renew_price'])) ?></td>
               </tr>
             <?php endforeach; ?>
             <?php if (empty($tlds)): ?>
@@ -202,10 +235,12 @@ $defaultUnit = round(convert_currency(12.99), 2);
 <script>
 (() => {
   const pricingMap = <?= json_encode($tldPricingMap, JSON_UNESCAPED_SLASHES) ?>;
-  const defUnit = <?= json_encode($defaultUnit) ?>;
-  const taxRate = <?= json_encode($taxRate) ?>;
-  const curPre  = <?= json_encode($curPrefix) ?>;
-  const curSuf  = <?= json_encode($curSuffix) ?>;
+  const defUnit    = <?= json_encode($defaultUnit) ?>;
+  const idProtUnit = <?= json_encode($idProtUnit) ?>;
+  const taxRate    = <?= json_encode($taxRate) ?>;
+  const curPre     = <?= json_encode($curPrefix) ?>;
+  const curSuf     = json_encode($curSuffix) ?>;
+  const csrfToken  = document.querySelector('#bb-dom-order-form input[name="_csrf"]')?.value || '';
 
   const modeSel  = document.getElementById('bb-dom-mode');
   const yearsSel = document.getElementById('bb-dom-years');
@@ -214,11 +249,24 @@ $defaultUnit = round(convert_currency(12.99), 2);
   const eppWrap  = document.getElementById('bb-epp-wrap');
   const eppIn    = document.getElementById('bb-epp-input');
   const lockBdg  = document.getElementById('bb-transfer-lock-badge');
+  const idProtCk = document.getElementById('bb-dom-idprot');
+  const defNsCk  = document.getElementById('bb-def-ns-chk');
 
   function fmt(n) { return curPre + Number(n || 0).toFixed(2) + curSuf; }
   function esc(s) { return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
-  function setMode(m) {
+  defNsCk?.addEventListener('change', () => {
+    document.getElementById('bb-custom-ns-wrap')?.classList.toggle('d-none', defNsCk.checked);
+  });
+
+  document.getElementById('bb-tld-filter')?.addEventListener('input', function() {
+    const q = (this.value || '').trim().toLowerCase();
+    document.querySelectorAll('#bb-tld-table tbody tr[data-tld]').forEach(tr => {
+      tr.classList.toggle('d-none', q !== '' && !tr.dataset.tld.includes(q));
+    });
+  });
+
+  function setMode(m, recheck = false) {
     if (modeSel) modeSel.value = m;
     document.querySelectorAll('.bb-mode-tab').forEach(b => {
       const on = b.dataset.mode === m;
@@ -230,8 +278,11 @@ $defaultUnit = round(convert_currency(12.99), 2);
     if (eppIn) eppIn.required = isTrn;
     if (searchIn) searchIn.placeholder = isTrn
       ? 'Enter domain to transfer (e.g. mybrand.com)'
-      : 'Search domain name or keyword (e.g. mybrand or mybrand.com)';
+      : 'Search domain or keyword (e.g. mybrand.com)';
     updateSummary();
+    if (recheck && searchIn?.value.trim() && !searchIn.value.startsWith('yourdomain.')) {
+      runCheck();
+    }
   }
 
   function updateSummary() {
@@ -245,23 +296,62 @@ $defaultUnit = round(convert_currency(12.99), 2);
         unit = mode === 'transfer' ? pricingMap[tld].trn : pricingMap[tld].reg;
       }
     }
-    const sub = Math.round(unit * yrs * 100) / 100;
+    const idProtTotal = idProtCk?.checked ? Math.round(idProtUnit * yrs * 100) / 100 : 0;
+    const sub = Math.round((unit * yrs + idProtTotal) * 100) / 100;
     const tax = taxRate > 0 ? Math.round(sub * (taxRate / 100) * 100) / 100 : 0;
     const tot = Math.round((sub + tax) * 100) / 100;
 
     document.getElementById('bb-sum-dom').textContent = dom || '—';
     document.getElementById('bb-sum-mode').textContent = mode === 'transfer' ? 'Transfer' : 'Register';
     document.getElementById('bb-sum-years').textContent = yrs + (yrs > 1 ? ' Years' : ' Year');
+    const idRow = document.getElementById('bb-sum-idprot-row');
+    if (idRow) idRow.classList.toggle('d-none', !idProtCk?.checked);
+    const idEl = document.getElementById('bb-sum-idprot');
+    if (idEl) idEl.textContent = fmt(idProtTotal);
     document.getElementById('bb-sum-sub').textContent = fmt(sub);
     const taxEl = document.getElementById('bb-sum-tax');
     if (taxEl) taxEl.textContent = fmt(tax);
     document.getElementById('bb-sum-tot').textContent = fmt(tot);
   }
 
-  document.querySelectorAll('.bb-mode-tab').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
-  modeSel?.addEventListener('change', () => setMode(modeSel.value));
+  document.querySelectorAll('.bb-mode-tab').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode, true)));
+  modeSel?.addEventListener('change', () => setMode(modeSel.value, false));
   yearsSel?.addEventListener('change', updateSummary);
   orderIn?.addEventListener('input', updateSummary);
+  idProtCk?.addEventListener('change', updateSummary);
+
+  async function ajaxAddDomain(dom, mode, btn) {
+    const fd = new FormData();
+    fd.append('_csrf', csrfToken);
+    fd.append('domain', dom);
+    fd.append('mode', mode);
+    fd.append('years', yearsSel?.value || '1');
+    fd.append('use_default_ns', '1');
+    if (mode === 'transfer') fd.append('epp_code', eppIn?.value || '');
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = 'Adding...';
+    try {
+      const r = await fetch('<?= e(app_url('cart/add')) ?>', { method: 'POST', body: fd, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+      const res = await r.json();
+      if (!res.ok) {
+        alert(res.message || 'Could not add domain.');
+        btn.disabled = false;
+        btn.innerHTML = orig;
+        return;
+      }
+      btn.className = 'btn btn-sm btn-success py-0 px-2';
+      btn.innerHTML = '<i class="bi bi-check2 me-1"></i>Added';
+      const cntEl = document.getElementById('bb-dom-cart-cnt');
+      if (cntEl) cntEl.textContent = res.cart_count;
+      const navBadge = document.getElementById('bb-nav-cart-badge');
+      if (navBadge) { navBadge.textContent = res.cart_count; navBadge.classList.remove('d-none'); }
+      document.getElementById('bb-sug-view-cart')?.classList.remove('d-none');
+    } catch (e) {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
 
   async function runCheck() {
     const dom = (searchIn?.value || '').trim();
@@ -288,7 +378,6 @@ $defaultUnit = round(convert_currency(12.99), 2);
       if (searchIn) searchIn.value = d.domain;
       updateSummary();
 
-      // Update Transfer Lock status badge
       if (lockBdg) {
         if (d.available) {
           lockBdg.className = 'badge text-bg-warning';
@@ -305,29 +394,34 @@ $defaultUnit = round(convert_currency(12.99), 2);
         }
       }
 
-      let badgeCls = d.available ? 'alert-success' : (d.transfer_locked === true ? 'alert-danger' : 'alert-warning');
-      if (mode === 'transfer' && !d.available && d.transfer_locked === false) badgeCls = 'alert-success';
+      let badgeCls = 'alert-warning';
+      if (mode === 'register') {
+        badgeCls = d.available ? 'alert-success' : 'alert-warning';
+      } else {
+        badgeCls = d.available ? 'alert-warning' : (d.transfer_locked === true ? 'alert-danger' : 'alert-success');
+      }
 
-      let actionBtn = '';
+      let actionBtns = '';
       if (d.available) {
-        actionBtn = '<button type="button" class="btn btn-sm btn-success bb-pick-dom" data-dom="' + esc(d.domain) + '" data-mode="register">Select (' + esc(d.register_price) + '/yr)</button>';
+        actionBtns = '<button type="button" class="btn btn-sm btn-success bb-pick-dom" data-dom="' + esc(d.domain) + '" data-mode="register">' + (mode === 'transfer' ? 'Switch to Register (' + esc(d.register_price) + '/yr)' : 'Configure (' + esc(d.register_price) + '/yr)') + '</button>'
+          + ' <button type="button" class="btn btn-sm btn-outline-success bb-ajax-add" data-dom="' + esc(d.domain) + '" data-mode="register"><i class="bi bi-cart-plus me-1"></i>Add to Cart</button>';
       } else if (d.transfer_locked !== true) {
-        actionBtn = '<button type="button" class="btn btn-sm btn-primary bb-pick-dom" data-dom="' + esc(d.domain) + '" data-mode="transfer">Transfer (' + esc(d.transfer_price) + '/yr)</button>';
+        actionBtns = '<button type="button" class="btn btn-sm btn-primary bb-pick-dom" data-dom="' + esc(d.domain) + '" data-mode="transfer">Transfer (' + esc(d.transfer_price) + '/yr)</button>';
       }
 
       const regNote = d.current_registrar ? '<div class="text-secondary mt-1">Current Registrar: <strong>' + esc(d.current_registrar) + '</strong></div>' : '';
       out.className = 'mt-3 alert py-2 px-3 small mb-0 ' + badgeCls;
-      out.innerHTML = '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2"><div><div class="fw-semibold">' + esc(d.message) + '</div>' + regNote + '</div>' + actionBtn + '</div>';
+      out.innerHTML = '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2"><div><div class="fw-semibold">' + esc(d.message) + '</div>' + regNote + '</div><div class="d-flex flex-wrap gap-1">' + actionBtns + '</div></div>';
 
-      if (Array.isArray(d.suggestions) && d.suggestions.length > 0 && sugGrid && sugBox) {
+      if (mode === 'register' && Array.isArray(d.suggestions) && d.suggestions.length > 0 && sugGrid && sugBox) {
         sugGrid.innerHTML = d.suggestions.map(s => {
           const stBadge = s.available
             ? '<span class="badge text-bg-success-subtle text-success border">Available</span>'
             : '<span class="badge text-bg-secondary-subtle text-secondary border">Taken</span>';
-          const btn = s.available
-            ? '<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 bb-pick-dom" data-dom="' + esc(s.domain) + '" data-mode="register">' + esc(s.register_price) + '</button>'
+          const btns = s.available
+            ? '<div class="d-flex gap-1"><button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 bb-ajax-add" data-dom="' + esc(s.domain) + '" data-mode="register">+ Add (' + esc(s.register_price) + ')</button><button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 bb-pick-dom" data-dom="' + esc(s.domain) + '" data-mode="register" title="Configure below"><i class="bi bi-sliders"></i></button></div>'
             : '<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 bb-pick-dom" data-dom="' + esc(s.domain) + '" data-mode="transfer">Transfer</button>';
-          return '<div class="col-md-6"><div class="border rounded px-2 py-2 d-flex justify-content-between align-items-center gap-2 small"><div><span class="fw-medium">' + esc(s.domain) + '</span> ' + stBadge + '</div>' + btn + '</div></div>';
+          return '<div class="col-md-6"><div class="border rounded px-2 py-2 d-flex justify-content-between align-items-center gap-2 small"><div><span class="fw-medium">' + esc(s.domain) + '</span> ' + stBadge + '</div>' + btns + '</div></div>';
         }).join('');
         sugBox.classList.remove('d-none');
       }
@@ -335,9 +429,12 @@ $defaultUnit = round(convert_currency(12.99), 2);
       document.querySelectorAll('.bb-pick-dom').forEach(btn => {
         btn.addEventListener('click', () => {
           if (orderIn) orderIn.value = btn.dataset.dom;
-          setMode(btn.dataset.mode || 'register');
+          setMode(btn.dataset.mode || 'register', false);
           orderIn?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         });
+      });
+      document.querySelectorAll('.bb-ajax-add').forEach(btn => {
+        btn.addEventListener('click', () => ajaxAddDomain(btn.dataset.dom, btn.dataset.mode || 'register', btn));
       });
     } catch (e) {
       out.className = 'mt-3 alert alert-danger py-2 small mb-0';

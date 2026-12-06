@@ -89,6 +89,7 @@ $router->get('/cart/configure/{id}', [OrderCartController::class, 'configure']);
 $router->post('/cart/checkout', [OrderCartController::class, 'checkout']);
 $router->get('/cart/view', [OrderCartController::class, 'viewCart']);
 $router->post('/cart/add', [OrderCartController::class, 'addToCart']);
+$router->post('/cart/update-years', [OrderCartController::class, 'updateCartYears']);
 $router->post('/cart/remove/{idx}', [OrderCartController::class, 'removeFromCart']);
 $router->post('/cart/empty', [OrderCartController::class, 'emptyCart']);
 $router->post('/cart/view/checkout', [OrderCartController::class, 'checkoutCart']);

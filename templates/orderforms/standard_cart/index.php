@@ -16,7 +16,7 @@ $preDomain = trim((string) ($_GET['domain'] ?? ''));
   <div class="card-body">
     <form id="bb-domain-check-form" class="row g-2 align-items-center">
       <div class="col-md-9">
-        <input type="text" id="bb-domain-input" class="form-control" value="<?= e($preDomain) ?>" placeholder="Search for your domain name (e.g. mybrand.com)...">
+        <input type="text" id="bb-domain-input" class="form-control" value="<?= e($preDomain) ?>" placeholder="Find your domain (e.g. mybrand.com)">
       </div>
       <div class="col-md-3">
         <button type="submit" class="btn btn-primary w-100"><i class="bi bi-search me-1"></i> Check Domain</button>
@@ -34,6 +34,8 @@ $preDomain = trim((string) ($_GET['domain'] ?? ''));
     <?php endif; ?>
   </div>
 </div>
+
+<?php $orderStep = 1; require base_path('templates/orderforms/standard_cart/_stepper.php'); ?>
 
 <?php if (!empty($groups)): ?>
   <ul class="nav nav-pills mb-3 gap-2">
@@ -109,6 +111,18 @@ $cycleList = [
     $isFeatured = !empty($p['featured']);
     $outOfStock = !empty($p['stock_control']) && (int) ($p['qty'] ?? 0) <= 0;
     $accentColor = preg_match('/^#[0-9a-f]{3,6}$/i', (string) ($p['product_color'] ?? '')) ? (string) $p['product_color'] : '';
+    $fallbackByType = match ((string) ($p['type'] ?? 'hostingaccount')) {
+        'server'          => 'Dedicated cloud compute, full root access & instant OS provisioning.',
+        'reselleraccount' => 'White-label multi-account hosting with WHM / Reseller control.',
+        'other'           => 'Automated instant provisioning, license activation & priority support.',
+        default           => 'High-performance NVMe hosting with 99.9% uptime & free SSL.',
+    };
+    $typeLabel = match ((string) ($p['type'] ?? 'hostingaccount')) {
+        'server'          => 'Server / VPS',
+        'reselleraccount' => 'Reseller',
+        'other'           => 'License / Addon',
+        default           => 'Hosting',
+    };
     $descText = trim((string) ($p['short_description'] ?? '')) !== '' ? (string) $p['short_description'] : (string) ($p['description'] ?? '');
   ?>
     <div class="col-md-4">
@@ -118,7 +132,10 @@ $cycleList = [
             <h3 class="card-title mb-0"><?= e($p['name']) ?></h3>
             <?php if (!empty($p['tagline'])): ?><div class="small text-secondary"><?= e($p['tagline']) ?></div><?php endif; ?>
           </div>
-          <?php if ($isFeatured): ?><span class="badge text-bg-primary">Popular</span><?php endif; ?>
+          <div class="d-flex gap-1">
+            <?php if ($isFeatured): ?><span class="badge text-bg-primary">Popular</span><?php endif; ?>
+            <span class="badge text-bg-secondary-subtle text-secondary border"><?= e($typeLabel) ?></span>
+          </div>
         </div>
         <div class="card-body d-flex flex-column">
           <div class="fs-4 fw-semibold text-primary mb-1">
@@ -132,7 +149,7 @@ $cycleList = [
             <div class="small text-secondary mb-2">or <?= e(format_currency($altPrice, $curPre, $curSuf)) ?> <?= e($altUnit) ?></div>
           <?php endif; ?>
           <div class="small text-secondary flex-fill mb-3">
-            <?= $descText !== '' ? nl2br(e($descText)) : 'High-performance NVMe hosting with 99.9% uptime.' ?>
+            <?= $descText !== '' ? nl2br(e($descText)) : e($fallbackByType) ?>
           </div>
           <?php if (!empty($p['stock_control'])): ?>
             <div class="small mb-2 <?= $outOfStock ? 'text-danger fw-semibold' : 'text-secondary' ?>">

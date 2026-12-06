@@ -155,12 +155,6 @@ final class OrderCartController
             redirect(app_url('cart/domains'));
         }
 
-        $cacheKey = 'dom_chk:' . $mode . ':' . $domain;
-        $cached = Cache::get($cacheKey, null);
-        if (is_array($cached) && !empty($cached['ok'])) {
-            json_response($cached);
-        }
-
         $parts = explode('.', $domain, 2);
         $tld = '.' . ($parts[1] ?? 'com');
         $tldRow = Database::fetchOne('SELECT * FROM domain_pricing WHERE LOWER(tld) = :t LIMIT 1', ['t' => strtolower($tld)]);
@@ -182,35 +176,18 @@ final class OrderCartController
             : (float) ($tldRow['register_price'] ?? 12.99);
         $renewUnit = (float) ($tldRow['renew_price'] ?? $baseUnit);
 
+        $addonIds = !empty($_POST['dom_addon_idprotect']) ? 1 : 0;
+        $addonDns = !empty($_POST['dom_addon_dns']) ? 1 : 0;
+        $addonFwd = !empty($_POST['dom_addon_email']) ? 1 : 0;
+        $idProtectUnit = $addonIds ? convert_currency((float) Settings::get('domain_idprotect_price', '2.00')) : 0.0;
+
         $unitPrice  = convert_currency($baseUnit);
         $renewPrice = convert_currency($renewUnit);
-        $subtotal   = round($unitPrice * $years, 2);
+        $subtotal   = round(($unitPrice + $idProtectUnit) * $years, 2);
 
-        $client = Auth::client();
-        $clientId = $client ? (int) $client['id'] : 0;
-        if ($clientId === 0) {
-            $first = trim((string) ($_POST['first_name'] ?? ''));
-            $last  = trim((string) ($_POST['last_name'] ?? ''));
-            $email = trim((string) ($_POST['email'] ?? ''));
-            $pass  = (string) ($_POST['password'] ?? '');
-            $pwErr = check_password_policy($pass);
-            if ($first === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || $pwErr !== null) {
-                flash('error', $pwErr ?: 'Please sign in or enter valid registration details.');
-                redirect(app_url('cart/domains?domain=' . urlencode($domain)));
-            }
-            if (Database::fetchColumn('SELECT id FROM clients WHERE email = :e LIMIT 1', ['e' => $email])) {
-                flash('error', 'An account with this email already exists. Please sign in first.');
-                redirect(app_url('login'));
-            }
-            $curId = (int) (active_currency()['id'] ?? 1);
-            Database::execute(
-                'INSERT INTO clients (first_name, last_name, email, password_hash, currency_id, status, created_at) VALUES (:fn, :ln, :em, :pw, :cur, "Active", NOW())',
-                ['fn' => $first, 'ln' => $last, 'em' => $email, 'pw' => Auth::hashPassword($pass), 'cur' => $curId]
-            );
-            $clientId = (int) Database::lastInsertId();
-            MailerService::sendTemplate('Client Signup Welcome Email', $clientId);
-            Auth::loginClientById($clientId);
-        }
+        $curId    = (int) (active_currency()['id'] ?? 1);
+        $client   = Auth::client();
+        $clientId = $client ? (int) $client['id'] : $this->resolveCheckoutClient($curId, app_url('cart/domains?domain=' . urlencode($domain) . '&mode=' . urlencode($mode)));
 
         $taxRule  = $this->resolveTaxRule($clientId);
         $taxRate  = (float) $taxRule['rate'];
@@ -218,12 +195,19 @@ final class OrderCartController
         $total    = round($subtotal + $taxAmt, 2);
         $orderNum = (string) random_int(10000000, 99999999);
         $dueDays  = max(0, (int) Settings::get('invoice_due_days', '7'));
-        $ns1 = trim((string) ($_POST['ns1'] ?? Settings::get('default_ns1', '')));
-        $ns2 = trim((string) ($_POST['ns2'] ?? Settings::get('default_ns2', '')));
+        $useDefNs = !empty($_POST['use_default_ns']);
+        $ns1 = $useDefNs ? trim(Settings::get('default_ns1', '')) : trim((string) ($_POST['ns1'] ?? Settings::get('default_ns1', '')));
+        $ns2 = $useDefNs ? trim(Settings::get('default_ns2', '')) : trim((string) ($_POST['ns2'] ?? Settings::get('default_ns2', '')));
         $ns3 = trim(Settings::get('default_ns3', ''));
         $ns4 = trim(Settings::get('default_ns4', ''));
 
-        $invoiceId = Database::transaction(static function () use ($clientId, $domain, $mode, $years, $epp, $gateway, $regSlug, $renewPrice, $subtotal, $taxAmt, $taxRate, $total, $orderNum, $dueDays, $ns1, $ns2, $ns3, $ns4): int {
+        $domAddonsNotes = [];
+        if ($addonDns) $domAddonsNotes[] = 'DNS Management';
+        if ($addonFwd) $domAddonsNotes[] = 'Email Forwarding';
+        if ($addonIds) $domAddonsNotes[] = 'ID Protection';
+        $domNotesStr = ($epp !== '' ? "EPP:{$epp}" : '') . (!empty($domAddonsNotes) ? ($epp !== '' ? ' | ' : '') . 'Addons: ' . implode(', ', $domAddonsNotes) : '');
+
+        $invoiceId = Database::transaction(static function () use ($clientId, $domain, $mode, $years, $domNotesStr, $gateway, $regSlug, $renewPrice, $subtotal, $taxAmt, $taxRate, $total, $orderNum, $dueDays, $ns1, $ns2, $ns3, $ns4, $domAddonsNotes): int {
             Database::execute(
                 'INSERT INTO invoices (client_id, date_created, due_date, subtotal, tax, tax_rate, total, payment_method, status)
                  VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL :dueDays DAY), :sub, :tax, :tr, :tot, :pm, :st)',
@@ -236,7 +220,7 @@ final class OrderCartController
             Database::execute(
                 'INSERT INTO orders (order_num, client_id, invoice_id, payment_method, amount, status, ip_address, notes)
                  VALUES (:num, :cid, :iid, :pm, :amt, "Pending", :ip, :notes)',
-                ['num' => $orderNum, 'cid' => $clientId, 'iid' => $invId, 'pm' => $gateway, 'amt' => $total, 'ip' => client_ip(), 'notes' => $epp !== '' ? "EPP:{$epp}" : '']
+                ['num' => $orderNum, 'cid' => $clientId, 'iid' => $invId, 'pm' => $gateway, 'amt' => $total, 'ip' => client_ip(), 'notes' => $domNotesStr]
             );
             $orderId = (int) Database::lastInsertId();
 
@@ -247,7 +231,8 @@ final class OrderCartController
             );
             $domId = (int) Database::lastInsertId();
 
-            $desc = ($mode === 'transfer' ? 'Domain Transfer' : 'Domain Registration') . " - {$domain} ({$years} Year" . ($years > 1 ? 's' : '') . ')';
+            $addonSuffix = !empty($domAddonsNotes) ? ' + ' . implode(', ', $domAddonsNotes) : '';
+            $desc = ($mode === 'transfer' ? 'Domain Transfer' : 'Domain Registration') . " - {$domain} ({$years} Year" . ($years > 1 ? 's' : '') . ')' . $addonSuffix;
             Database::execute(
                 'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed) VALUES (:iid, :cid, "Domain", :did, :d, :a, 1)',
                 ['iid' => $invId, 'cid' => $clientId, 'did' => $domId, 'd' => $desc, 'a' => $subtotal]
@@ -283,7 +268,8 @@ final class OrderCartController
             ProvisioningService::provisionPaidInvoice($invoiceId);
         }
         flash('success', "Domain order #{$orderNum} placed.");
-        redirect(app_url("client/invoices/{$invoiceId}"));
+        $autopay = ($total > 0 && Settings::get('auto_redirect_checkout', 'invoice') === 'gateway') ? '?autopay=1' : '';
+        redirect(app_url("client/invoices/{$invoiceId}{$autopay}"));
     }
 
     public function checkDomain(): void
@@ -844,30 +830,7 @@ final class OrderCartController
         }
 
         $client = Auth::client();
-        $clientId = $client ? (int) $client['id'] : 0;
-
-        if ($clientId === 0) {
-            $first = trim((string) ($_POST['first_name'] ?? ''));
-            $last  = trim((string) ($_POST['last_name'] ?? ''));
-            $email = trim((string) ($_POST['email'] ?? ''));
-            $pass  = (string) ($_POST['password'] ?? '');
-            $pwErr = check_password_policy($pass);
-            if ($first === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || $pwErr !== null) {
-                flash('error', $pwErr ?: 'Please log in or provide valid registration details.');
-                redirect(app_url("cart/configure/{$pid}"));
-            }
-            if (Database::fetchColumn('SELECT id FROM clients WHERE email = :e LIMIT 1', ['e' => $email])) {
-                flash('error', 'Email already exists. Please sign in first.');
-                redirect(app_url('login'));
-            }
-            Database::execute(
-                'INSERT INTO clients (first_name, last_name, email, password_hash, currency_id, status, created_at) VALUES (:fn, :ln, :em, :pw, :cur, "Active", NOW())',
-                ['fn' => $first, 'ln' => $last, 'em' => $email, 'pw' => Auth::hashPassword($pass), 'cur' => $curId]
-            );
-            $clientId = (int) Database::lastInsertId();
-            MailerService::sendTemplate('Client Signup Welcome Email', $clientId);
-            Auth::loginClientById($clientId);
-        }
+        $clientId = $client ? (int) $client['id'] : $this->resolveCheckoutClient($curId, app_url("cart/configure/{$pid}"));
 
         $cycleMap = [
             'Monthly'       => ['col' => 'monthly', 'mult' => 1, 'due' => '+1 month'],
@@ -1167,7 +1130,8 @@ final class OrderCartController
             flash('success', "Order #{$orderNum} placed successfully!");
             redirect(app_url("client/invoices/{$invoiceId}"));
         }
-        redirect(app_url("client/invoices/{$invoiceId}"));
+        $autopay = ($finalAmount > 0 && $redirMode === 'gateway') ? '?autopay=1' : '';
+        redirect(app_url("client/invoices/{$invoiceId}{$autopay}"));
     }
 
     public function addToCart(): void
@@ -1252,29 +1216,114 @@ final class OrderCartController
         }
 
         // Domain-only cart item
+        $isAjax = strtolower((string) ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest';
         $domain = strtolower(trim((string) ($_POST['domain'] ?? '')));
         $mode   = ($_POST['mode'] ?? 'register') === 'transfer' ? 'transfer' : 'register';
         $years  = max(1, min(5, (int) ($_POST['years'] ?? 1)));
         $epp    = trim((string) ($_POST['epp_code'] ?? ''));
         if (!preg_match('/^[a-z0-9-]+(\.[a-z0-9-]{2,})+$/i', $domain)) {
+            if ($isAjax) json_response(['ok' => false, 'message' => 'Please enter a valid domain name.']);
             flash('error', 'Please enter a valid domain name.');
             redirect(app_url('cart/domains'));
         }
         if ($mode === 'transfer' && strlen($epp) < 4) {
+            if ($isAjax) json_response(['ok' => false, 'message' => 'EPP / Authorization Code is required for transfers (configure it below before adding).']);
             flash('error', 'A valid EPP / Authorization Code is required for domain transfer.');
             redirect(app_url('cart/domains?domain=' . urlencode($domain) . '&mode=transfer'));
         }
-        $_SESSION['_bb_cart'][] = [
-            'type'     => 'domain',
-            'domain'   => $domain,
-            'mode'     => $mode,
-            'years'    => $years,
-            'epp_code' => $epp,
-            'ns1'      => trim((string) ($_POST['ns1'] ?? Settings::get('default_ns1', ''))),
-            'ns2'      => trim((string) ($_POST['ns2'] ?? Settings::get('default_ns2', ''))),
-        ];
+        $useDefNs = !empty($_POST['use_default_ns']);
+        $ns1 = $useDefNs ? trim(Settings::get('default_ns1', '')) : trim((string) ($_POST['ns1'] ?? Settings::get('default_ns1', '')));
+        $ns2 = $useDefNs ? trim(Settings::get('default_ns2', '')) : trim((string) ($_POST['ns2'] ?? Settings::get('default_ns2', '')));
+        $addons = array_values(array_filter([
+            !empty($_POST['dom_addon_dns']) ? 'DNS Management' : null,
+            !empty($_POST['dom_addon_email']) ? 'Email Forwarding' : null,
+            !empty($_POST['dom_addon_idprotect']) ? 'ID Protection' : null,
+        ]));
+
+        $replaced = false;
+        foreach ($_SESSION['_bb_cart'] as &$exItem) {
+            if (($exItem['type'] ?? '') === 'domain' && strtolower((string) ($exItem['domain'] ?? '')) === $domain) {
+                $exItem['mode'] = $mode;
+                $exItem['years'] = $years;
+                $exItem['epp_code'] = $epp;
+                $exItem['ns1'] = $ns1;
+                $exItem['ns2'] = $ns2;
+                $exItem['dom_addons'] = $addons;
+                $replaced = true;
+                break;
+            }
+        }
+        unset($exItem);
+        if (!$replaced) {
+            $_SESSION['_bb_cart'][] = [
+                'type'       => 'domain',
+                'domain'     => $domain,
+                'mode'       => $mode,
+                'years'      => $years,
+                'epp_code'   => $epp,
+                'ns1'        => $ns1,
+                'ns2'        => $ns2,
+                'dom_addons' => $addons,
+            ];
+        }
+        if ($isAjax) {
+            json_response(['ok' => true, 'cart_count' => count($_SESSION['_bb_cart']), 'domain' => $domain, 'message' => "{$domain} added to cart."]);
+        }
         flash('success', "{$domain} added to cart.");
         redirect(($_POST['after_add'] ?? '') === 'continue' ? app_url('cart/domains') : app_url('cart/view'));
+    }
+
+    public function updateCartYears(): void
+    {
+        $idx = (int) ($_POST['idx'] ?? -1);
+        $yrs = max(1, min(5, (int) ($_POST['years'] ?? 1)));
+        if (isset($_SESSION['_bb_cart'][$idx]) && in_array($_SESSION['_bb_cart'][$idx]['type'] ?? '', ['domain', 'domain_renew'], true)) {
+            $_SESSION['_bb_cart'][$idx]['years'] = $yrs;
+            flash('success', 'Registration period updated.');
+        }
+        redirect(app_url('cart/view'));
+    }
+
+    private function resolveCheckoutClient(int $curId, string $failUrl): int
+    {
+        $authMode = (string) ($_POST['auth_mode'] ?? 'register');
+        if ($authMode === 'login') {
+            $email = trim((string) ($_POST['login_email'] ?? ''));
+            $pass  = (string) ($_POST['login_password'] ?? '');
+            $row   = Database::fetchOne('SELECT id, password_hash, status FROM clients WHERE LOWER(email) = :e LIMIT 1', ['e' => strtolower($email)]);
+            if (!$row || !Auth::verifyPassword($pass, (string) $row['password_hash'])) {
+                flash('error', 'Invalid email or password. Please check your credentials and try again.');
+                redirect($failUrl);
+            }
+            if (($row['status'] ?? 'Active') === 'Closed') {
+                flash('error', 'This client account is closed. Please contact support.');
+                redirect($failUrl);
+            }
+            Auth::loginClientById((int) $row['id']);
+            return (int) $row['id'];
+        }
+
+        $first = trim((string) ($_POST['first_name'] ?? ''));
+        $last  = trim((string) ($_POST['last_name'] ?? ''));
+        $email = trim((string) ($_POST['email'] ?? ''));
+        $pass  = (string) ($_POST['password'] ?? '');
+        $pwErr = check_password_policy($pass);
+        if ($first === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || $pwErr !== null) {
+            flash('error', $pwErr ?: 'Please sign in or enter valid registration details.');
+            redirect($failUrl);
+        }
+        if (Database::fetchColumn('SELECT id FROM clients WHERE LOWER(email) = :e LIMIT 1', ['e' => strtolower($email)])) {
+            flash('error', 'An account with this email already exists. Switch to the "Existing Customer" tab above to sign in.');
+            redirect($failUrl);
+        }
+        Database::execute(
+            'INSERT INTO clients (first_name, last_name, email, password_hash, currency_id, status, created_at) VALUES (:fn, :ln, :em, :pw, :cur, "Active", NOW())',
+            ['fn' => $first, 'ln' => $last, 'em' => $email, 'pw' => Auth::hashPassword($pass), 'cur' => $curId]
+        );
+        $clientId = (int) Database::lastInsertId();
+        MailerService::sendTemplate('Client Signup Welcome Email', $clientId);
+        Auth::loginClientById($clientId);
+        return $clientId;
     }
 
     public function removeFromCart(array $params): void
@@ -1322,13 +1371,17 @@ final class OrderCartController
                 $tldRow = Database::fetchOne('SELECT * FROM domain_pricing WHERE LOWER(tld) = :t LIMIT 1', ['t' => $tld]);
                 $unit = convert_currency((float) ($mode === 'transfer' ? ($tldRow['transfer_price'] ?? 12.99) : ($tldRow['register_price'] ?? 12.99)));
                 $ren  = convert_currency((float) ($tldRow['renew_price'] ?? ($tldRow['register_price'] ?? 13.99)));
-                $lineTotal = round($unit * $yrs, 2);
+                $domAddons = array_values(array_filter((array) ($item['dom_addons'] ?? [])));
+                $idProtCost = in_array('ID Protection', $domAddons, true) ? convert_currency((float) Settings::get('domain_idprotect_price', '2.00')) : 0.0;
+                $lineTotal = round(($unit + $idProtCost) * $yrs, 2);
                 $subtotal += $lineTotal;
                 $priced[] = [
                     'idx'       => $idx,
                     'type'      => 'domain',
                     'title'     => ($mode === 'transfer' ? 'Domain Transfer' : 'Domain Registration') . " — {$dom}",
-                    'meta'      => "{$yrs} Year(s)",
+                    'meta'      => "{$yrs} Year(s)" . (!empty($domAddons) ? ' + ' . implode(', ', $domAddons) : ''),
+                    'years'     => $yrs,
+                    'unit'      => round($unit + $idProtCost, 2),
                     'amount'    => $lineTotal,
                     'recurring' => round($ren, 2),
                     'registrar' => (string) ($tldRow['registrar'] ?? 'manual'),
@@ -1492,30 +1545,7 @@ final class OrderCartController
         $cur = active_currency();
         $curId = (int) ($cur['id'] ?? 1);
         $client = Auth::client();
-        $clientId = $client ? (int) $client['id'] : 0;
-
-        if ($clientId === 0) {
-            $first = trim((string) ($_POST['first_name'] ?? ''));
-            $last  = trim((string) ($_POST['last_name'] ?? ''));
-            $email = trim((string) ($_POST['email'] ?? ''));
-            $pass  = (string) ($_POST['password'] ?? '');
-            $pwErr = check_password_policy($pass);
-            if ($first === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || $pwErr !== null) {
-                flash('error', $pwErr ?: 'Please sign in or enter valid registration details.');
-                redirect(app_url('cart/view'));
-            }
-            if (Database::fetchColumn('SELECT id FROM clients WHERE email = :e LIMIT 1', ['e' => $email])) {
-                flash('error', 'An account with this email already exists. Please sign in first.');
-                redirect(app_url('login'));
-            }
-            Database::execute(
-                'INSERT INTO clients (first_name, last_name, email, password_hash, currency_id, status, created_at) VALUES (:fn, :ln, :em, :pw, :cur, "Active", NOW())',
-                ['fn' => $first, 'ln' => $last, 'em' => $email, 'pw' => Auth::hashPassword($pass), 'cur' => $curId]
-            );
-            $clientId = (int) Database::lastInsertId();
-            MailerService::sendTemplate('Client Signup Welcome Email', $clientId);
-            Auth::loginClientById($clientId);
-        }
+        $clientId = $client ? (int) $client['id'] : $this->resolveCheckoutClient($curId, app_url('cart/view'));
 
         $calc = $this->priceCartItems($cart, $curId);
         $subtotal = $calc['subtotal'];
@@ -1652,6 +1682,7 @@ final class OrderCartController
         MailerService::sendTemplate('Order Confirmation', $clientId, ['order_num' => $orderNum, 'order_details' => count($calc['items']) . ' item(s)', 'order_amount' => format_currency($total), 'payment_method' => ucfirst($gateway), 'invoice_url' => app_url("client/invoices/{$invoiceId}")]);
         MailerService::sendTemplate('Invoice Created', $clientId, ['invoice_num' => $invNum, 'total' => format_currency($total), 'due_date' => format_date(date('Y-m-d', strtotime("+{$dueDays} days")), true), 'invoice_url' => app_url("client/invoices/{$invoiceId}")]);
         flash('success', "Order #{$orderNum} placed successfully!");
-        redirect(app_url("client/invoices/{$invoiceId}"));
+        $autopay = ($total > 0 && Settings::get('auto_redirect_checkout', 'invoice') === 'gateway') ? '?autopay=1' : '';
+        redirect(app_url("client/invoices/{$invoiceId}{$autopay}"));
     }
 }

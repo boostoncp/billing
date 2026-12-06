@@ -56,6 +56,8 @@ foreach ($products as $p) {
   </div>
 </div>
 
+<?php $orderStep = 1; require base_path('templates/orderforms/standard_cart/_stepper.php'); ?>
+
 <?php require base_path('templates/orderforms/standard_cart/_domain_bar.php'); ?>
 
 <?php if (!empty($groups)): ?>

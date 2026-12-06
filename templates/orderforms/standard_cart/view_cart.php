@@ -19,6 +19,8 @@ $total   = round($subtotal + $taxAmt, 2);
   </div>
 </div>
 
+<?php $orderStep = 3; require base_path('templates/orderforms/standard_cart/_stepper.php'); ?>
+
 <?php if (!empty($success)): ?><div class="alert alert-success py-2 small"><?= e($success) ?></div><?php endif; ?>
 <?php if (!empty($error)): ?><div class="alert alert-danger py-2 small"><?= e($error) ?></div><?php endif; ?>
 
@@ -46,17 +48,31 @@ $total   = round($subtotal + $taxAmt, 2);
             <thead>
               <tr>
                 <th>Item</th>
-                <th>Details</th>
+                <th>Configuration / Period</th>
                 <th class="text-end">Price</th>
-                <th class="text-end" style="width:70px;"></th>
+                <th class="text-end" style="width:60px;"></th>
               </tr>
             </thead>
             <tbody>
               <?php foreach ($items as $it): ?>
                 <tr>
                   <td class="fw-medium"><?= e($it['title']) ?></td>
-                  <td class="small text-secondary"><?= e($it['meta']) ?></td>
-                  <td class="text-end fw-semibold"><?= e(format_currency((float) $it['amount'], $curPre, $curSuf)) ?></td>
+                  <td class="small text-secondary">
+                    <?php if (in_array($it['type'], ['domain', 'domain_renew'], true)): $curYrs = (int) ($it['years'] ?? ($it['raw']['years'] ?? 1)); ?>
+                      <form method="post" action="<?= e(app_url('cart/update-years')) ?>" class="d-inline-flex align-items-center gap-1 m-0">
+                        <?= \App\Core\Csrf::field() ?>
+                        <input type="hidden" name="idx" value="<?= (int) $it['idx'] ?>">
+                        <select name="years" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+                          <?php for ($y = 1; $y <= 5; $y++): ?>
+                            <option value="<?= $y ?>" <?= $curYrs === $y ? 'selected' : '' ?>><?= $y ?> Year<?= $y > 1 ? 's' : '' ?></option>
+                          <?php endfor; ?>
+                        </select>
+                      </form>
+                    <?php else: ?>
+                      <?= e($it['meta']) ?>
+                    <?php endif; ?>
+                  </td>
+                  <td class="text-end fw-semibold text-nowrap"><?= e(format_currency((float) $it['amount'], $curPre, $curSuf)) ?></td>
                   <td class="text-end">
                     <form method="post" action="<?= e(app_url('cart/remove/' . (int) $it['idx'])) ?>" class="m-0">
                       <?= \App\Core\Csrf::field() ?>
@@ -73,33 +89,28 @@ $total   = round($subtotal + $taxAmt, 2);
       <form method="post" action="<?= e(app_url('cart/view/checkout')) ?>" id="bb-view-cart-form">
         <?= \App\Core\Csrf::field() ?>
         <div class="card mb-3">
-          <div class="card-header"><h3 class="card-title mb-0">Payment &amp; Promo</h3></div>
+          <div class="card-header"><h3 class="card-title mb-0">Payment Method, Promo &amp; Customer Account</h3></div>
           <div class="card-body">
             <div class="row g-3">
               <div class="col-md-6">
                 <label class="form-label small fw-medium">Payment Method</label>
                 <select name="payment_method" class="form-select form-select-sm">
                   <?php foreach (($gateways ?? ['banktransfer']) as $gw): ?>
-                    <option value="<?= e($gw) ?>"><?= e(ucfirst($gw)) ?></option>
+                    <option value="<?= e($gw) ?>"><?= e(gateway_display_name((string) $gw)) ?></option>
                   <?php endforeach; ?>
                 </select>
               </div>
               <div class="col-md-6">
                 <label class="form-label small fw-medium">Promo Code (optional)</label>
-                <input type="text" name="promo_code" class="form-control form-control-sm" placeholder="Enter coupon code">
+                <div class="input-group input-group-sm">
+                  <input type="text" name="promo_code" id="bb-cart-promo-in" class="form-control" placeholder="Enter coupon code">
+                  <button type="button" id="bb-cart-promo-btn" class="btn btn-outline-primary">Apply</button>
+                </div>
+                <div id="bb-cart-promo-msg" class="small mt-1"></div>
               </div>
             </div>
 
-            <?php if (empty($client)): ?>
-              <hr class="my-3">
-              <h4 class="h6 fw-semibold mb-2">Account Registration Details</h4>
-              <div class="row g-2">
-                <div class="col-md-6"><label class="form-label small">First Name *</label><input type="text" name="first_name" class="form-control form-control-sm" required></div>
-                <div class="col-md-6"><label class="form-label small">Last Name</label><input type="text" name="last_name" class="form-control form-control-sm"></div>
-                <div class="col-md-6"><label class="form-label small">Email Address *</label><input type="email" name="email" class="form-control form-control-sm" required></div>
-                <div class="col-md-6"><label class="form-label small">Password *</label><input type="password" name="password" class="form-control form-control-sm" minlength="<?= max(6, (int) \App\Core\Settings::get('password_min_length', '8')) ?>" required></div>
-              </div>
-            <?php endif; ?>
+            <?php require base_path('templates/orderforms/standard_cart/_customer_auth.php'); ?>
 
             <?php if (\App\Core\Settings::get('enable_tos', '0') === '1'): $tosUrl = trim(\App\Core\Settings::get('tos_url', '')); ?>
               <label class="form-check mt-3 small">
@@ -116,19 +127,59 @@ $total   = round($subtotal + $taxAmt, 2);
       <div class="card">
         <div class="card-header"><h3 class="card-title mb-0">Order Summary</h3></div>
         <div class="card-body small">
-          <div class="d-flex justify-content-between mb-1"><span class="text-secondary">Subtotal:</span><span><?= e(format_currency($subtotal, $curPre, $curSuf)) ?></span></div>
+          <div class="d-flex justify-content-between mb-1"><span class="text-secondary">Subtotal:</span><span id="vc-sub"><?= e(format_currency($subtotal, $curPre, $curSuf)) ?></span></div>
+          <div class="d-flex justify-content-between mb-1 text-success d-none" id="vc-disc-row"><span>Promo Discount:</span><span id="vc-disc">-$0.00</span></div>
           <?php if ($taxRate > 0): ?>
-            <div class="d-flex justify-content-between mb-1"><span class="text-secondary">Tax (<?= e((string) $taxRate) ?>%):</span><span><?= e(format_currency($taxAmt, $curPre, $curSuf)) ?></span></div>
+            <div class="d-flex justify-content-between mb-1"><span class="text-secondary">Tax (<?= e((string) $taxRate) ?>%):</span><span id="vc-tax"><?= e(format_currency($taxAmt, $curPre, $curSuf)) ?></span></div>
           <?php endif; ?>
           <div class="d-flex justify-content-between fs-5 fw-semibold pt-2 border-top mt-2 mb-3">
             <span>Total Due:</span>
-            <span class="text-primary"><?= e(format_currency($total, $curPre, $curSuf)) ?></span>
+            <span class="text-primary" id="vc-tot"><?= e(format_currency($total, $curPre, $curSuf)) ?></span>
           </div>
           <button type="submit" form="bb-view-cart-form" class="btn btn-primary w-100">Checkout &amp; Pay &rarr;</button>
         </div>
       </div>
     </div>
   </div>
+  <script>
+    (() => {
+      const sub = <?= json_encode($subtotal) ?>;
+      const taxRate = <?= json_encode($taxRate) ?>;
+      const curPre = <?= json_encode($curPre) ?>;
+      const curSuf = <?= json_encode($curSuf) ?>;
+      const fmt = n => curPre + Number(n || 0).toFixed(2) + curSuf;
+      document.getElementById('bb-cart-promo-btn')?.addEventListener('click', async () => {
+        const code = (document.getElementById('bb-cart-promo-in')?.value || '').trim();
+        const msg = document.getElementById('bb-cart-promo-msg');
+        if (!code) return;
+        const r = await fetch('<?= e(app_url('cart/promo-check')) ?>?code=' + encodeURIComponent(code));
+        const d = await r.json();
+        if (!d.ok) {
+          msg.className = 'small mt-1 text-danger';
+          msg.textContent = d.message || 'Invalid promo code.';
+          document.getElementById('vc-disc-row')?.classList.add('d-none');
+          const tax = taxRate > 0 ? Math.round(sub * (taxRate / 100) * 100) / 100 : 0;
+          const taxEl = document.getElementById('vc-tax'); if (taxEl) taxEl.textContent = fmt(tax);
+          document.getElementById('vc-tot').textContent = fmt(sub + tax);
+          return;
+        }
+        msg.className = 'small mt-1 text-success fw-medium';
+        msg.textContent = 'Applied: ' + d.code + ' (' + d.label + ')';
+        let disc = 0;
+        if (d.type === 'Percentage') disc = Math.round(sub * (parseFloat(d.value || 0) / 100) * 100) / 100;
+        else if (d.type === 'Fixed Amount') disc = Math.min(sub, parseFloat(d.value || 0));
+        const discRow = document.getElementById('vc-disc-row');
+        if (disc > 0) {
+          discRow?.classList.remove('d-none');
+          document.getElementById('vc-disc').textContent = '-' + fmt(disc);
+        }
+        const taxable = Math.max(0, sub - disc);
+        const tax = taxRate > 0 ? Math.round(taxable * (taxRate / 100) * 100) / 100 : 0;
+        const taxEl = document.getElementById('vc-tax'); if (taxEl) taxEl.textContent = fmt(tax);
+        document.getElementById('vc-tot').textContent = fmt(taxable + tax);
+      });
+    })();
+  </script>
 <?php endif; ?>
 <?php
 $content = ob_get_clean();
