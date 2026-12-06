@@ -86,7 +86,7 @@ $slabs = is_array($sc['slabs'] ?? null) ? $sc['slabs'] : [];
             <select name="sync_scope" class="form-select form-select-sm">
               <option value="existing" <?= ($sc['scope'] ?? 'existing') === 'existing' ? 'selected' : '' ?>>Existing TLDs Only</option>
               <option value="popular" <?= ($sc['scope'] ?? '') === 'popular' ? 'selected' : '' ?>>Popular + Existing</option>
-              <option value="all" <?= ($sc['scope'] ?? '') === 'all' ? 'selected' : '' ?>>All Catalog (Up to 300)</option>
+              <option value="all" <?= ($sc['scope'] ?? '') === 'all' ? 'selected' : '' ?>>Full Catalog (All TLDs, Popular First)</option>
             </select>
           </div>
 
@@ -453,7 +453,7 @@ $slabs = is_array($sc['slabs'] ?? null) ? $sc['slabs'] : [];
 
       const diffs = data.diffs || [];
       stBox.className = 'alert alert-success py-2 small mb-2';
-      stBox.textContent = 'Previewed ' + diffs.length + ' TLD(s). ' + (data.locked_skipped ? (data.locked_skipped + ' locked TLDs skipped. ') : '') + (data.errors && data.errors.length ? ('Notes: ' + data.errors.join(' | ')) : '');
+      stBox.textContent = 'Previewed ' + diffs.length + ' TLD(s)' + (diffs.length > 200 ? ' (showing top 200 in preview table)' : '') + '. ' + (data.locked_skipped ? (data.locked_skipped + ' locked TLDs skipped. ') : '') + (data.errors && data.errors.length ? ('Notes: ' + data.errors.join(' | ')) : '');
       tbody.innerHTML = diffs.slice(0, 200).map((d) =>
         '<tr>' +
         '<td class="fw-semibold font-monospace">' + esc(d.tld) + (d.is_new ? ' <span class="badge bg-info-subtle text-info">New</span>' : '') + '</td>' +

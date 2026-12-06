@@ -260,16 +260,18 @@ final class SecurityCatalogController
 
             $tld = '.' . ltrim(strtolower(trim((string) ($_POST['tld'] ?? ''))), '.');
             if (strlen($tld) > 1) {
+                $so = \App\Services\DomainPricingSyncService::defaultSortOrder($tld, 50);
                 Database::execute(
-                    'INSERT INTO domain_pricing (tld, registrar, register_price, transfer_price, renew_price)
-                     VALUES (:t, :reg, :rp, :tp, :np)
-                     ON DUPLICATE KEY UPDATE registrar=VALUES(registrar), register_price=VALUES(register_price), transfer_price=VALUES(transfer_price), renew_price=VALUES(renew_price)',
+                    'INSERT INTO domain_pricing (tld, registrar, register_price, transfer_price, renew_price, sort_order)
+                     VALUES (:t, :reg, :rp, :tp, :np, :so)
+                     ON DUPLICATE KEY UPDATE registrar=VALUES(registrar), register_price=VALUES(register_price), transfer_price=VALUES(transfer_price), renew_price=VALUES(renew_price), sort_order=IF(sort_order = 0, VALUES(sort_order), sort_order)',
                     [
                         't'   => $tld,
                         'reg' => trim((string) ($_POST['registrar'] ?? 'manual')),
                         'rp'  => (float) ($_POST['register_price'] ?? 12.99),
                         'tp'  => (float) ($_POST['transfer_price'] ?? 12.99),
                         'np'  => (float) ($_POST['renew_price'] ?? 12.99),
+                        'so'  => $so,
                     ]
                 );
                 flash('success', "Domain pricing for {$tld} saved.");

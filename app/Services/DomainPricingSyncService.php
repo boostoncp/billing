@@ -17,6 +17,18 @@ final class DomainPricingSyncService
 {
     public const CFG_SETTING_KEY = 'domain_pricing_sync_cfg';
     public const API_PROVIDERS   = ['porkbun', 'namecheap', 'namesilo', 'resellerclub'];
+    public const POPULAR_TLDS    = [
+        'com', 'net', 'org', 'info', 'biz', 'xyz', 'io', 'co', 'ai', 'me',
+        'dev', 'app', 'shop', 'online', 'site', 'store', 'cloud', 'top', 'tech', 'club',
+        'co.uk', 'org.uk', 'uk', 'us', 'ca', 'de', 'in', 'pro', 'cc', 'tv',
+    ];
+
+    public static function defaultSortOrder(string $tld, int $fallback = 500): int
+    {
+        $bare = ltrim(strtolower(trim($tld)), '.');
+        $idx = array_search($bare, self::POPULAR_TLDS, true);
+        return $idx !== false ? ($idx + 1) : $fallback;
+    }
 
     public static function listApiProviders(): array
     {
@@ -214,11 +226,19 @@ final class DomainPricingSyncService
             return ['ok' => false, 'message' => implode(' | ', $errors) ?: 'No registrar pricing feed succeeded.', 'diffs' => []];
         }
 
-        $popularList = ['com', 'net', 'org', 'info', 'biz', 'xyz', 'io', 'co', 'ai', 'me', 'dev', 'app', 'shop', 'online', 'site', 'store', 'cloud', 'top', 'tech', 'club'];
         $targets = [];
 
         if ($provider === 'auto') {
+            foreach (self::POPULAR_TLDS as $bare) {
+                $r = $existingMap[$bare] ?? null;
+                if (!$r) continue;
+                $regSlug = strtolower(trim((string) ($r['registrar'] ?? '')));
+                if (isset($feeds[$regSlug])) {
+                    $targets[$bare] = $regSlug;
+                }
+            }
             foreach ($existingMap as $bare => $r) {
+                if (isset($targets[$bare])) continue;
                 $regSlug = strtolower(trim((string) ($r['registrar'] ?? '')));
                 if (isset($feeds[$regSlug])) {
                     $targets[$bare] = $regSlug;
@@ -227,21 +247,45 @@ final class DomainPricingSyncService
         } else {
             $catalog = $feeds[$provider];
             if ($scope === 'existing') {
+                foreach (self::POPULAR_TLDS as $bare) {
+                    if (isset($existingMap[$bare])) {
+                        $targets[$bare] = $provider;
+                    }
+                }
                 foreach (array_keys($existingMap) as $bare) {
                     $targets[$bare] = $provider;
                 }
             } elseif ($scope === 'all') {
-                foreach (array_slice(array_keys($catalog), 0, 300) as $bare) {
+                foreach (self::POPULAR_TLDS as $bare) {
+                    $targets[$bare] = $provider;
+                }
+                foreach (array_keys($existingMap) as $bare) {
+                    $targets[$bare] = $provider;
+                }
+                $ascii = [];
+                $idn   = [];
+                foreach (array_keys($catalog) as $bare) {
+                    if (isset($targets[$bare])) continue;
+                    if (str_starts_with($bare, 'xn--')) {
+                        $idn[] = $bare;
+                    } else {
+                        $ascii[] = $bare;
+                    }
+                }
+                sort($ascii, SORT_STRING);
+                sort($idn, SORT_STRING);
+                foreach (array_merge($ascii, $idn) as $bare) {
                     $targets[$bare] = $provider;
                 }
             } else {
-                foreach (array_unique(array_merge($popularList, array_keys($existingMap))) as $bare) {
+                foreach (array_unique(array_merge(self::POPULAR_TLDS, array_keys($existingMap))) as $bare) {
                     $targets[$bare] = $provider;
                 }
             }
         }
 
         $diffs = [];
+        $writeRows = [];
         $updated = 0;
         $lockedSkipped = 0;
 
@@ -286,29 +330,53 @@ final class DomainPricingSyncService
 
             if ($apply) {
                 $regAssigned = $existing ? (string) ($existing['registrar'] ?: $srcProv) : $srcProv;
-                Database::execute(
-                    'INSERT INTO domain_pricing (tld, registrar, register_price, transfer_price, renew_price, last_cost, last_synced_at)
-                     VALUES (:t, :r, :rp, :tp, :np, :lc, NOW())
-                     ON DUPLICATE KEY UPDATE
-                       register_price = VALUES(register_price),
-                       transfer_price = VALUES(transfer_price),
-                       renew_price    = VALUES(renew_price),
-                       last_cost      = VALUES(last_cost),
-                       last_synced_at = NOW()',
-                    [
-                        't'  => $tldDot,
-                        'r'  => $regAssigned,
-                        'rp' => $calcReg['sell'],
-                        'tp' => $calcTrn['sell'],
-                        'np' => $calcRen['sell'],
-                        'lc' => round($wReg, 2),
-                    ]
-                );
-                $updated++;
+                $writeRows[$bare] = [
+                    't'  => $tldDot,
+                    'r'  => $regAssigned,
+                    'rp' => $calcReg['sell'],
+                    'tp' => $calcTrn['sell'],
+                    'np' => $calcRen['sell'],
+                    'lc' => round($wReg, 2),
+                    'so' => self::defaultSortOrder($bare, 500),
+                ];
             }
         }
 
         if ($apply) {
+            Database::transaction(static function (\PDO $pdo) use ($writeRows, $existingMap, &$updated): void {
+                if (!empty($writeRows)) {
+                    $stmt = $pdo->prepare(
+                        'INSERT INTO domain_pricing (tld, registrar, register_price, transfer_price, renew_price, last_cost, sort_order, last_synced_at)
+                         VALUES (:t, :r, :rp, :tp, :np, :lc, :so, NOW())
+                         ON DUPLICATE KEY UPDATE
+                           register_price = VALUES(register_price),
+                           transfer_price = VALUES(transfer_price),
+                           renew_price    = VALUES(renew_price),
+                           last_cost      = VALUES(last_cost),
+                           sort_order     = VALUES(sort_order),
+                           last_synced_at = NOW()'
+                    );
+                    foreach ($writeRows as $row) {
+                        $stmt->execute($row);
+                        $updated++;
+                    }
+                }
+                // Normalize any legacy sort_order=0 rows not rewritten above so popular TLDs (1..30) always rank first
+                $normStmt = null;
+                foreach ($existingMap as $bare => $r) {
+                    if (isset($writeRows[$bare]) || (int) ($r['sort_order'] ?? 0) !== 0) {
+                        continue;
+                    }
+                    if ($normStmt === null) {
+                        $normStmt = $pdo->prepare('UPDATE domain_pricing SET sort_order = :so WHERE id = :id AND sort_order = 0');
+                    }
+                    $normStmt->execute([
+                        'so' => self::defaultSortOrder($bare, 50),
+                        'id' => (int) $r['id'],
+                    ]);
+                }
+            });
+
             $cfg['last_run_at']  = date('Y-m-d H:i:s');
             $cfg['last_summary'] = "Updated {$updated} TLD(s) via " . ($provider === 'auto' ? 'Auto Multi-Registrar' : ucfirst($provider)) . ($lockedSkipped > 0 ? " ({$lockedSkipped} locked skipped)" : '');
             self::saveConfig($cfg);
