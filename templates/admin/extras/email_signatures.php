@@ -15,7 +15,7 @@ $sigs = $signatures ?? [];
 
 <?php if (!empty($success)): ?><div class="alert alert-success py-2 small"><?= e($success) ?></div><?php endif; ?>
 
-<form method="post" action="<?= e(admin_url('setup/email-signatures')) ?>" id="bb-sig-form">
+<form method="post" action="<?= e(admin_url('setup/email-signatures')) ?>" enctype="multipart/form-data" id="bb-sig-form">
   <?= \App\Core\Csrf::field() ?>
   <input type="hidden" name="signatures_json" id="bb-sigs-json">
   <input type="hidden" name="active_sig_id" id="bb-active-sig-id">
@@ -90,7 +90,25 @@ $sigs = $signatures ?? [];
               <!-- 3. Images -->
               <div class="tab-pane fade" id="sig-tab-img">
                 <div class="row g-2">
-                  <div class="col-12"><label class="form-label small mb-1">Brand Logo / Avatar Image URL</label><input type="text" id="sig-logo" class="form-control form-control-sm" placeholder="https://..."></div>
+                  <div class="col-12">
+                    <label class="form-label small mb-1">Brand Logo / Avatar Image URL</label>
+                    <div class="input-group input-group-sm">
+                      <input type="text" id="sig-logo" class="form-control" placeholder="https://...">
+                      <span class="input-group-text p-1 bg-white">
+                        <img id="sig-logo-thumb" src="" alt="" style="max-height:22px;width:auto;display:none;">
+                      </span>
+                    </div>
+                  </div>
+                  <div class="col-12">
+                    <label class="form-label small mb-1">Upload Logo Image (PNG / JPG / WEBP / SVG)</label>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                      <input type="file" id="sig-logo-file" name="sig_logo_file" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="form-control form-control-sm" style="max-width:320px;">
+                      <button type="button" id="sig-use-preset-logo" class="btn btn-outline-secondary btn-sm" data-logo-url="<?= e($presetLogoUrl ?? '') ?>">
+                        <i class="bi bi-magic me-1"></i>Use Invoice / Light Logo
+                      </button>
+                    </div>
+                    <div id="sig-logo-upload-status" class="form-text">Uploads immediately &amp; updates live preview (use a dark/colored logo for white email backgrounds).</div>
+                  </div>
                   <div class="col-md-6">
                     <label class="form-label small mb-1">Logo Shape</label>
                     <select id="sig-shape" class="form-select form-select-sm">
@@ -291,6 +309,15 @@ $sigs = $signatures ?? [];
     document.getElementById('bb-rendered-html').value = html;
     document.getElementById('bb-sigs-json').value = JSON.stringify(sigs);
     document.getElementById('bb-active-sig-id').value = s.id;
+    const thumb = document.getElementById('sig-logo-thumb');
+    if (thumb) {
+      if (s.logo_url) {
+        thumb.src = s.logo_url;
+        thumb.style.display = 'block';
+      } else {
+        thumb.style.display = 'none';
+      }
+    }
   }
 
   function loadForm() {
@@ -372,6 +399,39 @@ $sigs = $signatures ?? [];
     navigator.clipboard?.writeText(document.getElementById('bb-rendered-html').value || '');
     alert('Signature HTML copied!');
   });
+  document.getElementById('sig-logo-file')?.addEventListener('change', async function() {
+    const file = this.files && this.files[0];
+    if (!file) return;
+    const statusEl = document.getElementById('sig-logo-upload-status');
+    const formEl = document.getElementById('bb-sig-form');
+    const csrfInp = formEl.querySelector('input[name="_token"]');
+    if (statusEl) statusEl.textContent = 'Uploading image...';
+    try {
+      const fd = new FormData();
+      if (csrfInp) fd.append('_token', csrfInp.value);
+      fd.append('action', 'upload_logo');
+      fd.append('active_sig_id', sigs[activeIdx].id || 'default');
+      fd.append('sig_logo_file', file);
+      const resp = await fetch(formEl.getAttribute('action'), { method: 'POST', body: fd, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+      const data = await resp.json();
+      if (!data.ok || !data.url) throw new Error(data.message || 'Upload failed');
+      sigs[activeIdx].logo_url = data.url;
+      document.getElementById('sig-logo').value = data.url;
+      renderPreview();
+      if (statusEl) statusEl.innerHTML = '<span class="text-success">Uploaded! Click <strong>Save &amp; Apply Signature</strong> to publish.</span>';
+    } catch (err) {
+      if (statusEl) statusEl.innerHTML = '<span class="text-danger">' + esc(err.message) + '</span>';
+    }
+  });
+
+  document.getElementById('sig-use-preset-logo')?.addEventListener('click', function() {
+    const preset = this.dataset.logoUrl || '';
+    if (!preset) return;
+    sigs[activeIdx].logo_url = preset;
+    document.getElementById('sig-logo').value = preset;
+    renderPreview();
+  });
+
   document.getElementById('bb-sig-form').addEventListener('submit', renderPreview);
 
   loadForm();

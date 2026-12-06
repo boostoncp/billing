@@ -869,7 +869,7 @@ final class ExtrasController
         $company = Settings::get('company_name', 'Booston Hosting');
         $sysEmail = Settings::get('system_email', 'support@' . ($_SERVER['HTTP_HOST'] ?? 'example.com'));
         $sysUrl = Settings::get('domain', '') ?: Settings::get('system_url', app_url());
-        $logoUrl = Settings::get('logo_url', '') ?: app_url('public/assets/img/brand/icon.svg');
+        $logoUrl = brand_logo_url('invoice') ?: app_url('public/assets/img/brand/icon.svg');
 
         if (!is_array($sigs) || empty($sigs)) {
             $sigs = [[
@@ -899,8 +899,38 @@ final class ExtrasController
             ]];
         }
 
+        $uploadSigImage = static function (string $sigId): ?string {
+            if (empty($_FILES['sig_logo_file']['tmp_name']) || (int) ($_FILES['sig_logo_file']['error'] ?? 4) !== UPLOAD_ERR_OK) {
+                return null;
+            }
+            $ext = strtolower(pathinfo((string) ($_FILES['sig_logo_file']['name'] ?? ''), PATHINFO_EXTENSION));
+            if (!in_array($ext, ['png', 'jpg', 'jpeg', 'webp', 'svg'], true) || (int) ($_FILES['sig_logo_file']['size'] ?? 0) > 2 * 1024 * 1024) {
+                return null;
+            }
+            $upDir = base_path('public/uploads');
+            if (!is_dir($upDir)) {
+                @mkdir($upDir, 0755, true);
+            }
+            $safeId = preg_replace('/[^a-z0-9_-]/i', '', $sigId) ?: 'default';
+            $destName = 'sig-logo-' . $safeId . '.' . $ext;
+            if (!@move_uploaded_file($_FILES['sig_logo_file']['tmp_name'], $upDir . DIRECTORY_SEPARATOR . $destName)) {
+                return null;
+            }
+            return app_url('public/uploads/' . $destName . '?v=' . time());
+        };
+
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $act = (string) ($_POST['action'] ?? 'save');
+            if ($act === 'upload_logo') {
+                if (!\App\Core\Csrf::verify()) {
+                    json_response(['ok' => false, 'message' => 'Invalid CSRF token.'], 403);
+                }
+                $uploadedUrl = $uploadSigImage((string) ($_POST['active_sig_id'] ?? 'default'));
+                if ($uploadedUrl === null) {
+                    json_response(['ok' => false, 'message' => 'Please select a valid PNG, JPG, WEBP, or SVG image (max 2MB).']);
+                }
+                json_response(['ok' => true, 'url' => $uploadedUrl]);
+            }
             if ($act === 'save') {
                 $postedJson = trim((string) ($_POST['signatures_json'] ?? ''));
                 $decoded = $postedJson !== '' ? json_decode($postedJson, true) : null;
@@ -909,7 +939,16 @@ final class ExtrasController
                 $replyUse = (string) ($_POST['mail_signature_reply'] ?? $activeId);
                 $renderedHtml = (string) ($_POST['rendered_html'] ?? '');
 
+                $uploadedUrl = $uploadSigImage($activeId);
                 if (is_array($decoded) && !empty($decoded)) {
+                    if ($uploadedUrl !== null) {
+                        foreach ($decoded as &$item) {
+                            if (($item['id'] ?? '') === $activeId && empty($item['logo_url'])) {
+                                $item['logo_url'] = $uploadedUrl;
+                            }
+                        }
+                        unset($item);
+                    }
                     Settings::set('email_signatures_json', json_encode($decoded, JSON_UNESCAPED_UNICODE));
                 }
                 Settings::set('mail_signature_new', $newUse);
@@ -923,9 +962,10 @@ final class ExtrasController
         }
 
         view('admin/extras/email_signatures', $this->baseData('Visual Email Signature Builder') + [
-            'signatures' => $sigs,
-            'newUse'     => Settings::get('mail_signature_new', 'default'),
-            'replyUse'   => Settings::get('mail_signature_reply', 'default'),
+            'signatures'    => $sigs,
+            'newUse'        => Settings::get('mail_signature_new', 'default'),
+            'replyUse'      => Settings::get('mail_signature_reply', 'default'),
+            'presetLogoUrl' => $logoUrl,
         ]);
     }
 
