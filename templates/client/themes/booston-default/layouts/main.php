@@ -27,13 +27,7 @@ if ($clientUser) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title><?= e($pageTitle ?? 'Client Portal') ?> — <?= e($companyName ?? 'Booston Billing') ?></title>
-  <?php
-    $clientFav = trim(\App\Core\Settings::get('favicon_url', ''));
-    if ($clientFav !== ''):
-      $favHref = preg_match('#^https?://#i', $clientFav) ? $clientFav : app_url(ltrim($clientFav, '/'));
-  ?>
-    <link rel="icon" href="<?= e($favHref) ?>">
-  <?php endif; ?>
+  <link rel="icon" href="<?= e(brand_favicon_url()) ?>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
@@ -48,10 +42,7 @@ if ($clientUser) {
     $annEnabled = \App\Core\Settings::get('header_announcement_enabled', '0') === '1';
     $annText    = trim(\App\Core\Settings::get('header_announcement_text', ''));
     $annUrl     = trim(\App\Core\Settings::get('header_announcement_url', ''));
-    $customLogo = trim(\App\Core\Settings::get('logo_url', '') ?: \App\Core\Settings::get('header_logo_url', ''));
-    $logoSrc    = $customLogo !== ''
-        ? (preg_match('#^https?://#i', $customLogo) ? $customLogo : app_url(ltrim($customLogo, '/')))
-        : '';
+    $logoSrc    = brand_logo_url();
     $headerStyle = \App\Core\Settings::get('header_style', 'classic');
     $isLightHdr  = $headerStyle === 'modern_light';
     $navStyleCss = match ($headerStyle) {

@@ -186,7 +186,9 @@ final class OrderCartController
 
         $unitPrice  = convert_currency($baseUnit);
         $renewPrice = convert_currency($renewUnit);
-        $subtotal   = round(($unitPrice + $dnsUnit + $emailUnit + $idProtectUnit) * $years, 2);
+        $addonsRecurring = round($dnsUnit + $emailUnit + $idProtectUnit, 2);
+        $recurringTotal  = round($renewPrice + $addonsRecurring, 2);
+        $subtotal   = round(($unitPrice + $addonsRecurring) * $years, 2);
 
         $curId    = (int) (active_currency()['id'] ?? 1);
         $client   = Auth::client();
@@ -210,7 +212,7 @@ final class OrderCartController
         if ($addonIds) $domAddonsNotes[] = 'ID Protection';
         $domNotesStr = ($epp !== '' ? "EPP:{$epp}" : '') . (!empty($domAddonsNotes) ? ($epp !== '' ? ' | ' : '') . 'Addons: ' . implode(', ', $domAddonsNotes) : '');
 
-        $invoiceId = Database::transaction(static function () use ($clientId, $domain, $mode, $years, $domNotesStr, $gateway, $regSlug, $renewPrice, $subtotal, $taxAmt, $taxRate, $total, $orderNum, $dueDays, $ns1, $ns2, $ns3, $ns4, $domAddonsNotes, $addonDns, $addonFwd, $addonIds): int {
+        $invoiceId = Database::transaction(static function () use ($clientId, $domain, $mode, $years, $domNotesStr, $gateway, $regSlug, $recurringTotal, $subtotal, $taxAmt, $taxRate, $total, $orderNum, $dueDays, $ns1, $ns2, $ns3, $ns4, $domAddonsNotes, $addonDns, $addonFwd, $addonIds): int {
             Database::execute(
                 'INSERT INTO invoices (client_id, date_created, due_date, subtotal, tax, tax_rate, total, payment_method, status)
                  VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL :dueDays DAY), :sub, :tax, :tr, :tot, :pm, :st)',
@@ -230,7 +232,7 @@ final class OrderCartController
             Database::execute(
                 'INSERT INTO domains (client_id, order_id, domain, registrar, registration_period, recurring_amount, registration_date, expiry_date, next_due_date, status, ns1, ns2, ns3, ns4, registrar_lock, dns_management, email_forwarding, id_protection)
                  VALUES (:cid, :oid, :dom, :reg, :yrs, :rec, CURDATE(), DATE_ADD(CURDATE(), INTERVAL :yrs2 YEAR), DATE_ADD(CURDATE(), INTERVAL :yrs3 YEAR), "Pending", :n1, :n2, :n3, :n4, 1, :dns, :em, :idp)',
-                ['cid' => $clientId, 'oid' => $orderId, 'dom' => $domain, 'reg' => $regSlug, 'yrs' => $years, 'rec' => $renewPrice, 'yrs2' => $years, 'yrs3' => $years, 'n1' => $ns1, 'n2' => $ns2, 'n3' => $ns3, 'n4' => $ns4, 'dns' => $addonDns, 'em' => $addonFwd, 'idp' => $addonIds]
+                ['cid' => $clientId, 'oid' => $orderId, 'dom' => $domain, 'reg' => $regSlug, 'yrs' => $years, 'rec' => $recurringTotal, 'yrs2' => $years, 'yrs3' => $years, 'n1' => $ns1, 'n2' => $ns2, 'n3' => $ns3, 'n4' => $ns4, 'dns' => $addonDns, 'em' => $addonFwd, 'idp' => $addonIds]
             );
             $domId = (int) Database::lastInsertId();
 
@@ -1382,7 +1384,7 @@ final class OrderCartController
                     'years'        => $yrs,
                     'unit'         => round($unit + $addonsUnit, 2),
                     'amount'       => $lineTotal,
-                    'recurring'    => round($ren, 2),
+                    'recurring'    => round($ren + $addonsUnit, 2),
                     'registrar'    => (string) ($tldRow['registrar'] ?? 'manual'),
                     'has_dns'      => $hasDns,
                     'has_email'    => $hasEmail,
@@ -1441,7 +1443,7 @@ final class OrderCartController
                         if ((int) $ad['id'] === (int) $adId) {
                             $amt = convert_currency((float) $ad['price']);
                             $extraSum += $amt;
-                            $extras[] = ['rel_type' => 'Addon', 'rel_id' => (int) $ad['id'], 'desc' => 'Addon: ' . $ad['name'], 'amount' => $amt];
+                            $extras[] = ['rel_type' => 'Addon', 'rel_id' => (int) $ad['id'], 'desc' => 'Addon: ' . $ad['name'], 'amount' => $amt, 'addon_name' => (string) $ad['name'], 'addon_cycle' => (string) ($ad['billing_cycle'] ?? 'Monthly')];
                         }
                     }
                 }
@@ -1629,7 +1631,19 @@ final class OrderCartController
                         ['iid' => $invId, 'cid' => $clientId, 'sid' => $svcId, 'd' => $p['name'] . ($r['domain'] !== '' ? " - {$r['domain']}" : '') . " ({$it['cycle']})", 'a' => $it['base'] + $it['setup'], 'tx' => $taxedFlag]
                     );
                     foreach ($it['extras'] as $ex) {
-                        Database::execute('INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed) VALUES (:iid, :cid, :rt, :ri, :d, :a, :tx)', ['iid' => $invId, 'cid' => $clientId, 'rt' => $ex['rel_type'], 'ri' => $ex['rel_id'], 'd' => $ex['desc'], 'a' => $ex['amount'], 'tx' => $taxedFlag]);
+                        $exDesc = (string) $ex['desc'];
+                        if (($ex['rel_type'] ?? '') === 'Addon' && (int) ($ex['rel_id'] ?? 0) > 0) {
+                            $adCycle  = (string) ($ex['addon_cycle'] ?? 'Monthly');
+                            $adOffset = ConfigOptionsService::cycleDateOffset($adCycle);
+                            $adDue    = $adOffset !== null ? date('Y-m-d', strtotime($adOffset)) : null;
+                            Database::execute(
+                                'INSERT INTO hosting_addons (service_id, addon_id, name, billing_cycle, recurring, next_due_date, status) VALUES (:sid, :aid, :n, :bc, :rec, :due, "Pending")',
+                                ['sid' => $svcId, 'aid' => (int) $ex['rel_id'], 'n' => (string) ($ex['addon_name'] ?? $exDesc), 'bc' => $adCycle, 'rec' => (float) $ex['amount'], 'due' => $adDue]
+                            );
+                            $haId = (int) Database::lastInsertId();
+                            $exDesc .= " [ha:{$haId}]";
+                        }
+                        Database::execute('INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount, taxed) VALUES (:iid, :cid, :rt, :ri, :d, :a, :tx)', ['iid' => $invId, 'cid' => $clientId, 'rt' => $ex['rel_type'], 'ri' => $ex['rel_id'], 'd' => $exDesc, 'a' => $ex['amount'], 'tx' => $taxedFlag]);
                     }
                     if (!empty($it['bundled_dom'])) {
                         $bd = $it['bundled_dom'];

@@ -49,8 +49,13 @@ $iid = (int) $invoice['id'];
     <div class="tab-pane fade show active position-relative" id="inv-summary">
       <div class="d-flex justify-content-between align-items-center mb-3">
         <div class="d-flex align-items-center gap-2">
-          <img src="<?= e(app_url('public/assets/img/brand/logo-horizontal.svg')) ?>" alt="BoostonBilling" height="28" class="bb-logo-light" style="width:auto;">
-          <img src="<?= e(app_url('public/assets/img/brand/logo-horizontal-dark.svg')) ?>" alt="BoostonBilling" height="28" class="bb-logo-dark" style="width:auto;">
+          <?php $admInvLogo = brand_logo_url(); ?>
+          <?php if ($admInvLogo !== ''): ?>
+            <img src="<?= e($admInvLogo) ?>" alt="<?= e($companyName ?? 'Invoice') ?>" height="28" style="width:auto;max-height:34px;">
+          <?php else: ?>
+            <img src="<?= e(app_url('public/assets/img/brand/logo-horizontal.svg')) ?>" alt="BoostonBilling" height="28" class="bb-logo-light" style="width:auto;">
+            <img src="<?= e(app_url('public/assets/img/brand/logo-horizontal-dark.svg')) ?>" alt="BoostonBilling" height="28" class="bb-logo-dark" style="width:auto;">
+          <?php endif; ?>
         </div>
         <span class="badge <?= $invoice['status'] === 'Paid' ? 'bg-success-lt' : 'bg-danger-subtle text-danger' ?>"><?= e($invoice['status']) ?></span>
       </div>

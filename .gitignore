@@ -9,6 +9,9 @@
 /storage/logs/*
 !/storage/logs/.htaccess
 !/storage/logs/.gitkeep
+/storage/backups/*
+!/storage/backups/.htaccess
+!/storage/backups/.gitkeep
 
 # OS & Editor files
 .DS_Store

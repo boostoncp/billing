@@ -32,6 +32,22 @@ final class ConfigOptionsService
         };
     }
 
+    /**
+     * Maps a billing cycle string to a strtotime() offset, or null for non-recurring cycles.
+     */
+    public static function cycleDateOffset(string $cycle): ?string
+    {
+        return match ($cycle) {
+            'Monthly'       => '+1 month',
+            'Quarterly'     => '+3 months',
+            'Semi-Annually' => '+6 months',
+            'Annually'      => '+1 year',
+            'Biennially'    => '+2 years',
+            'Triennially'   => '+3 years',
+            default         => null,
+        };
+    }
+
     public static function getProductOptions(int $productId, ?array $modCfg = null): array
     {
         if ($productId <= 0) {

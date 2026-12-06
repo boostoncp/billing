@@ -3,6 +3,7 @@ ob_start();
 $unverifiedEmail = $_SESSION['_booston_unverified_email'] ?? '';
 ?>
 <div class="mx-auto my-4" style="max-width:440px;">
+  <?php require __DIR__ . '/_brand_logo.php'; ?>
   <div class="card">
     <div class="card-header"><h1 class="card-title mb-0">Client Login</h1></div>
     <div class="card-body p-4">

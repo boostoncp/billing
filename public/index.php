@@ -223,6 +223,10 @@ $router->post('/admin/utilities/todolist/{id}/complete', [UtilitiesController::c
 $router->get('/admin/utilities/whois', [UtilitiesController::class, 'whois']);
 $router->get('/admin/utilities/database', [UtilitiesController::class, 'databaseStatus']);
 $router->post('/admin/utilities/database/backup', [UtilitiesController::class, 'downloadDatabaseBackup']);
+$router->post('/admin/utilities/database/backup-settings', [UtilitiesController::class, 'saveDatabaseBackupSettings']);
+$router->post('/admin/utilities/database/snapshot', [UtilitiesController::class, 'createDatabaseSnapshot']);
+$router->get('/admin/utilities/database/download', [UtilitiesController::class, 'downloadSavedBackup']);
+$router->post('/admin/utilities/database/delete', [UtilitiesController::class, 'deleteSavedBackup']);
 $router->get('/admin/utilities/update', [UtilitiesController::class, 'updater']);
 $router->post('/admin/utilities/update', [UtilitiesController::class, 'updater']);
 

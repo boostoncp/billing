@@ -3,6 +3,7 @@
 ob_start();
 ?>
 <div class="mx-auto my-4" style="max-width:420px;">
+  <?php require __DIR__ . '/_brand_logo.php'; ?>
   <div class="card">
     <div class="card-header"><h1 class="card-title">Choose New Password</h1></div>
     <div class="card-body p-4">

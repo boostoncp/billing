@@ -3,6 +3,7 @@ ob_start();
 $defCountry = \App\Core\Settings::get('default_country', 'BD');
 ?>
 <div class="mx-auto my-3" style="max-width:660px;">
+  <?php require __DIR__ . '/_brand_logo.php'; ?>
   <div class="card">
     <div class="card-header"><h1 class="card-title mb-0">Create Client Account</h1></div>
     <div class="card-body p-4">

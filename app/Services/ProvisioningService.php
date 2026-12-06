@@ -129,11 +129,31 @@ final class ProvisioningService
             }
         }
 
-        // Activate any pending service addons ordered via Invoice
+        // Activate pending service addons or advance next_due_date on renewal payment
         $addonItems = Database::fetchAll("SELECT rel_id, description FROM invoice_items WHERE invoice_id = :iid AND rel_type = 'Addon'", ['iid' => $invoiceId]);
         foreach ($addonItems as $ai) {
             if (preg_match('/\[ha:(\d+)\]/', (string) $ai['description'], $am)) {
-                Database::execute("UPDATE hosting_addons SET status = 'Active' WHERE id = :id AND status = 'Pending'", ['id' => (int) $am[1]]);
+                $haId = (int) $am[1];
+                $ha = Database::fetchOne('SELECT id, billing_cycle, next_due_date, status FROM hosting_addons WHERE id = :id LIMIT 1', ['id' => $haId]);
+                if (!$ha) {
+                    continue;
+                }
+                if (($ha['status'] ?? '') === 'Pending') {
+                    Database::execute("UPDATE hosting_addons SET status = 'Active' WHERE id = :id", ['id' => $haId]);
+                } elseif (in_array($ha['status'] ?? '', ['Active', 'Suspended'], true)) {
+                    $step = ConfigOptionsService::cycleDateOffset((string) ($ha['billing_cycle'] ?? 'Monthly'));
+                    $isRen = stripos((string) ($ai['description'] ?? ''), 'renewal') !== false
+                        || (!empty($ha['next_due_date']) && $ha['next_due_date'] <= date('Y-m-d'));
+                    if ($step !== null && $isRen) {
+                        $baseDue = (!empty($ha['next_due_date']) && $ha['next_due_date'] > date('Y-m-d'))
+                            ? (string) $ha['next_due_date']
+                            : date('Y-m-d');
+                        $newDue = date('Y-m-d', strtotime($baseDue . ' ' . $step));
+                        Database::execute("UPDATE hosting_addons SET status = 'Active', next_due_date = :due WHERE id = :id", ['due' => $newDue, 'id' => $haId]);
+                    } elseif (($ha['status'] ?? '') === 'Suspended') {
+                        Database::execute("UPDATE hosting_addons SET status = 'Active' WHERE id = :id", ['id' => $haId]);
+                    }
+                }
             }
         }
 

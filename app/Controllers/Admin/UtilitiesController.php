@@ -8,6 +8,7 @@ use App\Core\Cache;
 use App\Core\Database;
 use App\Core\Settings;
 use App\Services\AutomationService;
+use App\Services\DatabaseBackupService;
 
 final class UtilitiesController
 {
@@ -247,19 +248,27 @@ final class UtilitiesController
         $admin = Auth::requireAdmin();
         $tables = Database::fetchAll('SHOW TABLE STATUS');
         view('admin/utilities/database', [
-            'pageTitle'   => 'Database Status',
-            'admin'       => $admin,
-            'companyName' => Settings::get('company_name', 'Booston Billing'),
-            'version'     => Settings::get('version', '1.0.0'),
-            'cacheDriver' => Cache::driver(),
-            'tables'      => $tables,
+            'pageTitle'         => 'Database Status & Backups',
+            'admin'             => $admin,
+            'companyName'       => Settings::get('company_name', 'Booston Billing'),
+            'version'           => Settings::get('version', '1.0.0'),
+            'cacheDriver'       => Cache::driver(),
+            'tables'            => $tables,
+            'backups'           => DatabaseBackupService::listBackups(),
+            'autoBackupEnabled' => Settings::get('cron_auto_db_backup', '1') === '1',
+            'autoBackupKeep'    => max(1, min(90, (int) Settings::get('cron_auto_db_backup_keep', '7'))),
+            'lastBackupDate'    => Settings::get('cron_auto_db_backup_last_date', ''),
+            'lastBackupFile'    => Settings::get('cron_auto_db_backup_last_file', ''),
         ]);
     }
 
     public function downloadDatabaseBackup(): void
     {
         $admin = Auth::requireAdmin();
-        @set_time_limit(0);
+        if (!\App\Core\Csrf::verify()) {
+            flash('error', 'Invalid CSRF token.');
+            redirect(admin_url('utilities/database'));
+        }
         $pdo = Database::pdo();
         $dbName = (string) ($pdo->query('SELECT DATABASE()')->fetchColumn() ?: 'booston_billing');
         $dateTag = date('Y-m-d_His');
@@ -281,48 +290,89 @@ final class UtilitiesController
         header('Pragma: no-cache');
         header('Expires: 0');
 
-        echo "-- Booston Billing SQL Backup\n";
-        echo "-- Database: `{$dbName}`\n";
-        echo '-- Generated: ' . gmdate('Y-m-d H:i:s') . " UTC\n\n";
-        echo "SET NAMES utf8mb4;\n";
-        echo "SET FOREIGN_KEY_CHECKS = 0;\n\n";
-
-        $tables = $pdo->query('SHOW TABLES')->fetchAll(\PDO::FETCH_COLUMN);
-        foreach ($tables as $tbl) {
-            $safeTbl = '`' . str_replace('`', '``', (string) $tbl) . '`';
-            $createRow = $pdo->query("SHOW CREATE TABLE {$safeTbl}")->fetch(\PDO::FETCH_NUM);
-            if (!$createRow || empty($createRow[1])) {
-                continue;
-            }
-            echo "-- Table structure for {$safeTbl}\n";
-            echo "DROP TABLE IF EXISTS {$safeTbl};\n";
-            echo $createRow[1] . ";\n\n";
-
-            $stmt = $pdo->query("SELECT * FROM {$safeTbl}", \PDO::FETCH_ASSOC);
-            $batch = [];
-            $colList = '';
-            while ($row = $stmt->fetch()) {
-                if ($colList === '') {
-                    $cols = array_map(static fn($c) => '`' . str_replace('`', '``', (string) $c) . '`', array_keys($row));
-                    $colList = implode(', ', $cols);
-                }
-                $vals = [];
-                foreach ($row as $v) {
-                    $vals[] = $v === null ? 'NULL' : $pdo->quote((string) $v);
-                }
-                $batch[] = '(' . implode(', ', $vals) . ')';
-                if (count($batch) >= 100) {
-                    echo "INSERT INTO {$safeTbl} ({$colList}) VALUES\n" . implode(",\n", $batch) . ";\n";
-                    $batch = [];
-                }
-            }
-            if (!empty($batch)) {
-                echo "INSERT INTO {$safeTbl} ({$colList}) VALUES\n" . implode(",\n", $batch) . ";\n";
-            }
-            echo "\n";
-        }
-        echo "SET FOREIGN_KEY_CHECKS = 1;\n";
+        DatabaseBackupService::streamSqlDump(static function (string $chunk): void {
+            echo $chunk;
+        });
         exit;
+    }
+
+    public function saveDatabaseBackupSettings(): void
+    {
+        Auth::requireAdmin();
+        if (!\App\Core\Csrf::verify()) {
+            flash('error', 'Invalid CSRF token.');
+            redirect(admin_url('utilities/database'));
+        }
+        $enabled = !empty($_POST['cron_auto_db_backup']) ? '1' : '0';
+        $keep = max(1, min(90, (int) ($_POST['cron_auto_db_backup_keep'] ?? 7)));
+        Settings::set('cron_auto_db_backup', $enabled);
+        Settings::set('cron_auto_db_backup_keep', (string) $keep);
+        $pruned = DatabaseBackupService::pruneBackups($keep);
+        flash('success', 'Automated backup settings saved.' . ($pruned > 0 ? " Pruned {$pruned} older backup(s)." : ''));
+        redirect(admin_url('utilities/database'));
+    }
+
+    public function createDatabaseSnapshot(): void
+    {
+        $admin = Auth::requireAdmin();
+        if (!\App\Core\Csrf::verify()) {
+            flash('error', 'Invalid CSRF token.');
+            redirect(admin_url('utilities/database'));
+        }
+        $keep = max(1, min(90, (int) Settings::get('cron_auto_db_backup_keep', '7')));
+        $res = DatabaseBackupService::createCompressedBackup($keep);
+        if (!empty($res['ok'])) {
+            Settings::set('cron_auto_db_backup_last_date', date('Y-m-d'));
+            Settings::set('cron_auto_db_backup_last_file', (string) $res['filename']);
+            try {
+                Database::execute(
+                    'INSERT INTO activity_logs (client_id, description, ip_address, created_at) VALUES (NULL, :d, :ip, NOW())',
+                    ['d' => "Admin #{$admin['id']} created database snapshot {$res['filename']}", 'ip' => client_ip()]
+                );
+            } catch (\Throwable) {
+            }
+            flash('success', "Backup snapshot created: {$res['filename']}" . (!empty($res['pruned']) ? " ({$res['pruned']} old backup pruned)" : ''));
+        } else {
+            flash('error', (string) ($res['message'] ?? 'Backup creation failed.'));
+        }
+        redirect(admin_url('utilities/database'));
+    }
+
+    public function downloadSavedBackup(): void
+    {
+        Auth::requireAdmin();
+        $file = (string) ($_GET['file'] ?? '');
+        $path = DatabaseBackupService::resolveBackupPath($file);
+        if ($path === null) {
+            flash('error', 'Backup file not found.');
+            redirect(admin_url('utilities/database'));
+        }
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        $isGz = str_ends_with($path, '.gz');
+        header('Content-Type: ' . ($isGz ? 'application/gzip' : 'application/sql'));
+        header('Content-Disposition: attachment; filename="' . basename($path) . '"');
+        header('Content-Length: ' . (string) filesize($path));
+        header('Pragma: no-cache');
+        readfile($path);
+        exit;
+    }
+
+    public function deleteSavedBackup(): void
+    {
+        Auth::requireAdmin();
+        if (!\App\Core\Csrf::verify()) {
+            flash('error', 'Invalid CSRF token.');
+            redirect(admin_url('utilities/database'));
+        }
+        $file = (string) ($_POST['file'] ?? '');
+        if (DatabaseBackupService::deleteBackup($file)) {
+            flash('success', 'Deleted backup file ' . basename($file) . '.');
+        } else {
+            flash('error', 'Backup file not found.');
+        }
+        redirect(admin_url('utilities/database'));
     }
 
     public function admins(): void

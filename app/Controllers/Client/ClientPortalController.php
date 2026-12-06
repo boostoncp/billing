@@ -321,10 +321,12 @@ final class ClientPortalController
         $amt = round(convert_currency(max(0.0, (float) ($addon['price'] ?? 0))), 2);
         $invId = Database::transaction(static function () use ($c, $id, $service, $addon, $addonId, $amt): int {
             $pm = (string) ($service['payment_method'] ?: 'banktransfer');
-            $nextDue = date('Y-m-d', strtotime('+1 month'));
+            $adCycle  = (string) ($addon['billing_cycle'] ?? 'Monthly');
+            $adOffset = ConfigOptionsService::cycleDateOffset($adCycle);
+            $nextDue  = $adOffset !== null ? date('Y-m-d', strtotime($adOffset)) : null;
             Database::execute(
                 'INSERT INTO hosting_addons (service_id, addon_id, name, billing_cycle, recurring, next_due_date, status) VALUES (:sid, :aid, :n, :bc, :rec, :due, "Pending")',
-                ['sid' => $id, 'aid' => $addonId, 'n' => (string) $addon['name'], 'bc' => (string) ($addon['billing_cycle'] ?? 'Monthly'), 'rec' => $amt, 'due' => $nextDue]
+                ['sid' => $id, 'aid' => $addonId, 'n' => (string) $addon['name'], 'bc' => $adCycle, 'rec' => $amt, 'due' => $nextDue]
             );
             $haId = (int) Database::lastInsertId();
             Database::execute(

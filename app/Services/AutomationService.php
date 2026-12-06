@@ -27,6 +27,7 @@ final class AutomationService
                 'locked'              => true,
                 'invoices_generated'  => 0,
                 'domains_invoiced'    => 0,
+                'addons_invoiced'     => 0,
                 'invoices_overdue'    => 0,
                 'late_fees_applied'   => 0,
                 'services_suspended'  => 0,
@@ -38,6 +39,7 @@ final class AutomationService
                 'emails_sent'         => 0,
                 'credits_applied'     => 0,
                 'tld_prices_synced'   => 0,
+                'db_backup'           => '',
             ];
         }
 
@@ -66,6 +68,7 @@ final class AutomationService
         $stats = [
             'invoices_generated'  => 0,
             'domains_invoiced'    => 0,
+            'addons_invoiced'     => 0,
             'invoices_overdue'    => 0,
             'late_fees_applied'   => 0,
             'services_suspended'  => 0,
@@ -77,6 +80,7 @@ final class AutomationService
             'emails_sent'         => 0,
             'credits_applied'     => 0,
             'tld_prices_synced'   => 0,
+            'db_backup'           => '',
         ];
 
         $taxEnabled = Settings::get('enable_invoice_tax', '1') === '1';
@@ -178,6 +182,61 @@ final class AutomationService
             );
             if ($created) {
                 $stats['domains_invoiced']++;
+                $stats['invoices_generated']++;
+            }
+        }
+
+        // 1c. Generate renewal invoices for active recurring hosting addons
+        $addonGuardSql = $continuousGen
+            ? "AND NOT EXISTS (
+                   SELECT 1 FROM invoice_items ii
+                   JOIN invoices i ON i.id = ii.invoice_id
+                   WHERE ii.rel_type = 'Addon'
+                     AND ii.description LIKE CONCAT('%[ha:', ha.id, ']%')
+                     AND i.due_date = ha.next_due_date
+                     AND i.status != 'Cancelled'
+               )"
+            : "AND NOT EXISTS (
+                   SELECT 1 FROM invoice_items ii
+                   JOIN invoices i ON i.id = ii.invoice_id
+                   WHERE ii.rel_type = 'Addon'
+                     AND ii.description LIKE CONCAT('%[ha:', ha.id, ']%')
+                     AND i.status IN ('Unpaid', 'Overdue')
+               )";
+        $dueAddons = Database::fetchAll(
+            "SELECT ha.*, hs.client_id, hs.domain AS service_domain, c.country AS client_country, c.tax_exempt
+             FROM hosting_addons ha
+             JOIN hosting_services hs ON hs.id = ha.service_id
+             JOIN clients c ON c.id = hs.client_id
+             WHERE ha.status = 'Active'
+               AND hs.status = 'Active'
+               AND ha.billing_cycle NOT IN ('One Time', 'Free', 'Free Account')
+               AND ha.recurring > 0
+               AND ha.next_due_date IS NOT NULL
+               AND ha.next_due_date <= DATE_ADD(CURDATE(), INTERVAL :days DAY)
+               {$addonGuardSql}",
+            ['days' => $invoiceDaysBefore]
+        );
+        foreach ($dueAddons as $ha) {
+            $desc = 'Addon Renewal: ' . $ha['name']
+                . ($ha['service_domain'] !== '' ? ' (' . $ha['service_domain'] . ')' : '')
+                . " ({$ha['billing_cycle']}) [ha:{$ha['id']}]";
+            $created = self::createRenewalInvoice(
+                (int) $ha['client_id'],
+                (string) ($ha['client_country'] ?? ''),
+                !empty($ha['tax_exempt']),
+                $taxEnabled,
+                $autoApplyCredit,
+                'Addon',
+                (int) ($ha['addon_id'] ?? 0),
+                $desc,
+                (float) $ha['recurring'],
+                (string) $ha['next_due_date'],
+                $sendEmails,
+                $stats
+            );
+            if ($created) {
+                $stats['addons_invoiced']++;
                 $stats['invoices_generated']++;
             }
         }
@@ -567,6 +626,9 @@ final class AutomationService
 
         // 11. Scheduled Domain TLD Wholesale Auto-Pricing Sync
         $stats['tld_prices_synced'] = DomainPricingSyncService::runScheduledIfDue();
+
+        // 12. Daily Automated Compressed SQL Database Backup + Retention
+        $stats['db_backup'] = DatabaseBackupService::runScheduledIfDue();
 
         Settings::set('cron_last_run', date('Y-m-d H:i:s'));
         Settings::set('cron_last_summary', json_encode($stats));
