@@ -315,8 +315,16 @@ final class ClientPortalController
             $tab = 'nameservers';
         }
 
-        $nsRes   = ModuleLoader::runRegistrarAction($domain, 'GetNameservers');
-        $lockRes = ModuleLoader::runRegistrarAction($domain, 'GetRegistrarLock');
+        $domCacheKey = 'dom_live:' . $id;
+        $cachedMeta = !isset($_GET['refresh']) ? Cache::get($domCacheKey, null) : null;
+        if (is_array($cachedMeta) && isset($cachedMeta['ns'], $cachedMeta['lock'])) {
+            $nsRes   = $cachedMeta['ns'];
+            $lockRes = $cachedMeta['lock'];
+        } else {
+            $nsRes   = ModuleLoader::runRegistrarAction($domain, 'GetNameservers');
+            $lockRes = ModuleLoader::runRegistrarAction($domain, 'GetRegistrarLock');
+            Cache::set($domCacheKey, ['ns' => $nsRes, 'lock' => $lockRes], 90);
+        }
         $eppRes  = isset($_GET['epp']) ? ModuleLoader::runRegistrarAction($domain, 'GetEPPCode') : null;
 
         $defaultNs = array_values(array_filter([
@@ -395,6 +403,7 @@ final class ClientPortalController
         $regSlug = preg_replace('/[^a-z0-9_]/i', '', (string) ($domain['registrar'] ?: 'manual')) ?: 'manual';
         $act = (string) ($_POST['action'] ?? '');
         $tab = preg_replace('/[^a-z0-9_]/i', '', (string) ($_POST['tab'] ?? 'nameservers')) ?: 'nameservers';
+        Cache::forget('dom_live:' . $id);
 
         if ($act === 'save_ns') {
             $nsMode = (string) ($_POST['ns_mode'] ?? 'custom');

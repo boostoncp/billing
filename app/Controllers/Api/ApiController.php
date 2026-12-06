@@ -48,13 +48,18 @@ final class ApiController
         $adminId = (int) $cred['admin_id'];
 
         match ($action) {
-            'GetClients' => $this->getClients($input),
-            'AddClient'  => $this->addClient($input, $adminId),
-            'GetInvoices' => $this->getInvoices($input),
+            'GetClients'        => $this->getClients($input),
+            'AddClient'         => $this->addClient($input, $adminId),
+            'GetInvoices'       => $this->getInvoices($input),
             'AddInvoicePayment' => $this->addInvoicePayment($input, $adminId),
-            'ModuleCreate' => $this->moduleCreate($input, $adminId),
-            'GetSystemStats' => $this->getSystemStats(),
-            default => json_response(['result' => 'error', 'message' => 'Unsupported or missing action.'], 400),
+            'GetOrders'         => $this->getOrders($input),
+            'AcceptOrder'       => $this->acceptOrder($input, $adminId),
+            'GetServices'       => $this->getServices($input),
+            'GetTickets'        => $this->getTickets($input),
+            'OpenTicket'        => $this->openTicket($input),
+            'ModuleCreate'      => $this->moduleCreate($input, $adminId),
+            'GetSystemStats'    => $this->getSystemStats(),
+            default             => json_response(['result' => 'error', 'message' => 'Unsupported or missing action.'], 400),
         };
     }
 
@@ -131,5 +136,81 @@ final class ApiController
             'orders'  => (int) Database::fetchColumn('SELECT COUNT(*) FROM orders'),
             'unpaid'  => (int) Database::fetchColumn("SELECT COUNT(*) FROM invoices WHERE status IN ('Unpaid','Overdue')"),
         ]);
+    }
+
+    private function getOrders(array $input): never
+    {
+        $limit = min(200, max(1, (int) ($input['limitnum'] ?? 50)));
+        $cid   = (int) ($input['userid'] ?? $input['client_id'] ?? 0);
+        $rows  = $cid > 0
+            ? Database::fetchAll("SELECT id, order_num, client_id, invoice_id, amount, payment_method, status, created_at FROM orders WHERE client_id = :cid ORDER BY id DESC LIMIT {$limit}", ['cid' => $cid])
+            : Database::fetchAll("SELECT id, order_num, client_id, invoice_id, amount, payment_method, status, created_at FROM orders ORDER BY id DESC LIMIT {$limit}");
+        json_response(['result' => 'success', 'totalresults' => count($rows), 'orders' => $rows]);
+    }
+
+    private function acceptOrder(array $input, int $adminId): never
+    {
+        $oid = (int) ($input['orderid'] ?? $input['order_id'] ?? 0);
+        $ord = Database::fetchOne('SELECT * FROM orders WHERE id = :id LIMIT 1', ['id' => $oid]);
+        if (!$ord) {
+            json_response(['result' => 'error', 'message' => 'Order not found.'], 404);
+        }
+        Database::execute('UPDATE orders SET status = "Active" WHERE id = :id', ['id' => $oid]);
+        $svcs = Database::fetchAll('SELECT id FROM hosting_services WHERE order_id = :oid AND status = "Pending"', ['oid' => $oid]);
+        $provisioned = [];
+        foreach ($svcs as $s) {
+            $res = ProvisioningService::runAction((int) $s['id'], 'CreateAccount', $adminId);
+            $provisioned[] = ['service_id' => (int) $s['id'], 'ok' => !empty($res['ok']), 'message' => $res['message'] ?? ''];
+        }
+        Cache::forget('admin:dashboard:stats');
+        json_response(['result' => 'success', 'orderid' => $oid, 'provisioned' => $provisioned]);
+    }
+
+    private function getServices(array $input): never
+    {
+        $limit = min(200, max(1, (int) ($input['limitnum'] ?? 50)));
+        $cid   = (int) ($input['userid'] ?? $input['client_id'] ?? 0);
+        $rows  = $cid > 0
+            ? Database::fetchAll("SELECT hs.id, hs.client_id, hs.product_id, p.name AS product_name, hs.domain, hs.billing_cycle, hs.recurring_amount, hs.next_due_date, hs.status FROM hosting_services hs LEFT JOIN products p ON p.id = hs.product_id WHERE hs.client_id = :cid ORDER BY hs.id DESC LIMIT {$limit}", ['cid' => $cid])
+            : Database::fetchAll("SELECT hs.id, hs.client_id, hs.product_id, p.name AS product_name, hs.domain, hs.billing_cycle, hs.recurring_amount, hs.next_due_date, hs.status FROM hosting_services hs LEFT JOIN products p ON p.id = hs.product_id ORDER BY hs.id DESC LIMIT {$limit}");
+        json_response(['result' => 'success', 'totalresults' => count($rows), 'services' => $rows]);
+    }
+
+    private function getTickets(array $input): never
+    {
+        $limit = min(200, max(1, (int) ($input['limitnum'] ?? 50)));
+        $cid   = (int) ($input['userid'] ?? $input['client_id'] ?? 0);
+        $rows  = $cid > 0
+            ? Database::fetchAll("SELECT id, tid, department_id, client_id, subject, priority, status, last_reply_at FROM tickets WHERE client_id = :cid ORDER BY last_reply_at DESC LIMIT {$limit}", ['cid' => $cid])
+            : Database::fetchAll("SELECT id, tid, department_id, client_id, subject, priority, status, last_reply_at FROM tickets ORDER BY last_reply_at DESC LIMIT {$limit}");
+        json_response(['result' => 'success', 'totalresults' => count($rows), 'tickets' => $rows]);
+    }
+
+    private function openTicket(array $input): never
+    {
+        $cid     = (int) ($input['clientid'] ?? $input['userid'] ?? 0);
+        $deptId  = max(1, (int) ($input['deptid'] ?? 1));
+        $subject = trim((string) ($input['subject'] ?? ''));
+        $message = trim((string) ($input['message'] ?? ''));
+        $prio    = in_array($input['priority'] ?? 'Medium', ['Low', 'Medium', 'High'], true) ? (string) $input['priority'] : 'Medium';
+        if ($cid <= 0 || $subject === '' || $message === '') {
+            json_response(['result' => 'error', 'message' => 'clientid, subject, and message are required.'], 422);
+        }
+        $cl = Database::fetchOne('SELECT id, first_name, last_name, email FROM clients WHERE id = :id LIMIT 1', ['id' => $cid]);
+        if (!$cl) {
+            json_response(['result' => 'error', 'message' => 'Client not found.'], 404);
+        }
+        $tid = generate_ticket_tid();
+        $ticketId = Database::transaction(static function () use ($tid, $deptId, $cl, $subject, $prio, $message): int {
+            Database::execute(
+                'INSERT INTO tickets (tid, department_id, client_id, name, email, subject, priority, status, last_reply_at) VALUES (:tid, :did, :cid, :nm, :em, :sub, :pri, "Open", NOW())',
+                ['tid' => $tid, 'did' => $deptId, 'cid' => (int) $cl['id'], 'nm' => $cl['first_name'] . ' ' . $cl['last_name'], 'em' => $cl['email'], 'sub' => $subject, 'pri' => $prio]
+            );
+            $id = (int) Database::lastInsertId();
+            Database::execute('INSERT INTO ticket_replies (ticket_id, client_id, message) VALUES (:tid, :cid, :msg)', ['tid' => $id, 'cid' => (int) $cl['id'], 'msg' => $message]);
+            return $id;
+        });
+        Cache::forget('admin:dashboard:stats');
+        json_response(['result' => 'success', 'id' => $ticketId, 'tid' => $tid]);
     }
 }

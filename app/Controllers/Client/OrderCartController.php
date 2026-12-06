@@ -155,6 +155,12 @@ final class OrderCartController
             redirect(app_url('cart/domains'));
         }
 
+        $cacheKey = 'dom_chk:' . $mode . ':' . $domain;
+        $cached = Cache::get($cacheKey, null);
+        if (is_array($cached) && !empty($cached['ok'])) {
+            json_response($cached);
+        }
+
         $parts = explode('.', $domain, 2);
         $tld = '.' . ($parts[1] ?? 'com');
         $tldRow = Database::fetchOne('SELECT * FROM domain_pricing WHERE LOWER(tld) = :t LIMIT 1', ['t' => strtolower($tld)]);
@@ -307,6 +313,12 @@ final class OrderCartController
             json_response(['ok' => false, 'message' => 'Enter a valid domain name (e.g. example.com).']);
         }
 
+        $cacheKey = 'dom_chk:' . $mode . ':' . $domain;
+        $cached = Cache::get($cacheKey, null);
+        if (is_array($cached) && !empty($cached['ok'])) {
+            json_response($cached);
+        }
+
         $parts = explode('.', $domain, 2);
         $sld = $parts[0];
         $tld = '.' . ($parts[1] ?? 'com');
@@ -335,7 +347,7 @@ final class OrderCartController
                 continue;
             }
             $sDom = $sld . $sTld;
-            $sHasDns = checkdnsrr($sDom, 'ANY') || checkdnsrr($sDom, 'NS') || checkdnsrr($sDom, 'A');
+            $sHasDns = checkdnsrr($sDom, 'NS');
             $sReg = convert_currency((float) ($row['register_price'] ?? 12.99));
             $sTrn = convert_currency((float) ($row['transfer_price'] ?? 12.99));
             $suggestions[] = [
@@ -368,7 +380,7 @@ final class OrderCartController
                 : "{$domain} is already registered (Transfer available: " . format_currency($trnPrice) . '/yr).';
         }
 
-        json_response([
+        $payload = [
             'ok'                 => true,
             'domain'             => $domain,
             'sld'                => $sld,
@@ -386,7 +398,9 @@ final class OrderCartController
             'transfer_price_num' => round($trnPrice, 2),
             'suggestions'        => $suggestions,
             'message'            => $msg,
-        ]);
+        ];
+        Cache::set($cacheKey, $payload, 120);
+        json_response($payload);
     }
 
     private function probeDomainRdapAndRegistrar(string $domain, string $regSlug = 'manual'): array
@@ -405,7 +419,13 @@ final class OrderCartController
                 ModuleLoader::loadRegistrar($regSlug);
                 $fn = $regSlug . '_CheckAvailability';
                 if (function_exists($fn)) {
-                    $parts = explode('.', $domain, 2);
+                    $cacheKey = 'dom_chk:' . $mode . ':' . $domain;
+        $cached = Cache::get($cacheKey, null);
+        if (is_array($cached) && !empty($cached['ok'])) {
+            json_response($cached);
+        }
+
+        $parts = explode('.', $domain, 2);
                     $cfg = ModuleLoader::registrarConfig($regSlug);
                     $res = $fn(array_merge($cfg, [
                         'searchTerm'   => $parts[0] ?? $domain,

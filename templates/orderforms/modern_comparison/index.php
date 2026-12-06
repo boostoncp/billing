@@ -27,6 +27,8 @@ $cycleList = [
   </div>
 </div>
 
+<?php require base_path('templates/orderforms/standard_cart/_domain_bar.php'); ?>
+
 <?php if (!empty($groups)): ?>
   <ul class="nav nav-pills mb-4 gap-2">
     <?php foreach ($groups as $g): ?>
