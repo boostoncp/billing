@@ -37,7 +37,9 @@ final class MailerService
             $fromEmail = Settings::get('system_email', 'noreply@' . ($_SERVER['HTTP_HOST'] ?? 'localhost'));
         }
         $fromName = trim((string) ($opts['from_name'] ?? '')) ?: (Settings::get('smtp_from_name', '') ?: $company);
-        $wrappedBody = !empty($opts['plain_text']) ? strip_tags($htmlBody) : self::wrapHtml($htmlBody, $company, $subject);
+        $wrappedBody = !empty($opts['plain_text'])
+            ? strip_tags($htmlBody)
+            : self::wrapHtml($htmlBody, $company, $subject, (bool) ($opts['append_signature'] ?? true));
 
         $driver = Settings::get('mail_driver', 'mail');
         if ($driver === 'smtp') {
@@ -117,19 +119,23 @@ final class MailerService
             'time'         => date('H:i'),
         ], $vars);
 
+        $hasSigToken = str_contains($message, '{$signature}');
         foreach ($mergedVars as $k => $v) {
             $placeholder = '{$' . $k . '}';
             $val = (string) $v;
             $subject = str_replace($placeholder, $val, $subject);
-            $safeVal = ($k === 'signature') ? nl2br(htmlspecialchars($val, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) : htmlspecialchars($val, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $safeVal = ($k === 'signature')
+                ? self::renderSignatureHtml($val)
+                : htmlspecialchars($val, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
             $message = str_replace($placeholder, $safeVal, $message);
         }
 
         return self::send($clientId, $toEmail, $subject, $message, [
-            'from_name'  => (string) ($tpl['from_name'] ?? ''),
-            'from_email' => (string) ($tpl['from_email'] ?? ''),
-            'copy_to'    => (string) ($tpl['copy_to'] ?? ''),
-            'plain_text' => !empty($tpl['plain_text']),
+            'from_name'        => (string) ($tpl['from_name'] ?? ''),
+            'from_email'       => (string) ($tpl['from_email'] ?? ''),
+            'copy_to'          => (string) ($tpl['copy_to'] ?? ''),
+            'plain_text'       => !empty($tpl['plain_text']),
+            'append_signature' => !$hasSigToken,
         ]);
     }
 
@@ -524,14 +530,26 @@ final class MailerService
         return array_values(array_unique($out));
     }
 
-    private static function wrapHtml(string $body, string $company, string $subject): string
+    private static function renderSignatureHtml(string $sig): string
+    {
+        $sig = trim($sig);
+        if ($sig === '') {
+            return '';
+        }
+        $hasHtml = str_contains($sig, '<') && str_contains($sig, '>');
+        return $hasHtml
+            ? (string) preg_replace('#<script\b[^>]*>.*?</script>#is', '', $sig)
+            : nl2br(htmlspecialchars($sig, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
+    }
+
+    private static function wrapHtml(string $body, string $company, string $subject, bool $appendSig = true): string
     {
         if (stripos($body, '<html') !== false || stripos($body, '<!doctype') !== false) {
             return $body;
         }
         $safeCo = htmlspecialchars($company, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $safeSub = htmlspecialchars($subject, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $logoUrl = brand_logo_url('email');
+        $logoUrl = brand_logo_url('dark');
         $headerCustom = trim(Settings::get('mail_header_html', ''));
         $footerCustom = trim(Settings::get('mail_footer_html', ''));
         $sig = trim(Settings::get('mail_signature', ''));
@@ -541,15 +559,10 @@ final class MailerService
             : ($logoUrl !== ''
                 ? '<img src="' . htmlspecialchars($logoUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" alt="' . $safeCo . '" style="max-height:42px;width:auto;display:block;">'
                 : $safeCo);
-        if ($sig !== '') {
-            $hasHtml = str_contains($sig, '<') && str_contains($sig, '>');
-            $renderedSig = $hasHtml
-                ? preg_replace('#<script\b[^>]*>.*?</script>#is', '', $sig)
-                : nl2br(htmlspecialchars($sig, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
-            $sigBlock = '<div style="margin-top:20px;padding-top:14px;border-top:1px solid #e2e8f0;font-size:13px;color:#475569;">' . $renderedSig . '</div>';
-        } else {
-            $sigBlock = '';
-        }
+        $renderedSig = $appendSig ? self::renderSignatureHtml($sig) : '';
+        $sigBlock = $renderedSig !== ''
+            ? '<div style="margin-top:20px;padding-top:14px;border-top:1px solid #e2e8f0;font-size:13px;color:#475569;">' . $renderedSig . '</div>'
+            : '';
         $footerBlock = $footerCustom !== '' ? $footerCustom : ('Sent by ' . $safeCo);
 
         return '<!doctype html><html><body style="margin:0;padding:24px;background:#f4f6f9;font-family:Inter,Arial,sans-serif;color:#1e293b;">'

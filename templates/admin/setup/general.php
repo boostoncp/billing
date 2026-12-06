@@ -527,8 +527,12 @@ $activeTab = $activeTab ?? 'general';
               <textarea name="mail_footer_html" rows="3" class="form-control" placeholder="Leave blank for default company footer..."><?= e($v('mail_footer_html')) ?></textarea>
             </div>
             <div class="col-12">
-              <label class="form-label">Global Email Signature</label>
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <label class="form-label mb-0">Global Email Signature</label>
+                <a href="<?= e(admin_url('setup/email-signatures')) ?>" class="small text-decoration-none"><i class="bi bi-brush me-1"></i>Open Visual Email Signature Builder &rarr;</a>
+              </div>
               <textarea name="mail_signature" rows="2" class="form-control" placeholder="Best regards, Support Team..."><?= e($v('mail_signature')) ?></textarea>
+              <div class="form-text">Synced with the <strong>Visual Email Signature Builder</strong> (<code>{$signature}</code>). Rendered once per email whether placed in a template or appended automatically.</div>
             </div>
           </div>
         </div>
