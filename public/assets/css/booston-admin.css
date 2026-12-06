@@ -660,6 +660,22 @@ body {
   color: #94a3b8 !important;
 }
 
+.input-group-text {
+  background-color: var(--bb-surface-muted);
+  border-color: var(--bb-border);
+  color: var(--bb-text-muted);
+}
+
+.badge.bg-warning {
+  color: #0f172a !important;
+}
+
+[data-bs-theme="dark"] .modal-content {
+  background-color: var(--bb-surface);
+  border-color: var(--bb-border);
+  color: var(--bb-text);
+}
+
 .bb-logo-dark { display: none; }
 [data-bs-theme="dark"] .bb-logo-light { display: none; }
 [data-bs-theme="dark"] .bb-logo-dark { display: inline-block; }

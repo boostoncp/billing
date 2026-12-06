@@ -32,7 +32,7 @@ $todHour = (int) ($settings['cron_time_of_day'] ?? 18);
 <!-- WHMCS Top 3 Cron Status Cards -->
 <div class="row g-3 mb-3">
   <div class="col-md-4">
-    <div class="card text-white <?= $cronHealthy ? 'bg-success' : 'bg-warning text-dark' ?>">
+    <div class="card <?= $cronHealthy ? 'text-bg-success' : 'text-bg-warning' ?>">
       <div class="card-body d-flex align-items-center gap-3 py-3">
         <i class="bi <?= $cronHealthy ? 'bi-check-lg' : 'bi-exclamation-triangle' ?> fs-2"></i>
         <div>
@@ -43,7 +43,7 @@ $todHour = (int) ($settings['cron_time_of_day'] ?? 18);
     </div>
   </div>
   <div class="col-md-4">
-    <div class="card text-white bg-warning text-dark">
+    <div class="card text-bg-warning">
       <div class="card-body d-flex align-items-center gap-3 py-3">
         <i class="bi bi-calendar-check fs-2"></i>
         <div>

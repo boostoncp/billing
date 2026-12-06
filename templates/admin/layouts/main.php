@@ -53,11 +53,7 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('billing/invoices/new')) ?>">New Invoice</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('billing/quotes/new')) ?>">New Quote</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('support/tickets/open')) ?>">New Ticket</a></li>
-              <!-- Help -->
-          <li class="nav-item">
-            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
-          </li>
-        </ul>
+            </ul>
           </li>
 
           <!-- Clients -->
@@ -73,11 +69,7 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('domains')) ?>">Domain Registrations</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('cancellations')) ?>">Cancellation Requests</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('affiliates')) ?>">Manage Affiliates</a></li>
-              <!-- Help -->
-          <li class="nav-item">
-            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
-          </li>
-        </ul>
+            </ul>
           </li>
 
           <!-- Orders -->
@@ -91,11 +83,7 @@
               <li><a class="dropdown-item ps-4" href="<?= e(admin_url('orders?status=Cancelled')) ?>">- Cancelled Orders</a></li>
               <li><hr class="dropdown-divider"></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('orders/add')) ?>">Add New Order</a></li>
-              <!-- Help -->
-          <li class="nav-item">
-            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
-          </li>
-        </ul>
+            </ul>
           </li>
 
           <!-- Billing -->
@@ -108,11 +96,7 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('billing/quotes')) ?>">Quotes</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('billing/disputes')) ?>">Disputes</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('billing/gateway-log')) ?>">Gateway Log</a></li>
-              <!-- Help -->
-          <li class="nav-item">
-            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
-          </li>
-        </ul>
+            </ul>
           </li>
 
           <!-- Support -->
@@ -127,11 +111,7 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('support/downloads')) ?>">Downloads</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('support/kb')) ?>">Knowledgebase</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('support/network-issues')) ?>">Network Issues</a></li>
-              <!-- Help -->
-          <li class="nav-item">
-            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
-          </li>
-        </ul>
+            </ul>
           </li>
 
           <!-- Reports -->
@@ -144,11 +124,7 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('reports?report=annual_income_report')) ?>">Annual Income Report</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('reports?report=new_customers')) ?>">New Customers</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('reports?report=pdf_batch')) ?>">Batch Invoice PDF Export</a></li>
-              <!-- Help -->
-          <li class="nav-item">
-            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
-          </li>
-        </ul>
+            </ul>
           </li>
 
           <!-- Utilities -->
@@ -169,11 +145,7 @@
               <li><a class="dropdown-item" href="<?= e(admin_url('utilities/phpinfo')) ?>">PHP Info</a></li>
               <li><hr class="dropdown-divider"></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('utilities/whmcs-migrator')) ?>">1-Click WHMCS Migrator</a></li>
-              <!-- Help -->
-          <li class="nav-item">
-            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
-          </li>
-        </ul>
+            </ul>
           </li>
 
           <!-- Addons -->
@@ -182,11 +154,7 @@
             <ul class="dropdown-menu">
               <li><a class="dropdown-item" href="<?= e(admin_url('addons')) ?>">Manage Addons</a></li>
               <li><a class="dropdown-item" href="<?= e(admin_url('setup/addons')) ?>">Addon Modules</a></li>
-              <!-- Help -->
-          <li class="nav-item">
-            <a class="nav-link" href="<?= e(admin_url('setup/health')) ?>" title="System Health &amp; Help"><i class="bi bi-question-circle"></i></a>
-          </li>
-        </ul>
+            </ul>
           </li>
           <!-- Help -->
           <li class="nav-item">
