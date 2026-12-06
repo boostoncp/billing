@@ -568,3 +568,30 @@ if (!function_exists('gateway_display_name')) {
         return ucwords(str_replace(['_', '-'], ' ', $slug));
     }
 }
+
+if (!function_exists('billing_countries')) {
+    function billing_countries(): array
+    {
+        return [
+            'BD' => 'Bangladesh',
+            'US' => 'United States',
+            'GB' => 'United Kingdom',
+            'CA' => 'Canada',
+            'AU' => 'Australia',
+            'IN' => 'India',
+            'PK' => 'Pakistan',
+            'SG' => 'Singapore',
+            'MY' => 'Malaysia',
+            'AE' => 'United Arab Emirates',
+            'SA' => 'Saudi Arabia',
+            'DE' => 'Germany',
+            'FR' => 'France',
+            'NL' => 'Netherlands',
+            'JP' => 'Japan',
+            'TR' => 'Turkey',
+            'ID' => 'Indonesia',
+            'NG' => 'Nigeria',
+            'ZA' => 'South Africa',
+        ];
+    }
+}

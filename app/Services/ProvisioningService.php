@@ -56,6 +56,20 @@ final class ProvisioningService
 
     public static function provisionPaidInvoice(int $invoiceId): void
     {
+        if (Settings::get('enable_email_verification', '1') === '1' && Settings::get('require_email_verify_provision', '0') === '1') {
+            $invCl = Database::fetchOne(
+                'SELECT c.id, c.email_verified FROM invoices i INNER JOIN clients c ON c.id = i.client_id WHERE i.id = :iid LIMIT 1',
+                ['iid' => $invoiceId]
+            );
+            if ($invCl && isset($invCl['email_verified']) && (int) $invCl['email_verified'] === 0) {
+                Database::execute(
+                    'INSERT INTO activity_logs (client_id, description, ip_address, created_at) VALUES (:cid, :d, "127.0.0.1", NOW())',
+                    ['cid' => (int) $invCl['id'], 'd' => "Provisioning held for Invoice #{$invoiceId} until client email is verified."]
+                );
+                return;
+            }
+        }
+
         if (Settings::get('sequential_paid_numbering', '0') === '1') {
             $seq = max(1, (int) Settings::get('sequential_paid_next', '1'));
             $fmt = trim(Settings::get('sequential_paid_format', 'INV-{NUMBER}')) ?: 'INV-{NUMBER}';

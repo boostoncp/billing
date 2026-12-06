@@ -183,6 +183,7 @@ final class SetupController
             'credit_enabled', 'credit_require_active_order',
             'affiliate_enabled',
             'password_require_strong', 'allow_client_pw_reset',
+            'enable_email_verification', 'require_email_verify_login', 'require_email_verify_provision',
             'allow_client_email_change', 'allow_client_contacts', 'allow_client_cancel',
             'marketing_emails_optin', 'display_errors', 'sql_debug_mode', 'whmcs_bridge_enabled',
         ];

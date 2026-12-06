@@ -163,7 +163,7 @@ final class Auth
     public static function attemptClientStatus(string $email, string $password): string
     {
         $client = Database::fetchOne(
-            'SELECT id, first_name, last_name, email, password_hash, status, two_factor_secret FROM clients WHERE email = :e LIMIT 1',
+            'SELECT id, first_name, last_name, email, password_hash, status, two_factor_secret, email_verified FROM clients WHERE email = :e LIMIT 1',
             ['e' => $email]
         );
         if (!$client || $client['status'] === 'Closed') {
@@ -177,6 +177,13 @@ final class Auth
                 'ph' => self::hashPassword($password),
                 'id' => (int) $client['id'],
             ]);
+        }
+        if (Settings::get('enable_email_verification', '1') === '1'
+            && Settings::get('require_email_verify_login', '0') === '1'
+            && isset($client['email_verified']) && (int) $client['email_verified'] === 0) {
+            $_SESSION['_booston_unverified_email'] = (string) $client['email'];
+            $_SESSION['_booston_unverified_cid']   = (int) $client['id'];
+            return 'unverified';
         }
         if (!empty($client['two_factor_secret'])) {
             $_SESSION['_booston_client_pending_2fa'] = [

@@ -38,6 +38,8 @@ $router->get('/password/reset/{token}', [ClientAuthController::class, 'showReset
 $router->post('/password/reset/{token}', [ClientAuthController::class, 'resetPassword']);
 $router->get('/register', [ClientAuthController::class, 'showRegister']);
 $router->post('/register', [ClientAuthController::class, 'register']);
+$router->get('/verify-email/{token}', [ClientAuthController::class, 'verifyEmail']);
+$router->post('/verify-email/resend', [ClientAuthController::class, 'resendVerification']);
 $router->post('/logout', [ClientAuthController::class, 'logout']);
 
 $router->get('/client', [ClientPortalController::class, 'dashboard']);

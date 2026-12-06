@@ -44,16 +44,32 @@ $emails   = $tabData['recent_emails'] ?? [];
         <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">First Name</span><span><?= e($client['first_name']) ?></span></div>
         <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">Last Name</span><span><?= e($client['last_name'] ?: '-') ?></span></div>
         <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">Company Name</span><span><?= e($client['company_name'] ?: '-') ?></span></div>
-        <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">Email Address</span><span class="text-truncate ms-2"><?= e($client['email']) ?></span></div>
+        <div class="d-flex justify-content-between py-1 border-bottom">
+          <span class="text-secondary">Email Address</span>
+          <span class="text-truncate ms-2">
+            <?= e($client['email']) ?>
+            <?php if (!isset($client['email_verified']) || !empty($client['email_verified'])): ?>
+              <span class="badge text-bg-success ms-1">Verified</span>
+            <?php else: ?>
+              <span class="badge text-bg-warning ms-1">Unverified</span>
+            <?php endif; ?>
+          </span>
+        </div>
         <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">Address 1</span><span class="text-end ms-2"><?= e($client['address1'] ?: '-') ?></span></div>
         <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">Address 2</span><span class="text-end ms-2"><?= e($client['address2'] ?: '-') ?></span></div>
         <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">City / State</span><span><?= e(trim($client['city'] . ' ' . $client['state']) ?: '-') ?></span></div>
         <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">Postcode</span><span><?= e($client['postcode'] ?: '-') ?></span></div>
         <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">Country</span><span><?= e($client['country']) ?></span></div>
         <div class="d-flex justify-content-between py-1 mb-2"><span class="text-secondary">Phone Number</span><span><?= e($client['phone'] ?: '-') ?></span></div>
-        <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>" class="m-0 pt-2 border-top d-flex justify-content-between align-items-center">
+        <form method="post" action="<?= e(admin_url("clients/{$cid}/action")) ?>" class="m-0 pt-2 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
           <?= \App\Core\Csrf::field() ?>
           <button type="submit" name="action" value="login_as_client" class="btn btn-link btn-sm p-0 text-decoration-none"><i class="bi bi-box-arrow-in-right me-1"></i>Login as Owner</button>
+          <?php if (isset($client['email_verified']) && empty($client['email_verified'])): ?>
+            <div class="d-flex gap-2">
+              <button type="submit" name="action" value="resend_verification_email" class="btn btn-link btn-sm p-0 text-decoration-none text-warning">Resend Verify</button>
+              <button type="submit" name="action" value="mark_email_verified" class="btn btn-link btn-sm p-0 text-decoration-none text-success">Mark Verified</button>
+            </div>
+          <?php endif; ?>
           <a href="<?= e(admin_url("clients/{$cid}?tab=users")) ?>" class="small text-decoration-none">Security / 2FA</a>
         </form>
       </div>

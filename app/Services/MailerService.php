@@ -155,6 +155,11 @@ final class MailerService
                 'subject' => 'Welcome to {$company_name}!',
                 'message' => '<p>Dear {$client_name},</p><p>Thank you for creating an account with <strong>{$company_name}</strong>.</p><p>You can manage your hosting services, domains, invoices, and support tickets anytime from your Client Area:</p><p><a href="{$system_url}/client">{$system_url}/client</a></p>',
             ],
+            'Client Email Verification' => [
+                'type'    => 'general',
+                'subject' => 'Confirm Your Email Address — {$company_name}',
+                'message' => '<p>Dear {$client_name},</p><p>Please verify your email address to activate full access to your <strong>{$company_name}</strong> account:</p><p><a href="{$verify_url}">{$verify_url}</a></p><p>If you did not create this account, please ignore this email.</p>',
+            ],
             'Client Password Reset' => [
                 'type'    => 'general',
                 'subject' => 'Password Reset Request — {$company_name}',

@@ -10,11 +10,15 @@ $currentPath = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '/';
 $showSidebar = $clientUser && (str_contains($currentPath, '/client'));
 
 $sidebarClient = null;
-if ($showSidebar) {
+$emailUnverifiedBanner = false;
+if ($clientUser) {
     $sidebarClient = \App\Core\Database::fetchOne(
-        'SELECT id, first_name, last_name, company_name, email, credit, status FROM clients WHERE id = :id LIMIT 1',
+        'SELECT id, first_name, last_name, company_name, email, credit, status, email_verified FROM clients WHERE id = :id LIMIT 1',
         ['id' => (int) $clientUser['id']]
     );
+    if ($sidebarClient && \App\Core\Settings::get('enable_email_verification', '1') === '1' && isset($sidebarClient['email_verified']) && (int) $sidebarClient['email_verified'] === 0) {
+        $emailUnverifiedBanner = true;
+    }
 }
 ?>
 <!doctype html>
@@ -252,11 +256,33 @@ if ($showSidebar) {
       </button>
 
       <main class="bb-main">
+        <?php if ($emailUnverifiedBanner && $sidebarClient): ?>
+          <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 small mb-3">
+            <div><i class="bi bi-envelope-exclamation me-1"></i>Please verify your email address (<strong><?= e($sidebarClient['email']) ?></strong>). Check your inbox or click Resend.</div>
+            <form method="post" action="<?= e(app_url('verify-email/resend')) ?>" class="m-0">
+              <?= \App\Core\Csrf::field() ?>
+              <button type="submit" class="btn btn-sm btn-warning py-0 px-2">Resend Verification Email</button>
+            </form>
+          </div>
+        <?php endif; ?>
+        <?php if ($_ufS = flash('success')): ?><div class="alert alert-success py-2 small"><?= e($_ufS) ?></div><?php endif; ?>
+        <?php if ($_ufE = flash('error')): ?><div class="alert alert-danger py-2 small"><?= e($_ufE) ?></div><?php endif; ?>
         <?= $content ?>
       </main>
     </div>
   <?php else: ?>
     <main class="container py-4 flex-fill">
+      <?php if ($emailUnverifiedBanner && $sidebarClient): ?>
+        <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 small mb-3">
+          <div><i class="bi bi-envelope-exclamation me-1"></i>Please verify your email address (<strong><?= e($sidebarClient['email']) ?></strong>).</div>
+          <form method="post" action="<?= e(app_url('verify-email/resend')) ?>" class="m-0">
+            <?= \App\Core\Csrf::field() ?>
+            <button type="submit" class="btn btn-sm btn-warning py-0 px-2">Resend Verification Email</button>
+          </form>
+        </div>
+      <?php endif; ?>
+      <?php if ($_ufS = flash('success')): ?><div class="alert alert-success py-2 small"><?= e($_ufS) ?></div><?php endif; ?>
+      <?php if ($_ufE = flash('error')): ?><div class="alert alert-danger py-2 small"><?= e($_ufE) ?></div><?php endif; ?>
       <?= $content ?>
     </main>
   <?php endif; ?>

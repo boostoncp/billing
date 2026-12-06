@@ -1290,38 +1290,75 @@ final class OrderCartController
         if ($authMode === 'login') {
             $email = trim((string) ($_POST['login_email'] ?? ''));
             $pass  = (string) ($_POST['login_password'] ?? '');
-            $row   = Database::fetchOne('SELECT id, password_hash, status FROM clients WHERE LOWER(email) = :e LIMIT 1', ['e' => strtolower($email)]);
-            if (!$row || !Auth::verifyPassword($pass, (string) $row['password_hash'])) {
+            $status = Auth::attemptClientStatus($email, $pass);
+            if ($status === 'unverified') {
+                flash('error', 'Please verify your email address before signing in.');
+                redirect(app_url('login'));
+            }
+            if ($status === '2fa') {
+                $_SESSION['_bb_after_login_url'] = $failUrl;
+                flash('error', 'Two-Factor Authentication is enabled on your account. Please enter your 6-digit code to return to checkout.');
+                redirect(app_url('2fa'));
+            }
+            if ($status !== 'ok') {
                 flash('error', 'Invalid email or password. Please check your credentials and try again.');
                 redirect($failUrl);
             }
-            if (($row['status'] ?? 'Active') === 'Closed') {
-                flash('error', 'This client account is closed. Please contact support.');
-                redirect($failUrl);
-            }
-            Auth::loginClientById((int) $row['id']);
-            return (int) $row['id'];
+            $cl = Auth::client();
+            return (int) ($cl['id'] ?? 0);
         }
 
         $first = trim((string) ($_POST['first_name'] ?? ''));
         $last  = trim((string) ($_POST['last_name'] ?? ''));
+        $comp  = trim((string) ($_POST['company_name'] ?? ''));
         $email = trim((string) ($_POST['email'] ?? ''));
+        $phone = trim((string) ($_POST['phone'] ?? ''));
+        $addr1 = trim((string) ($_POST['address1'] ?? ''));
+        $city  = trim((string) ($_POST['city'] ?? ''));
+        $state = trim((string) ($_POST['state'] ?? ''));
+        $zip   = trim((string) ($_POST['postcode'] ?? ''));
+        $ctry  = strtoupper(substr(preg_replace('/[^a-z]/i', '', (string) ($_POST['country'] ?? Settings::get('default_country', 'BD'))), 0, 2)) ?: 'BD';
         $pass  = (string) ($_POST['password'] ?? '');
         $pwErr = check_password_policy($pass);
         if ($first === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || $pwErr !== null) {
             flash('error', $pwErr ?: 'Please sign in or enter valid registration details.');
             redirect($failUrl);
         }
+        if ($phone === '' || $addr1 === '' || $city === '' || $zip === '') {
+            flash('error', 'Please fill in your Phone Number and Billing Address (Street, City, Postcode).');
+            redirect($failUrl);
+        }
         if (Database::fetchColumn('SELECT id FROM clients WHERE LOWER(email) = :e LIMIT 1', ['e' => strtolower($email)])) {
             flash('error', 'An account with this email already exists. Switch to the "Existing Customer" tab above to sign in.');
             redirect($failUrl);
         }
+        $verifyEnabled = Settings::get('enable_email_verification', '1') === '1';
         Database::execute(
-            'INSERT INTO clients (first_name, last_name, email, password_hash, currency_id, status, created_at) VALUES (:fn, :ln, :em, :pw, :cur, "Active", NOW())',
-            ['fn' => $first, 'ln' => $last, 'em' => $email, 'pw' => Auth::hashPassword($pass), 'cur' => $curId]
+            'INSERT INTO clients (first_name, last_name, company_name, email, email_verified, password_hash, address1, city, state, postcode, country, phone, currency_id, status, created_at)
+             VALUES (:fn, :ln, :co, :em, :ev, :pw, :a1, :ct, :st, :zp, :cn, :ph, :cur, "Active", NOW())',
+            [
+                'fn'  => $first,
+                'ln'  => $last,
+                'co'  => $comp,
+                'em'  => $email,
+                'ev'  => $verifyEnabled ? 0 : 1,
+                'pw'  => Auth::hashPassword($pass),
+                'a1'  => $addr1,
+                'ct'  => $city,
+                'st'  => $state,
+                'zp'  => $zip,
+                'cn'  => $ctry,
+                'ph'  => $phone,
+                'cur' => $curId,
+            ]
         );
         $clientId = (int) Database::lastInsertId();
+        Cache::forget('admin:dashboard:stats');
+        HookEngine::run('ClientAdd', ['client_id' => $clientId, 'email' => $email]);
         MailerService::sendTemplate('Client Signup Welcome Email', $clientId);
+        if ($verifyEnabled) {
+            ClientAuthController::issueEmailVerification($clientId);
+        }
         Auth::loginClientById($clientId);
         return $clientId;
     }

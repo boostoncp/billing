@@ -686,6 +686,28 @@ $activeTab = $activeTab ?? 'general';
                 <span class="form-check-label">Allow Clients to Use Forgot Password / Self-Service Reset</span>
               </label>
             </div>
+            <div class="col-12"><hr class="my-1"><h4 class="h6 fw-semibold mb-0">Client Email Verification (WHMCS-Parity)</h4></div>
+            <div class="col-md-4">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="enable_email_verification" value="1" class="form-check-input" <?= $isOn('enable_email_verification', '1') ? 'checked' : '' ?>>
+                <span class="form-check-label fw-medium">Enable Client Email Verification</span>
+              </label>
+              <div class="form-text">Sends verification link on signup &amp; shows verification notice in Client Area until confirmed.</div>
+            </div>
+            <div class="col-md-4">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="require_email_verify_login" value="1" class="form-check-input" <?= $isOn('require_email_verify_login', '0') ? 'checked' : '' ?>>
+                <span class="form-check-label">Block Portal Login Until Verified</span>
+              </label>
+              <div class="form-text">Keep OFF for frictionless WHMCS-style ordering; turn ON to require email click before login.</div>
+            </div>
+            <div class="col-md-4">
+              <label class="form-check form-switch">
+                <input type="checkbox" name="require_email_verify_provision" value="1" class="form-check-input" <?= $isOn('require_email_verify_provision', '0') ? 'checked' : '' ?>>
+                <span class="form-check-label">Hold Auto-Provisioning Until Verified</span>
+              </label>
+              <div class="form-text">Waits to auto-create servers/domains on paid invoices until client verifies email.</div>
+            </div>
             <div class="col-12">
               <label class="form-label">API IP Access Allowlist (Optional)</label>
               <textarea name="api_allowed_ips" rows="2" class="form-control" placeholder="One IP per line or comma-separated (leave empty to allow all authenticated API requests)"><?= e($v('api_allowed_ips')) ?></textarea>

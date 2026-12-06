@@ -44,6 +44,10 @@ final class ClientAuthController
         }
 
         $status = Auth::attemptClientStatus($email, $password);
+        if ($status === 'unverified') {
+            flash('error', 'Please verify your email address before signing in. Use the Resend button below if needed.');
+            redirect(app_url('login'));
+        }
         if ($status === '2fa') {
             redirect(app_url('2fa'));
         }
@@ -51,7 +55,9 @@ final class ClientAuthController
             flash('error', 'Invalid email or password.');
             redirect(app_url('login'));
         }
-        redirect(app_url('client'));
+        $nextUrl = (string) ($_SESSION['_bb_after_login_url'] ?? '');
+        unset($_SESSION['_bb_after_login_url']);
+        redirect($nextUrl !== '' ? $nextUrl : app_url('client'));
     }
 
     public function show2fa(): void
@@ -94,7 +100,9 @@ final class ClientAuthController
         }
         unset($_SESSION['_booston_client_pending_2fa']);
         Auth::loginClientById($clientId);
-        redirect(app_url('client'));
+        $nextUrl = (string) ($_SESSION['_bb_after_login_url'] ?? '');
+        unset($_SESSION['_bb_after_login_url']);
+        redirect($nextUrl !== '' ? $nextUrl : app_url('client'));
     }
 
     public function showRegister(): void
@@ -116,7 +124,14 @@ final class ClientAuthController
         $comp  = trim((string) ($_POST['company_name'] ?? ''));
         $email = trim((string) ($_POST['email'] ?? ''));
         $phone = trim((string) ($_POST['phone'] ?? ''));
+        $addr1 = trim((string) ($_POST['address1'] ?? ''));
+        $addr2 = trim((string) ($_POST['address2'] ?? ''));
+        $city  = trim((string) ($_POST['city'] ?? ''));
+        $state = trim((string) ($_POST['state'] ?? ''));
+        $zip   = trim((string) ($_POST['postcode'] ?? ''));
+        $ctry  = strtoupper(substr(preg_replace('/[^a-z]/i', '', (string) ($_POST['country'] ?? Settings::get('default_country', 'BD'))), 0, 2)) ?: 'BD';
         $pass  = (string) ($_POST['password'] ?? '');
+        $conf  = (string) ($_POST['password_confirm'] ?? $pass);
 
         if (!verify_captcha()) {
             flash('error', 'CAPTCHA verification failed. Please try again.');
@@ -128,30 +143,105 @@ final class ClientAuthController
             flash('error', $pwErr ?: 'First name and valid email are required.');
             redirect(app_url('register'));
         }
+        if ($pass !== $conf) {
+            flash('error', 'Password and Confirm Password do not match.');
+            redirect(app_url('register'));
+        }
+        if ($addr1 === '' || $city === '' || $zip === '' || $phone === '') {
+            flash('error', 'Phone number and billing address (Street, City, Postcode) are required.');
+            redirect(app_url('register'));
+        }
 
-        if (Database::fetchColumn('SELECT id FROM clients WHERE email = :e LIMIT 1', ['e' => $email])) {
+        if (Database::fetchColumn('SELECT id FROM clients WHERE LOWER(email) = :e LIMIT 1', ['e' => strtolower($email)])) {
             flash('error', 'An account with this email already exists.');
             redirect(app_url('register'));
         }
 
+        $curId = (int) (active_currency()['id'] ?? 1);
+        $verifyEnabled = Settings::get('enable_email_verification', '1') === '1';
+
         Database::execute(
-            'INSERT INTO clients (first_name, last_name, company_name, email, password_hash, phone, status, created_at)
-             VALUES (:fn, :ln, :co, :em, :pw, :ph, "Active", NOW())',
+            'INSERT INTO clients (first_name, last_name, company_name, email, email_verified, password_hash, address1, address2, city, state, postcode, country, phone, currency_id, status, created_at)
+             VALUES (:fn, :ln, :co, :em, :ev, :pw, :a1, :a2, :ct, :st, :zp, :cn, :ph, :cur, "Active", NOW())',
             [
-                'fn' => $first,
-                'ln' => $last,
-                'co' => $comp,
-                'em' => $email,
-                'pw' => Auth::hashPassword($pass),
-                'ph' => $phone,
+                'fn'  => $first,
+                'ln'  => $last,
+                'co'  => $comp,
+                'em'  => $email,
+                'ev'  => $verifyEnabled ? 0 : 1,
+                'pw'  => Auth::hashPassword($pass),
+                'a1'  => $addr1,
+                'a2'  => $addr2,
+                'ct'  => $city,
+                'st'  => $state,
+                'zp'  => $zip,
+                'cn'  => $ctry,
+                'ph'  => $phone,
+                'cur' => $curId,
             ]
         );
         $clientId = (int) Database::lastInsertId();
         Cache::forget('admin:dashboard:stats');
         HookEngine::run('ClientAdd', ['client_id' => $clientId, 'email' => $email]);
         MailerService::sendTemplate('Client Signup Welcome Email', $clientId);
+
+        if ($verifyEnabled) {
+            self::issueEmailVerification($clientId);
+            if (Settings::get('require_email_verify_login', '0') === '1') {
+                $_SESSION['_booston_unverified_email'] = $email;
+                $_SESSION['_booston_unverified_cid']   = $clientId;
+                flash('success', 'Account created! Please click the verification link sent to ' . $email . ' before signing in.');
+                redirect(app_url('login'));
+            }
+        }
+
         Auth::loginClientById($clientId);
         redirect(app_url('client'));
+    }
+
+    public static function issueEmailVerification(int $clientId): bool
+    {
+        $rawToken = bin2hex(random_bytes(32));
+        Database::execute(
+            'UPDATE clients SET email_verified = 0, email_verify_token = :tok WHERE id = :id',
+            ['tok' => hash('sha256', $rawToken), 'id' => $clientId]
+        );
+        return MailerService::sendTemplate('Client Email Verification', $clientId, [
+            'verify_url' => app_url("verify-email/{$rawToken}"),
+        ]);
+    }
+
+    public function verifyEmail(array $params): void
+    {
+        $rawToken = trim((string) ($params['token'] ?? ''));
+        $row = $rawToken !== ''
+            ? Database::fetchOne('SELECT id, email FROM clients WHERE email_verify_token = :t LIMIT 1', ['t' => hash('sha256', $rawToken)])
+            : null;
+        if (!$row) {
+            flash('error', 'Verification link is invalid or has already been used.');
+            redirect(app_url(Auth::checkClient() ? 'client' : 'login'));
+        }
+        Database::execute(
+            'UPDATE clients SET email_verified = 1, email_verify_token = NULL, email_verified_at = NOW() WHERE id = :id',
+            ['id' => (int) $row['id']]
+        );
+        unset($_SESSION['_booston_unverified_email'], $_SESSION['_booston_unverified_cid']);
+        flash('success', 'Your email address (' . $row['email'] . ') has been verified!');
+        redirect(app_url(Auth::checkClient() ? 'client' : 'login'));
+    }
+
+    public function resendVerification(): void
+    {
+        $client = Auth::client();
+        $cid = $client ? (int) $client['id'] : (int) ($_SESSION['_booston_unverified_cid'] ?? 0);
+        if ($cid <= 0) {
+            flash('error', 'Please sign in first to resend the verification email.');
+            redirect(app_url('login'));
+        }
+        $sent = self::issueEmailVerification($cid);
+        flash($sent ? 'success' : 'error', $sent ? 'Verification email sent! Please check your inbox and spam folder.' : 'Could not send email (check SMTP settings).');
+        $ref = (string) ($_SERVER['HTTP_REFERER'] ?? '');
+        redirect($ref !== '' && str_starts_with($ref, app_url()) ? $ref : app_url($client ? 'client' : 'login'));
     }
 
     public function showForgot(): void

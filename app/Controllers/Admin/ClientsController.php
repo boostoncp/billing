@@ -737,6 +737,12 @@ final class ClientsController
             Database::execute('UPDATE clients SET two_factor_secret = NULL WHERE id = :id', ['id' => $clientId]);
             flash('success', 'Client 2FA disabled.');
             redirect(admin_url("clients/{$clientId}?tab=users"));
+        } elseif ($action === 'mark_email_verified') {
+            Database::execute('UPDATE clients SET email_verified = 1, email_verify_token = NULL, email_verified_at = NOW() WHERE id = :id', ['id' => $clientId]);
+            flash('success', 'Client email marked as verified.');
+        } elseif ($action === 'resend_verification_email') {
+            $ok = \App\Controllers\Client\ClientAuthController::issueEmailVerification($clientId);
+            flash($ok ? 'success' : 'error', $ok ? 'Verification email sent to ' . $client['email'] . '.' : 'Failed to send verification email.');
         } elseif ($action === 'activate_affiliate') {
             Database::execute('INSERT IGNORE INTO affiliates (client_id) VALUES (:cid)', ['cid' => $clientId]);
             flash('success', 'Client activated as affiliate.');
