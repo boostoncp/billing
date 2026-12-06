@@ -441,7 +441,7 @@ $slabs = is_array($sc['slabs'] ?? null) ? $sc['slabs'] : [];
     try {
       const fd = new FormData(syncForm);
       fd.set('action', 'sync_preview');
-      const resp = await fetch(syncForm.action, { method: 'POST', body: fd, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+      const resp = await fetch(syncForm.getAttribute('action'), { method: 'POST', body: fd, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
       const rawTxt = await resp.text();
       let data;
       try {
