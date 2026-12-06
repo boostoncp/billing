@@ -575,7 +575,7 @@ body {
   -webkit-appearance: none !important;
   -moz-appearance: none !important;
   white-space: nowrap;
-  padding-right: 2rem;
+  padding-right: 2.25rem !important;
 }
 .form-select::picker-icon {
   display: none !important;

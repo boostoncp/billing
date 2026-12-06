@@ -93,7 +93,7 @@ $defaultUnit = $tldPricingMap['.com'][$initMode === 'transfer' ? 'trn' : 'reg']
                   <option value="register" <?= $initMode === 'register' ? 'selected' : '' ?>>Register New</option>
                 <?php endif; ?>
                 <?php if ($allowTrn): ?>
-                  <option value="transfer" <?= $initMode === 'transfer' ? 'selected' : '' ?>>Transfer Domain</option>
+                  <option value="transfer" <?= $initMode === 'transfer' ? 'selected' : '' ?>>Transfer</option>
                 <?php endif; ?>
               </select>
             </div>
@@ -240,7 +240,7 @@ $defaultUnit = $tldPricingMap['.com'][$initMode === 'transfer' ? 'trn' : 'reg']
   const taxRate    = <?= json_encode($taxRate) ?>;
   const curPre     = <?= json_encode($curPrefix) ?>;
   const curSuf     = <?= json_encode($curSuffix) ?>;
-  const csrfToken  = document.querySelector('#bb-dom-order-form input[name="_csrf"]')?.value || '';
+  const csrfToken  = document.querySelector('#bb-dom-order-form input[name="_token"]')?.value || '';
 
   const modeSel  = document.getElementById('bb-dom-mode');
   const yearsSel = document.getElementById('bb-dom-years');
@@ -322,7 +322,7 @@ $defaultUnit = $tldPricingMap['.com'][$initMode === 'transfer' ? 'trn' : 'reg']
 
   async function ajaxAddDomain(dom, mode, btn) {
     const fd = new FormData();
-    fd.append('_csrf', csrfToken);
+    fd.append('_token', csrfToken);
     fd.append('domain', dom);
     fd.append('mode', mode);
     fd.append('years', yearsSel?.value || '1');
@@ -419,9 +419,9 @@ $defaultUnit = $tldPricingMap['.com'][$initMode === 'transfer' ? 'trn' : 'reg']
             ? '<span class="badge text-bg-success-subtle text-success border">Available</span>'
             : '<span class="badge text-bg-secondary-subtle text-secondary border">Taken</span>';
           const btns = s.available
-            ? '<div class="d-flex gap-1"><button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 bb-ajax-add" data-dom="' + esc(s.domain) + '" data-mode="register">+ Add (' + esc(s.register_price) + ')</button><button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 bb-pick-dom" data-dom="' + esc(s.domain) + '" data-mode="register" title="Configure below"><i class="bi bi-sliders"></i></button></div>'
-            : '<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 bb-pick-dom" data-dom="' + esc(s.domain) + '" data-mode="transfer">Transfer</button>';
-          return '<div class="col-md-6"><div class="border rounded px-2 py-2 d-flex justify-content-between align-items-center gap-2 small"><div><span class="fw-medium">' + esc(s.domain) + '</span> ' + stBadge + '</div>' + btns + '</div></div>';
+            ? '<div class="d-flex gap-1 flex-shrink-0"><button type="button" class="btn btn-sm btn-outline-primary py-1 px-2 text-nowrap bb-ajax-add" data-dom="' + esc(s.domain) + '" data-mode="register">+ ' + esc(s.register_price) + '</button><button type="button" class="btn btn-sm btn-outline-secondary py-1 px-2 bb-pick-dom" data-dom="' + esc(s.domain) + '" data-mode="register" title="Configure below"><i class="bi bi-sliders"></i></button></div>'
+            : '<button type="button" class="btn btn-sm btn-outline-secondary py-1 px-2 flex-shrink-0 text-nowrap bb-pick-dom" data-dom="' + esc(s.domain) + '" data-mode="transfer">Transfer</button>';
+          return '<div class="col-md-6"><div class="border rounded px-2 py-2 d-flex justify-content-between align-items-center gap-2 small overflow-hidden"><div class="text-truncate" style="min-width:0;"><div class="fw-medium text-truncate">' + esc(s.domain) + '</div>' + stBadge + '</div>' + btns + '</div></div>';
         }).join('');
         sugBox.classList.remove('d-none');
       }
