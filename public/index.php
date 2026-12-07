@@ -81,6 +81,7 @@ $router->get('/client/emails', [ClientPortalController::class, 'emails']);
 
 $router->get('/announcements', [ClientPortalController::class, 'announcements']);
 $router->get('/kb', [ClientPortalController::class, 'knowledgebase']);
+$router->get('/knowledgebase', [ClientPortalController::class, 'knowledgebase']);
 $router->get('/network-issues', [ClientPortalController::class, 'networkIssues']);
 
 $router->get('/currency/{code}', [OrderCartController::class, 'switchCurrency']);

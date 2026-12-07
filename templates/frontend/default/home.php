@@ -5,7 +5,7 @@ $curPre = (string) ($cur['prefix'] ?? '$');
 $curSuf = (string) ($cur['suffix'] ?? ' USD');
 $curId  = (int) ($cur['id'] ?? 1);
 ?>
-<div class="card mb-4 border-0 overflow-hidden" style="background:linear-gradient(135deg,#0f2c59 0%,#1858a8 65%,#2563eb 100%);color:#fff;">
+<div class="card mb-4 border-0 overflow-hidden" style="background-color:#0f2c59;background:linear-gradient(135deg,#0f2c59 0%,#1858a8 65%,#2563eb 100%);color:#fff;">
   <div class="card-body p-4 p-md-5 text-center">
     <h1 class="h2 fw-semibold mb-2"><?= e($companyName) ?> &mdash; Cloud &amp; Domain Store</h1>
     <p class="opacity-75 mb-4 mx-auto" style="max-width:620px;">Search and register domains, compare NVMe hosting plans, or manage your services with instant automated provisioning.</p>
@@ -21,7 +21,7 @@ $curId  = (int) ($cur['id'] ?? 1);
       </div>
       <div class="input-group">
         <input type="text" name="domain" class="form-control" placeholder="Search domain name (e.g. mybrand.com)...">
-        <button type="submit" class="btn btn-light fw-semibold px-4" style="color:#0f2c59;">Check &rarr;</button>
+        <button type="submit" class="btn btn-light fw-semibold px-3 px-sm-4" style="color:#0f2c59;">Check &rarr;</button>
       </div>
     </form>
 
@@ -44,9 +44,9 @@ $curId  = (int) ($cur['id'] ?? 1);
 </div>
 
 <?php if (!empty($featuredProducts)): ?>
-  <div class="d-flex justify-content-between align-items-center mb-3">
+  <div class="d-flex justify-content-between align-items-center gap-2 mb-3">
     <h2 class="h5 fw-semibold mb-0">Popular Hosting &amp; Cloud Plans</h2>
-    <a href="<?= e(app_url('cart')) ?>" class="small text-decoration-none">View All Plans &rarr;</a>
+    <a href="<?= e(app_url('cart')) ?>" class="small text-decoration-none text-nowrap flex-shrink-0">View All Plans &rarr;</a>
   </div>
   <div class="row g-3 mb-4">
     <?php foreach ($featuredProducts as $fp):

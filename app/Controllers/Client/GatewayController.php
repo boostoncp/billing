@@ -54,7 +54,8 @@ final class GatewayController
         $itemCount = (int) (Database::fetchColumn('SELECT COUNT(*) FROM invoice_items WHERE invoice_id = :id', ['id' => $id]) ?: 0);
         if ($itemCount > 0) {
             $baseSubtotal = (float) (Database::fetchColumn('SELECT COALESCE(SUM(amount), 0) FROM invoice_items WHERE invoice_id = :id', ['id' => $id]) ?: 0);
-            $baseTotal    = round(max(0.0, $baseSubtotal + (float) ($invoice['tax'] ?? 0)), 2);
+            $appliedCred  = max(0.0, (float) ($invoice['credit'] ?? 0));
+            $baseTotal    = round(max(0.0, $baseSubtotal + (float) ($invoice['tax'] ?? 0) - $appliedCred), 2);
         } else {
             $baseTotal = round(max(0.0, (float) $invoice['total']), 2);
         }
@@ -137,7 +138,7 @@ final class GatewayController
     public function callback(array $params): void
     {
         $gateway = preg_replace('/[^a-z0-9_]/i', '', (string) ($params['gateway'] ?? ''));
-        $payload = $_POST ?: $_GET;
+        $payload = array_merge($_GET, $_POST);
 
         Database::execute(
             'INSERT INTO gateway_logs (gateway, data, result) VALUES (:gw, :d, :r)',
@@ -145,6 +146,10 @@ final class GatewayController
         );
 
         $invoiceId = (int) ($payload['invoice_id'] ?? 0);
+        if ($invoiceId <= 0 && !empty($payload['tran_id']) && preg_match('/^INV(\d+)-/i', (string) $payload['tran_id'], $im)) {
+            $invoiceId = (int) $im[1];
+            $payload['invoice_id'] = $invoiceId;
+        }
         $transId   = trim((string) ($payload['trans_id'] ?? $payload['paymentID'] ?? $payload['val_id'] ?? $payload['session_id'] ?? ''));
 
         $gwFile = base_path("modules/gateways/{$gateway}.php");

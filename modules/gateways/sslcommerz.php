@@ -48,6 +48,9 @@ function sslcommerz_link(array $params): string
             if (!empty($res['GatewayPageURL'])) {
                 return '<div class="text-center py-2"><a href="' . e($res['GatewayPageURL']) . '" class="btn btn-primary w-100">Pay via SSLCommerz &rarr;</a></div>';
             }
+            if (!empty($res['failedreason'])) {
+                return '<div class="alert alert-danger small mb-0">SSLCommerz Error: ' . e((string) $res['failedreason']) . '</div>';
+            }
         }
     }
 
@@ -55,17 +58,43 @@ function sslcommerz_link(array $params): string
         . e((string) $params['invoice_num']) . '</strong>.</div>';
 }
 
-function sslcommerz_verify(array $payload, array $cfg = []): bool
+function sslcommerz_verify(array &$payload, array $cfg = []): bool
 {
-    $valId = (string) ($payload['val_id'] ?? '');
-    if ($valId === '' || empty($cfg['store_id']) || empty($cfg['store_pass'])) {
+    $valId = trim((string) ($payload['val_id'] ?? ''));
+    $invId = (int) ($payload['invoice_id'] ?? 0);
+    if ($valId === '' || $invId <= 0 || empty($cfg['store_id']) || empty($cfg['store_pass'])) {
         return false;
     }
     $base = (($cfg['sandbox'] ?? '1') === '1')
         ? 'https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php'
         : 'https://securepay.sslcommerz.com/validator/api/validationserverAPI.php';
     $url = $base . '?val_id=' . urlencode($valId) . '&store_id=' . urlencode($cfg['store_id']) . '&store_passwd=' . urlencode($cfg['store_pass']) . '&format=json';
-    $raw = @file_get_contents($url);
+
+    $ch = curl_init($url);
+    if ($ch === false) {
+        return false;
+    }
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20]);
+    $raw = curl_exec($ch);
     $res = is_string($raw) ? (json_decode($raw, true) ?: []) : [];
-    return in_array($res['status'] ?? '', ['VALID', 'VALIDATED'], true);
+    if (!in_array($res['status'] ?? '', ['VALID', 'VALIDATED'], true)) {
+        return false;
+    }
+    $tranId = (string) ($res['tran_id'] ?? '');
+    if ($tranId !== '' && !str_starts_with($tranId, 'INV' . $invId . '-')) {
+        return false;
+    }
+    $invRow = \App\Core\Database::fetchOne('SELECT total, status FROM invoices WHERE id = :id LIMIT 1', ['id' => $invId]);
+    if (!$invRow || ($invRow['status'] ?? '') === 'Paid') {
+        return false;
+    }
+    $paidAmt = (float) ($res['amount'] ?? $res['currency_amount'] ?? 0);
+    if ($paidAmt > 0 && $paidAmt + 0.50 < (float) $invRow['total']) {
+        return false;
+    }
+    $verifiedTid = trim((string) ($res['bank_tran_id'] ?? $res['tran_id'] ?? $valId));
+    if ($verifiedTid !== '') {
+        $payload['_verified_trx_id'] = $verifiedTid;
+    }
+    return true;
 }
