@@ -156,6 +156,50 @@ try {
       font-size: 11px;
       font-weight: 500;
     }
+    .bp-theme-switch {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      width: 44px;
+      height: 22px;
+      padding: 2px;
+      border-radius: 999px;
+      border: 1px solid var(--bb-border);
+      background: var(--bb-surface-muted);
+      cursor: pointer;
+      transition: background-color .2s ease, border-color .2s ease;
+    }
+    .bp-theme-switch-knob {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--bb-surface);
+      border: 1px solid var(--bb-border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      line-height: 1;
+      transition: transform .2s ease;
+    }
+    [data-bs-theme="dark"] .bp-theme-switch {
+      background: rgba(59, 130, 246, 0.25);
+      border-color: rgba(59, 130, 246, 0.45);
+    }
+    [data-bs-theme="dark"] .bp-theme-switch-knob {
+      transform: translateX(22px);
+      background: #0f172a;
+    }
+    .bp-footer-logo-wrap {
+      display: inline-block;
+      background: #0f2c59;
+      padding: 0.3rem 0.6rem;
+      border-radius: 6px;
+    }
+    [data-bs-theme="dark"] .bp-footer-logo-wrap {
+      background: transparent;
+      padding: 0;
+    }
   </style>
 </head>
 <body class="d-flex flex-column min-vh-100">
@@ -186,8 +230,8 @@ try {
       </div>
 
       <div class="d-flex align-items-center gap-3">
-        <button type="button" id="bb-theme-toggle" class="btn btn-sm btn-outline-secondary py-0 px-2 rounded-pill border" title="Toggle Light / Dark Mode">
-          <span id="bb-theme-icon">🌙</span>
+        <button type="button" id="bb-theme-toggle" class="bp-theme-switch" title="Toggle Light / Dark Mode" aria-label="Toggle Light / Dark Mode">
+          <span class="bp-theme-switch-knob"><span id="bb-theme-icon">🌙</span></span>
         </button>
         <?php if (!$clientUser): ?>
           <a href="<?= e(app_url('login')) ?>" class="d-none d-sm-inline-flex align-items-center gap-1"><i class="bi bi-box-arrow-in-right"></i>Login</a>
@@ -423,8 +467,10 @@ try {
             <?php if ($logoLight !== '' && $logoDark !== '' && $logoLight !== $logoDark): ?>
               <img src="<?= e($logoLight) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="30" class="bb-logo-light" style="width:auto;max-height:34px;">
               <img src="<?= e($logoDark) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="30" class="bb-logo-dark" style="width:auto;max-height:34px;">
-            <?php elseif ($logoLight !== '' || $logoDark !== ''): ?>
-              <img src="<?= e($logoLight !== '' ? $logoLight : $logoDark) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="30" style="width:auto;max-height:34px;">
+            <?php elseif ($logoLight !== ''): ?>
+              <img src="<?= e($logoLight) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="30" style="width:auto;max-height:34px;">
+            <?php elseif ($logoDark !== ''): ?>
+              <span class="bp-footer-logo-wrap"><img src="<?= e($logoDark) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="28" style="width:auto;max-height:30px;display:block;"></span>
             <?php else: ?>
               <span class="h6 fw-semibold mb-0"><?= e($companyName ?? 'Booston Billing') ?></span>
             <?php endif; ?>
