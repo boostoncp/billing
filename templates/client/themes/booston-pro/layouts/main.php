@@ -300,6 +300,45 @@ try {
         </a>
       </div>
 
+      <?php
+        ob_start();
+        if ($clientUser):
+      ?>
+        <div class="dropdown">
+          <button class="btn btn-sm bp-pill-btn dropdown-toggle px-3 py-1" type="button" data-bs-toggle="dropdown">
+            <i class="bi bi-person-circle me-1"></i><?= e($clientUser['first_name']) ?>
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><a class="dropdown-item" href="<?= e(app_url('client')) ?>">Client Dashboard</a></li>
+            <li><a class="dropdown-item" href="<?= e(app_url('client/profile')) ?>">Edit Account Details</a></li>
+            <li><a class="dropdown-item" href="<?= e(app_url('client/security')) ?>">Security &amp; 2FA</a></li>
+            <li><a class="dropdown-item" href="<?= e(app_url('client/contacts')) ?>">Contacts / Sub-Users</a></li>
+            <li><a class="dropdown-item" href="<?= e(app_url('client/emails')) ?>">Email History</a></li>
+            <li><hr class="dropdown-divider"></li>
+            <li>
+              <form method="post" action="<?= e(app_url('logout')) ?>" class="m-0">
+                <?= \App\Core\Csrf::field() ?>
+                <button type="submit" class="dropdown-item text-danger">Logout</button>
+              </form>
+            </li>
+          </ul>
+        </div>
+      <?php else: ?>
+        <div class="dropdown">
+          <button class="btn btn-sm bp-pill-btn dropdown-toggle px-3 py-1" type="button" data-bs-toggle="dropdown">
+            <i class="bi bi-person-circle me-1"></i>Portal Account
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><a class="dropdown-item" href="<?= e(app_url('login')) ?>">Login</a></li>
+            <li><a class="dropdown-item" href="<?= e(app_url('register')) ?>">Create Account</a></li>
+            <li><a class="dropdown-item" href="<?= e(app_url('password/reset')) ?>">Forgot Password</a></li>
+          </ul>
+        </div>
+      <?php
+        endif;
+        $portalDropdownHtml = ob_get_clean();
+      ?>
+
       <div class="d-flex align-items-center gap-2 order-lg-3">
         <?php if (count($allCur) > 1): ?>
           <div class="dropdown">
@@ -317,6 +356,9 @@ try {
             </ul>
           </div>
         <?php endif; ?>
+        <div class="d-none d-lg-block">
+          <?= $portalDropdownHtml ?>
+        </div>
         <button class="navbar-toggler border-0 text-white p-1" type="button" data-bs-toggle="collapse" data-bs-target="#bpMainNav" aria-label="Toggle Navigation">
           <i class="bi bi-list fs-3"></i>
         </button>
@@ -344,39 +386,8 @@ try {
           <?php endforeach; ?>
         </ul>
 
-        <div class="d-flex flex-wrap align-items-center gap-2 mt-2 mt-lg-0 me-lg-2">
-          <?php if ($clientUser): ?>
-            <div class="dropdown">
-              <button class="btn btn-sm bp-pill-btn dropdown-toggle px-3 py-1" type="button" data-bs-toggle="dropdown">
-                <i class="bi bi-person-circle me-1"></i><?= e($clientUser['first_name']) ?>
-              </button>
-              <ul class="dropdown-menu dropdown-menu-end">
-                <li><a class="dropdown-item" href="<?= e(app_url('client')) ?>">Client Dashboard</a></li>
-                <li><a class="dropdown-item" href="<?= e(app_url('client/profile')) ?>">Edit Account Details</a></li>
-                <li><a class="dropdown-item" href="<?= e(app_url('client/security')) ?>">Security &amp; 2FA</a></li>
-                <li><a class="dropdown-item" href="<?= e(app_url('client/contacts')) ?>">Contacts / Sub-Users</a></li>
-                <li><a class="dropdown-item" href="<?= e(app_url('client/emails')) ?>">Email History</a></li>
-                <li><hr class="dropdown-divider"></li>
-                <li>
-                  <form method="post" action="<?= e(app_url('logout')) ?>" class="m-0">
-                    <?= \App\Core\Csrf::field() ?>
-                    <button type="submit" class="dropdown-item text-danger">Logout</button>
-                  </form>
-                </li>
-              </ul>
-            </div>
-          <?php else: ?>
-            <div class="dropdown">
-              <button class="btn btn-sm bp-pill-btn dropdown-toggle px-3 py-1" type="button" data-bs-toggle="dropdown">
-                <i class="bi bi-person-circle me-1"></i>Portal Account
-              </button>
-              <ul class="dropdown-menu dropdown-menu-end">
-                <li><a class="dropdown-item" href="<?= e(app_url('login')) ?>">Login</a></li>
-                <li><a class="dropdown-item" href="<?= e(app_url('register')) ?>">Create Account</a></li>
-                <li><a class="dropdown-item" href="<?= e(app_url('password/reset')) ?>">Forgot Password</a></li>
-              </ul>
-            </div>
-          <?php endif; ?>
+        <div class="d-lg-none mt-2">
+          <?= $portalDropdownHtml ?>
         </div>
       </div>
     </div>
