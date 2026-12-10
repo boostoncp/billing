@@ -108,8 +108,9 @@ final class SetupController
         Auth::requireAdmin();
         $textKeys = [
             // General
-            'company_name', 'system_email', 'domain', 'logo_url', 'logo_dark_url', 'auth_logo_url', 'invoice_logo_url', 'favicon_url', 'system_url', 'pay_to_text',
+            'company_name', 'system_email', 'support_phone', 'support_tagline', 'domain', 'logo_url', 'logo_dark_url', 'auth_logo_url', 'invoice_logo_url', 'favicon_url', 'system_url', 'pay_to_text',
             'frontend_theme', 'client_theme', 'default_theme', 'header_style', 'records_per_page',
+            'footer_about', 'footer_promo_badge', 'footer_promo_title', 'footer_promo_desc', 'footer_promo_cta', 'footer_promo_url', 'footer_partner_badge',
             'maintenance_message', 'maintenance_redirect_url',
             // Localisation
             'charset', 'date_format', 'client_date_format', 'default_country', 'default_language',

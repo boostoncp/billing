@@ -60,6 +60,16 @@ $activeTab = $activeTab ?? 'general';
               <div class="form-text">Default system email address used for admin notifications and replies.</div>
             </div>
             <div class="col-md-6">
+              <label class="form-label">Support Phone</label>
+              <input type="text" name="support_phone" class="form-control" value="<?= e($v('support_phone')) ?>" placeholder="+880 1800-000000">
+              <div class="form-text">Displayed dynamically in the header top bar &amp; footer contact block.</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Support Tagline</label>
+              <input type="text" name="support_tagline" class="form-control" value="<?= e($v('support_tagline', '24x7 Technical Support')) ?>" placeholder="24x7 Technical Support">
+              <div class="form-text">Short support badge shown in header/footer utility bars.</div>
+            </div>
+            <div class="col-md-6">
               <label class="form-label">Domain</label>
               <input type="text" name="domain" class="form-control" value="<?= e($v('domain')) ?>" placeholder="https://example.com">
               <div class="form-text">URL to your main website homepage.</div>
@@ -210,6 +220,36 @@ $activeTab = $activeTab ?? 'general';
                   </div>
                 <?php endforeach; ?>
               </div>
+            </div>
+
+            <div class="col-12"><hr class="my-1"><h4 class="h6 fw-semibold mb-0">Storefront Footer &amp; Promo Banner (Theme Dynamic Fields)</h4></div>
+            <div class="col-md-6">
+              <label class="form-label">Footer Company Description</label>
+              <textarea name="footer_about" rows="2" class="form-control" placeholder="High-speed NVMe SSD Web Hosting solutions for your business..."><?= e($v('footer_about')) ?></textarea>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Footer Trust Badge</label>
+              <input type="text" name="footer_partner_badge" class="form-control" value="<?= e($v('footer_partner_badge', 'VERIFIED PARTNER')) ?>">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Promo Badge</label>
+              <input type="text" name="footer_promo_badge" class="form-control" value="<?= e($v('footer_promo_badge', 'EXCLUSIVE OFFER')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Promo Banner Title</label>
+              <input type="text" name="footer_promo_title" class="form-control" value="<?= e($v('footer_promo_title', 'Host Your Website on Premium NVMe SSD Servers!')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Promo Banner Subtitle</label>
+              <input type="text" name="footer_promo_desc" class="form-control" value="<?= e($v('footer_promo_desc', 'Fast, secure, and reliable web hosting with instant provisioning.')) ?>">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label">Promo CTA Label</label>
+              <input type="text" name="footer_promo_cta" class="form-control" value="<?= e($v('footer_promo_cta', 'Get Started Now')) ?>">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label">Promo CTA URL</label>
+              <input type="text" name="footer_promo_url" class="form-control" value="<?= e($v('footer_promo_url', '/cart')) ?>">
             </div>
 
             <div class="col-12"><hr class="my-1"><h4 class="h6 fw-semibold mb-0">Maintenance Mode</h4></div>
