@@ -30,17 +30,49 @@ final class ExtrasController
 
     public function users(): void
     {
-        $rows = Database::fetchAll('SELECT id, first_name, last_name, email, status, last_login_at, created_at FROM clients ORDER BY id DESC LIMIT 100');
-        view('admin/extras/list', $this->baseData('Manage Users') + [
-            'headers' => ['ID', 'Name', 'Email', 'Status', 'Last Login'],
-            'rows'    => array_map(static fn($r) => [
-                '#' . $r['id'],
-                '<a href="' . e(admin_url('clients/' . $r['id'])) . '">' . e($r['first_name'] . ' ' . $r['last_name']) . '</a>',
-                e($r['email']),
-                '<span class="badge text-bg-light border">' . e($r['status']) . '</span>',
-                e($r['last_login_at'] ?: 'Never'),
-            ], $rows),
-            'empty'   => 'No users found.',
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $admin = Auth::requireAdmin();
+            $cid   = (int) ($_POST['client_id'] ?? 0);
+            $act   = (string) ($_POST['act'] ?? '');
+            if ($cid > 0 && $act === 'set_status') {
+                $st = (string) ($_POST['status'] ?? '');
+                if (in_array($st, ['Active', 'Inactive', 'Closed'], true)) {
+                    Database::execute('UPDATE clients SET status = :s WHERE id = :id', ['s' => $st, 'id' => $cid]);
+                    Database::execute(
+                        'INSERT INTO activity_logs (admin_id, client_id, description, ip_address, created_at) VALUES (:aid, :cid, :d, :ip, NOW())',
+                        ['aid' => (int) $admin['id'], 'cid' => $cid, 'd' => "User #{$cid} status updated to {$st}.", 'ip' => client_ip()]
+                    );
+                    Cache::forget('admin:dashboard:stats');
+                    flash('success', "User #{$cid} status updated to {$st}.");
+                }
+            }
+            redirect(admin_url('users'));
+        }
+
+        $q      = trim((string) ($_GET['q'] ?? ''));
+        $status = (string) ($_GET['status'] ?? 'all');
+        $where  = [];
+        $params = [];
+        if ($status !== 'all' && in_array($status, ['Active', 'Inactive', 'Closed'], true)) {
+            $where[] = 'status = :st';
+            $params['st'] = $status;
+        }
+        if ($q !== '') {
+            $where[] = '(first_name LIKE :q1 OR last_name LIKE :q2 OR email LIKE :q3)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+        $rows = Database::fetchAll(
+            "SELECT id, first_name, last_name, email, status, last_login_at, created_at FROM clients {$whereSql} ORDER BY id DESC LIMIT 100",
+            $params
+        );
+        view('admin/extras/users', $this->baseData('Manage Users') + [
+            'users'  => $rows,
+            'q'      => $q,
+            'status' => $status,
         ]);
     }
 
@@ -655,17 +687,38 @@ final class ExtrasController
 
     public function gatewayLog(): void
     {
-        $rows = Database::fetchAll('SELECT * FROM gateway_logs ORDER BY id DESC LIMIT 100');
-        view('admin/extras/list', $this->baseData('Gateway Log') + [
-            'headers' => ['ID', 'Date', 'Gateway', 'Debug Data', 'Result'],
-            'rows'    => array_map(static fn($r) => [
-                '#' . $r['id'],
-                e($r['created_at']),
-                e($r['gateway']),
-                '<code class="small">' . e(substr((string) $r['data'], 0, 120)) . '</code>',
-                '<span class="badge text-bg-light border">' . e($r['result']) . '</span>',
-            ], $rows),
-            'empty'   => 'No gateway callback logs yet.',
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            Auth::requireAdmin();
+            $act = (string) ($_POST['act'] ?? '');
+            if ($act === 'clear_all') {
+                Database::execute('DELETE FROM gateway_logs');
+                flash('success', 'All gateway callback logs cleared.');
+            } elseif ($act === 'prune_old') {
+                Database::execute('DELETE FROM gateway_logs WHERE created_at < DATE_SUB(NOW(), INTERVAL 30 DAY)');
+                flash('success', 'Gateway logs older than 30 days pruned.');
+            }
+            redirect(admin_url('billing/gateway-log'));
+        }
+
+        $gw     = trim((string) ($_GET['gateway'] ?? ''));
+        $res    = trim((string) ($_GET['result'] ?? ''));
+        $where  = [];
+        $params = [];
+        if ($gw !== '') {
+            $where[] = 'gateway = :gw';
+            $params['gw'] = $gw;
+        }
+        if ($res !== '') {
+            $where[] = 'result = :r';
+            $params['r'] = $res;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+        $rows = Database::fetchAll("SELECT * FROM gateway_logs {$whereSql} ORDER BY id DESC LIMIT 100", $params);
+        view('admin/extras/gateway_log', $this->baseData('Gateway Log') + [
+            'logs'     => $rows,
+            'gw'       => $gw,
+            'res'      => $res,
+            'gateways' => ModuleLoader::listGatewayModules(),
         ]);
     }
 
@@ -869,11 +922,45 @@ final class ExtrasController
 
     public function calendar(): void
     {
-        $todos = Database::fetchAll('SELECT title, due_date, status FROM todos WHERE due_date IS NOT NULL ORDER BY due_date ASC LIMIT 50');
-        view('admin/extras/list', $this->baseData('Calendar') + [
-            'headers' => ['Due Date', 'Task', 'Status'],
-            'rows'    => array_map(static fn($t) => [e((string) $t['due_date']), e($t['title']), '<span class="badge text-bg-light border">' . e($t['status']) . '</span>'], $todos),
-            'empty'   => 'No scheduled calendar items.',
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $admin = Auth::requireAdmin();
+            $act   = (string) ($_POST['act'] ?? '');
+            if ($act === 'add') {
+                $title = trim((string) ($_POST['title'] ?? ''));
+                $due   = trim((string) ($_POST['due_date'] ?? ''));
+                if ($title !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $due)) {
+                    Database::execute(
+                        'INSERT INTO todos (admin_id, title, description, status, due_date) VALUES (:aid, :t, :d, "New", :due)',
+                        ['aid' => (int) $admin['id'], 't' => $title, 'd' => trim((string) ($_POST['description'] ?? '')), 'due' => $due]
+                    );
+                    flash('success', 'Calendar task added.');
+                }
+            } elseif ($act === 'complete') {
+                $tid = (int) ($_POST['todo_id'] ?? 0);
+                if ($tid > 0) {
+                    Database::execute('UPDATE todos SET status = "Completed" WHERE id = :id', ['id' => $tid]);
+                    flash('success', 'Task marked Completed.');
+                }
+            } elseif ($act === 'delete') {
+                $tid = (int) ($_POST['todo_id'] ?? 0);
+                if ($tid > 0) {
+                    Database::execute('DELETE FROM todos WHERE id = :id', ['id' => $tid]);
+                    flash('success', 'Task deleted.');
+                }
+            }
+            redirect(admin_url('utilities/calendar'));
+        }
+
+        $todos = Database::fetchAll('SELECT * FROM todos WHERE due_date IS NOT NULL ORDER BY FIELD(status,"New","Pending","In Progress","Postponed","Completed"), due_date ASC LIMIT 50');
+        $dueInvoices = Database::fetchAll(
+            "SELECT i.id, i.invoice_num, i.due_date, i.total, i.status, c.first_name, c.last_name
+             FROM invoices i LEFT JOIN clients c ON c.id = i.client_id
+             WHERE i.status IN ('Unpaid','Overdue') AND i.due_date IS NOT NULL
+             ORDER BY i.due_date ASC LIMIT 20"
+        );
+        view('admin/extras/calendar', $this->baseData('Calendar') + [
+            'todos'       => $todos,
+            'dueInvoices' => $dueInvoices,
         ]);
     }
 
@@ -969,15 +1056,25 @@ final class ExtrasController
 
     public function apps(): void
     {
-        view('admin/extras/list', $this->baseData('Apps & Integrations') + [
-            'headers' => ['Integration', 'Category', 'Status'],
-            'rows'    => [
-                ['BoostonCP', 'Control Panel', '<span class="badge bg-success-lt">Native Built-in</span>'],
-                ['Redis Cache', 'Performance', '<span class="badge text-bg-light border">' . e(strtoupper(Cache::driver())) . '</span>'],
-                ['bKash / Nagad / SSLCommerz / Stripe', 'Payment Gateways', '<span class="badge text-bg-light border">Ready</span>'],
-                ['cPanel / DirectAdmin / Virtualizor', 'Provisioning', '<span class="badge text-bg-light border">Supported</span>'],
-            ],
-            'empty'   => '',
+        $servers   = Database::fetchAll('SELECT id, name, hostname, module, disabled, active_accounts FROM servers ORDER BY id ASC');
+        $gwActive  = Database::fetchAll("SELECT module_name FROM module_configs WHERE module_type = 'gateway' AND setting_key = 'active' AND setting_value = '1' ORDER BY module_name ASC");
+        $regActive = Database::fetchAll("SELECT DISTINCT module_name FROM module_configs WHERE module_type = 'registrar' ORDER BY module_name ASC");
+        $addonsAll = ModuleLoader::listAddonModules();
+        $addons    = [];
+        foreach ($addonsAll as $slug) {
+            if (ModuleLoader::isAddonActive($slug)) {
+                $addons[] = $slug;
+            }
+        }
+        view('admin/extras/apps', $this->baseData('Apps & Integrations') + [
+            'servers'       => $servers,
+            'activeGateways'=> array_column($gwActive, 'module_name'),
+            'allGateways'   => ModuleLoader::listGatewayModules(),
+            'activeRegs'    => array_column($regActive, 'module_name'),
+            'allRegs'       => ModuleLoader::listRegistrarModules(),
+            'activeAddons'  => $addons,
+            'allAddons'     => $addonsAll,
+            'cacheDriver'   => strtoupper(Cache::driver()),
         ]);
     }
 

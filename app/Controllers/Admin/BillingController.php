@@ -452,13 +452,109 @@ final class BillingController
     public function transactions(): void
     {
         $admin = Auth::requireAdmin();
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $act = (string) ($_POST['act'] ?? '');
+            if ($act === 'add') {
+                $cid    = max(0, (int) ($_POST['client_id'] ?? 0));
+                $iid    = max(0, (int) ($_POST['invoice_id'] ?? 0));
+                $gw     = trim((string) ($_POST['gateway'] ?? 'manual')) ?: 'manual';
+                $txid   = trim((string) ($_POST['trans_id'] ?? ''));
+                $desc   = trim((string) ($_POST['description'] ?? 'Manual transaction'));
+                $amtIn  = max(0.0, (float) ($_POST['amount_in'] ?? 0));
+                $amtOut = max(0.0, (float) ($_POST['amount_out'] ?? 0));
+                $fees   = max(0.0, (float) ($_POST['fees'] ?? 0));
+                if ($cid > 0 && ($amtIn > 0 || $amtOut > 0)) {
+                    Database::execute(
+                        'INSERT INTO transactions (client_id, invoice_id, gateway, trans_id, description, amount_in, fees, amount_out, `date`)
+                         VALUES (:cid, :iid, :gw, :txid, :d, :ai, :fe, :ao, NOW())',
+                        [
+                            'cid'  => $cid,
+                            'iid'  => $iid > 0 ? $iid : null,
+                            'gw'   => $gw,
+                            'txid' => $txid !== '' ? $txid : ('MAN-' . time()),
+                            'd'    => $desc !== '' ? $desc : 'Manual transaction',
+                            'ai'   => $amtIn,
+                            'fe'   => $fees,
+                            'ao'   => $amtOut,
+                        ]
+                    );
+                    Cache::forget('admin:dashboard:stats');
+                    flash('success', 'Transaction added.');
+                } else {
+                    flash('error', 'Client and an Amount In or Amount Out value are required.');
+                }
+            } elseif ($act === 'delete') {
+                $tid = (int) ($_POST['tx_id'] ?? 0);
+                if ($tid > 0) {
+                    Database::execute('DELETE FROM transactions WHERE id = :id', ['id' => $tid]);
+                    Cache::forget('admin:dashboard:stats');
+                    flash('success', "Transaction #{$tid} deleted.");
+                }
+            }
+            redirect(admin_url('billing/transactions'));
+        }
+
+        $q       = trim((string) ($_GET['q'] ?? ''));
+        $gw      = trim((string) ($_GET['gateway'] ?? ''));
+        $from    = trim((string) ($_GET['from'] ?? ''));
+        $to      = trim((string) ($_GET['to'] ?? ''));
+        $where   = [];
+        $params  = [];
+        if ($gw !== '') {
+            $where[] = 't.gateway = :gw';
+            $params['gw'] = $gw;
+        }
+        if ($from !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $from)) {
+            $where[] = 'DATE(t.`date`) >= :df';
+            $params['df'] = $from;
+        }
+        if ($to !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) {
+            $where[] = 'DATE(t.`date`) <= :dt';
+            $params['dt'] = $to;
+        }
+        if ($q !== '') {
+            $where[] = '(t.trans_id LIKE :q1 OR t.description LIKE :q2 OR c.first_name LIKE :q3 OR c.last_name LIKE :q4)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+            $params['q4'] = $like;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
         $transactions = Database::fetchAll(
-            'SELECT t.*, c.first_name, c.last_name
+            "SELECT t.*, c.first_name, c.last_name
              FROM transactions t
              LEFT JOIN clients c ON c.id = t.client_id
-             ORDER BY t.id DESC LIMIT 100'
+             {$whereSql}
+             ORDER BY t.id DESC LIMIT 200",
+            $params
         );
 
+        if (isset($_GET['export']) && $_GET['export'] === 'csv') {
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="booston-transactions-' . date('Y-m-d') . '.csv"');
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['ID', 'Client', 'Invoice ID', 'Date', 'Gateway', 'Transaction ID', 'Description', 'Amount In', 'Fees', 'Amount Out']);
+            foreach ($transactions as $tx) {
+                fputcsv($out, [
+                    $tx['id'],
+                    trim(($tx['first_name'] ?? '') . ' ' . ($tx['last_name'] ?? '')),
+                    $tx['invoice_id'] ?? '',
+                    $tx['date'],
+                    $tx['gateway'],
+                    $tx['trans_id'],
+                    $tx['description'],
+                    $tx['amount_in'],
+                    $tx['fees'],
+                    $tx['amount_out'],
+                ]);
+            }
+            fclose($out);
+            exit;
+        }
+
+        $clients = Database::fetchAll('SELECT id, first_name, last_name FROM clients ORDER BY id DESC LIMIT 200');
         view('admin/billing/transactions', [
             'pageTitle'    => 'Transactions List',
             'admin'        => $admin,
@@ -466,6 +562,14 @@ final class BillingController
             'version'      => Settings::get('version', '1.0.0'),
             'cacheDriver'  => Cache::driver(),
             'transactions' => $transactions,
+            'clients'      => $clients,
+            'gateways'     => \App\Services\ModuleLoader::listGatewayModules(),
+            'q'            => $q,
+            'gw'           => $gw,
+            'from'         => $from,
+            'to'           => $to,
+            'success'      => flash('success'),
+            'error'        => flash('error'),
         ]);
     }
 }

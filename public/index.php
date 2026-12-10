@@ -151,6 +151,7 @@ $router->get('/admin/billing/invoices/{id}/print', [BillingController::class, 'p
 $router->post('/admin/billing/invoices/{id}/payment', [BillingController::class, 'addPayment']);
 $router->post('/admin/billing/invoices/{id}/update', [BillingController::class, 'updateInvoice']);
 $router->get('/admin/billing/transactions', [BillingController::class, 'transactions']);
+$router->post('/admin/billing/transactions', [BillingController::class, 'transactions']);
 
 $router->get('/admin/setup', [SetupController::class, 'index']);
 $router->get('/admin/setup/general', [SetupController::class, 'general']);
@@ -241,6 +242,7 @@ $router->post('/admin/my-account', [UtilitiesController::class, 'updateMyAccount
 
 // Complete Zero-404 WHMCS-Parity Routes (Clients, Billing, Utilities, Setup)
 $router->get('/admin/users', [ExtrasController::class, 'users']);
+$router->post('/admin/users', [ExtrasController::class, 'users']);
 $router->get('/admin/addons/services', [ExtrasController::class, 'serviceAddons']);
 $router->post('/admin/addons/services', [ExtrasController::class, 'serviceAddons']);
 $router->get('/admin/domains', [ExtrasController::class, 'domains']);
@@ -260,6 +262,7 @@ $router->post('/admin/billing/quotes/{id}', [ExtrasController::class, 'updateQuo
 $router->get('/admin/billing/disputes', [ExtrasController::class, 'disputes']);
 $router->post('/admin/billing/disputes', [ExtrasController::class, 'disputes']);
 $router->get('/admin/billing/gateway-log', [ExtrasController::class, 'gatewayLog']);
+$router->post('/admin/billing/gateway-log', [ExtrasController::class, 'gatewayLog']);
 
 $router->get('/admin/utilities/module-queue', [ExtrasController::class, 'moduleQueue']);
 $router->post('/admin/utilities/module-queue', [ExtrasController::class, 'moduleQueue']);
@@ -268,6 +271,7 @@ $router->post('/admin/utilities/tld-sync', [ExtrasController::class, 'tldSync'])
 $router->get('/admin/utilities/email-campaigns', [ExtrasController::class, 'emailCampaigns']);
 $router->post('/admin/utilities/email-campaigns', [ExtrasController::class, 'emailCampaigns']);
 $router->get('/admin/utilities/calendar', [ExtrasController::class, 'calendar']);
+$router->post('/admin/utilities/calendar', [ExtrasController::class, 'calendar']);
 $router->get('/admin/utilities/cleanup', [ExtrasController::class, 'cleanup']);
 $router->post('/admin/utilities/cleanup', [ExtrasController::class, 'cleanup']);
 $router->get('/admin/utilities/phpinfo', [ExtrasController::class, 'phpInfo']);

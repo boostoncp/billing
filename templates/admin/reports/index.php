@@ -3,6 +3,8 @@ ob_start();
 $rep = $report ?? 'annual_income_report';
 $tabs = [
     'annual_income_report' => 'Annual Income',
+    'daily_performance'    => 'Daily Performance',
+    'income_forecast'      => 'Income Forecast',
     'monthly_transactions' => 'Transactions by Gateway',
     'sales_by_product'     => 'Sales by Product',
     'aging_invoices'       => 'Aging / Unpaid Invoices',
@@ -28,7 +30,52 @@ $tabs = [
   <?php endforeach; ?>
 </ul>
 
-<?php if ($rep === 'monthly_transactions'): ?>
+<?php elseif ($rep === 'daily_performance'): ?>
+  <div class="card">
+    <div class="card-header"><h3 class="card-title">Daily Performance (Last 30 Days)</h3></div>
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead><tr><th>Date</th><th>Transactions</th><th>Gross Income</th><th>Fees</th><th>Refunds/Out</th><th>Net Income</th></tr></thead>
+        <tbody>
+          <?php foreach (($dailyPerformance ?? []) as $r): ?>
+            <tr>
+              <td class="fw-medium"><?= e($r['ymd']) ?></td>
+              <td><?= (int) $r['tx_count'] ?></td>
+              <td class="text-success"><?= e(format_currency($r['gross_in'])) ?></td>
+              <td><?= e(format_currency($r['fees'])) ?></td>
+              <td class="text-danger"><?= e(format_currency($r['amount_out'])) ?></td>
+              <td class="fw-semibold"><?= e(format_currency($r['net_income'])) ?></td>
+            </tr>
+          <?php endforeach; ?>
+          <?php if (empty($dailyPerformance)): ?><tr><td colspan="6" class="text-center text-secondary py-4">No transactions recorded in the last 30 days.</td></tr><?php endif; ?>
+        </tbody>
+      </table>
+    </div>
+  </div>
+<?php elseif ($rep === 'income_forecast'): ?>
+  <div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center">
+      <h3 class="card-title mb-0">Recurring Income Forecast</h3>
+      <span class="badge bg-success fs-6 fw-medium">Est. Annualized: <?= e(format_currency((float) ($totalAnnualized ?? 0))) ?></span>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead><tr><th>Source / Billing Cycle</th><th>Active Units</th><th>Cycle Total</th><th class="text-end">Annualized Forecast</th></tr></thead>
+        <tbody>
+          <?php foreach (($forecastRows ?? []) as $r): ?>
+            <tr>
+              <td class="fw-medium"><?= e($r['source']) ?></td>
+              <td><?= (int) $r['units'] ?></td>
+              <td><?= e(format_currency($r['cycle_amt'])) ?></td>
+              <td class="text-end fw-semibold text-success"><?= e(format_currency($r['annual_est'])) ?></td>
+            </tr>
+          <?php endforeach; ?>
+          <?php if (empty($forecastRows)): ?><tr><td colspan="4" class="text-center text-secondary py-4">No active recurring services or domains found.</td></tr><?php endif; ?>
+        </tbody>
+      </table>
+    </div>
+  </div>
+<?php elseif ($rep === 'monthly_transactions'): ?>
   <div class="card">
     <div class="card-header"><h3 class="card-title">Monthly Transactions by Payment Gateway</h3></div>
     <div class="table-responsive">

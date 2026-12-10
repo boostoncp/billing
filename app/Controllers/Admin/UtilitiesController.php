@@ -169,8 +169,9 @@ final class UtilitiesController
 
     public function todolist(): void
     {
-        $admin = Auth::requireAdmin();
-        $todos = Database::fetchAll('SELECT * FROM todos ORDER BY FIELD(status,"New","Pending","In Progress","Postponed","Completed"), id DESC LIMIT 100');
+        $admin  = Auth::requireAdmin();
+        $todos  = Database::fetchAll('SELECT * FROM todos ORDER BY FIELD(status,"New","Pending","In Progress","Postponed","Completed"), id DESC LIMIT 100');
+        $editId = (int) ($_GET['edit'] ?? 0);
 
         view('admin/utilities/todolist', [
             'pageTitle'   => 'To-Do List',
@@ -179,6 +180,7 @@ final class UtilitiesController
             'version'     => Settings::get('version', '1.0.0'),
             'cacheDriver' => Cache::driver(),
             'todos'       => $todos,
+            'editTodo'    => $editId > 0 ? Database::fetchOne('SELECT * FROM todos WHERE id = :id LIMIT 1', ['id' => $editId]) : null,
             'success'     => flash('success'),
         ]);
     }
@@ -186,14 +188,32 @@ final class UtilitiesController
     public function storeTodo(): void
     {
         $admin = Auth::requireAdmin();
-        $title = trim((string) ($_POST['title'] ?? ''));
-        $due   = trim((string) ($_POST['due_date'] ?? ''));
+        $act   = (string) ($_POST['act'] ?? 'save');
+        $id    = (int) ($_POST['id'] ?? 0);
+        if ($act === 'delete' && $id > 0) {
+            Database::execute('DELETE FROM todos WHERE id = :id', ['id' => $id]);
+            flash('success', 'To-Do item deleted.');
+            redirect(admin_url('utilities/todolist'));
+        }
+        $title  = trim((string) ($_POST['title'] ?? ''));
+        $due    = trim((string) ($_POST['due_date'] ?? ''));
+        $desc   = trim((string) ($_POST['description'] ?? ''));
+        $status = in_array($_POST['status'] ?? 'New', ['New', 'Pending', 'In Progress', 'Completed', 'Postponed'], true)
+            ? (string) $_POST['status'] : 'New';
         if ($title !== '') {
-            Database::execute(
-                'INSERT INTO todos (admin_id, title, description, status, due_date) VALUES (:aid, :t, :d, "New", :due)',
-                ['aid' => (int) $admin['id'], 't' => $title, 'd' => trim((string) ($_POST['description'] ?? '')), 'due' => $due !== '' ? $due : null]
-            );
-            flash('success', 'To-Do item added.');
+            if ($id > 0) {
+                Database::execute(
+                    'UPDATE todos SET title = :t, description = :d, status = :st, due_date = :due WHERE id = :id',
+                    ['t' => $title, 'd' => $desc, 'st' => $status, 'due' => $due !== '' ? $due : null, 'id' => $id]
+                );
+                flash('success', 'To-Do item updated.');
+            } else {
+                Database::execute(
+                    'INSERT INTO todos (admin_id, title, description, status, due_date) VALUES (:aid, :t, :d, :st, :due)',
+                    ['aid' => (int) $admin['id'], 't' => $title, 'd' => $desc, 'st' => $status, 'due' => $due !== '' ? $due : null]
+                );
+                flash('success', 'To-Do item added.');
+            }
         }
         redirect(admin_url('utilities/todolist'));
     }
@@ -377,10 +397,12 @@ final class UtilitiesController
 
     public function admins(): void
     {
-        $admin = Auth::requireAdmin();
+        $admin  = Auth::requireAdmin();
         $admins = Database::fetchAll(
             'SELECT a.*, r.name AS role_name FROM admins a LEFT JOIN admin_roles r ON r.id = a.role_id ORDER BY a.id ASC'
         );
+        $roles  = Database::fetchAll('SELECT * FROM admin_roles ORDER BY id ASC');
+        $editId = (int) ($_GET['edit'] ?? 0);
         view('admin/setup/admins', [
             'pageTitle'   => 'Administrator Users',
             'admin'       => $admin,
@@ -388,6 +410,8 @@ final class UtilitiesController
             'version'     => Settings::get('version', '1.0.0'),
             'cacheDriver' => Cache::driver(),
             'admins'      => $admins,
+            'roles'       => $roles,
+            'editAdmin'   => $editId > 0 ? Database::fetchOne('SELECT id, role_id, username, email, first_name, last_name, status FROM admins WHERE id = :id LIMIT 1', ['id' => $editId]) : null,
             'success'     => flash('success'),
             'error'       => flash('error'),
         ]);
@@ -395,12 +419,63 @@ final class UtilitiesController
 
     public function storeAdmin(): void
     {
-        Auth::requireAdmin();
-        $first = trim((string) ($_POST['first_name'] ?? ''));
-        $last  = trim((string) ($_POST['last_name'] ?? ''));
-        $user  = trim((string) ($_POST['username'] ?? ''));
-        $email = trim((string) ($_POST['email'] ?? ''));
-        $pass  = (string) ($_POST['password'] ?? '');
+        $cur = Auth::requireAdmin();
+        $act = (string) ($_POST['act'] ?? 'save');
+        $id  = (int) ($_POST['id'] ?? 0);
+
+        if ($act === 'delete' && $id > 0) {
+            if ($id === (int) $cur['id']) {
+                flash('error', 'You cannot delete your currently logged-in administrator account.');
+            } else {
+                Database::execute('DELETE FROM admins WHERE id = :id', ['id' => $id]);
+                flash('success', 'Administrator user deleted.');
+            }
+            redirect(admin_url('setup/admins'));
+        }
+        if ($act === 'toggle_status' && $id > 0) {
+            if ($id === (int) $cur['id']) {
+                flash('error', 'You cannot disable your currently logged-in administrator account.');
+            } else {
+                Database::execute("UPDATE admins SET status = IF(status = 'active', 'disabled', 'active') WHERE id = :id", ['id' => $id]);
+                flash('success', 'Administrator status updated.');
+            }
+            redirect(admin_url('setup/admins'));
+        }
+
+        $first  = trim((string) ($_POST['first_name'] ?? ''));
+        $last   = trim((string) ($_POST['last_name'] ?? ''));
+        $user   = trim((string) ($_POST['username'] ?? ''));
+        $email  = trim((string) ($_POST['email'] ?? ''));
+        $roleId = max(1, (int) ($_POST['role_id'] ?? 1));
+        $status = ($_POST['status'] ?? 'active') === 'disabled' ? 'disabled' : 'active';
+        $pass   = (string) ($_POST['password'] ?? '');
+
+        if ($id > 0) {
+            if ($first === '' || $user === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                flash('error', 'Valid first name, username, and email are required.');
+                redirect(admin_url("setup/admins?edit={$id}"));
+            }
+            if ($id === (int) $cur['id']) {
+                $status = 'active';
+            }
+            if ($pass !== '') {
+                if (strlen($pass) < 8) {
+                    flash('error', 'New password must be at least 8 characters.');
+                    redirect(admin_url("setup/admins?edit={$id}"));
+                }
+                Database::execute(
+                    'UPDATE admins SET role_id = :r, username = :u, email = :e, first_name = :fn, last_name = :ln, status = :st, password_hash = :p WHERE id = :id',
+                    ['r' => $roleId, 'u' => $user, 'e' => $email, 'fn' => $first, 'ln' => $last, 'st' => $status, 'p' => Auth::hashPassword($pass), 'id' => $id]
+                );
+            } else {
+                Database::execute(
+                    'UPDATE admins SET role_id = :r, username = :u, email = :e, first_name = :fn, last_name = :ln, status = :st WHERE id = :id',
+                    ['r' => $roleId, 'u' => $user, 'e' => $email, 'fn' => $first, 'ln' => $last, 'st' => $status, 'id' => $id]
+                );
+            }
+            flash('success', 'Administrator user updated.');
+            redirect(admin_url('setup/admins'));
+        }
 
         if ($first === '' || $user === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($pass) < 8) {
             flash('error', 'Valid name, username, email, and 8+ char password required.');
@@ -408,8 +483,8 @@ final class UtilitiesController
         }
 
         Database::execute(
-            'INSERT INTO admins (role_id, username, email, password_hash, first_name, last_name, status) VALUES (1, :u, :e, :p, :fn, :ln, "active")',
-            ['u' => $user, 'e' => $email, 'p' => Auth::hashPassword($pass), 'fn' => $first, 'ln' => $last]
+            'INSERT INTO admins (role_id, username, email, password_hash, first_name, last_name, status) VALUES (:r, :u, :e, :p, :fn, :ln, :st)',
+            ['r' => $roleId, 'u' => $user, 'e' => $email, 'p' => Auth::hashPassword($pass), 'fn' => $first, 'ln' => $last, 'st' => $status]
         );
         flash('success', 'Administrator user created.');
         redirect(admin_url('setup/admins'));

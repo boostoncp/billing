@@ -13,7 +13,7 @@ final class ReportsController
     public function index(): void
     {
         $admin = Auth::requireAdmin();
-        $allowed = ['annual_income_report', 'monthly_transactions', 'sales_by_product', 'new_clients', 'aging_invoices', 'ticket_resolution'];
+        $allowed = ['annual_income_report', 'daily_performance', 'income_forecast', 'monthly_transactions', 'sales_by_product', 'new_clients', 'aging_invoices', 'ticket_resolution'];
         $report = in_array($_GET['report'] ?? '', $allowed, true) ? (string) $_GET['report'] : 'annual_income_report';
 
         $monthlyIncome = Database::fetchAll(
@@ -26,6 +26,60 @@ final class ReportsController
              WHERE `date` >= DATE_SUB(CURDATE(), INTERVAL 12 MONTH)
              GROUP BY ym ORDER BY ym DESC"
         );
+
+        $dailyPerformance = Database::fetchAll(
+            "SELECT DATE(`date`) AS ymd,
+                    COUNT(*) AS tx_count,
+                    COALESCE(SUM(amount_in), 0) AS gross_in,
+                    COALESCE(SUM(fees), 0) AS fees,
+                    COALESCE(SUM(amount_out), 0) AS amount_out,
+                    COALESCE(SUM(amount_in - fees - amount_out), 0) AS net_income
+             FROM transactions
+             WHERE `date` >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
+             GROUP BY ymd ORDER BY ymd DESC"
+        );
+
+        $forecastServices = Database::fetchAll(
+            "SELECT billing_cycle, COUNT(*) AS unit_count, COALESCE(SUM(amount), 0) AS cycle_total
+             FROM hosting_services
+             WHERE status = 'Active'
+             GROUP BY billing_cycle"
+        );
+        $forecastDomains = Database::fetchOne(
+            "SELECT COUNT(*) AS dom_count, COALESCE(SUM(recurring_amount), 0) AS dom_total
+             FROM domains WHERE status = 'Active'"
+        ) ?: ['dom_count' => 0, 'dom_total' => 0];
+        $forecastRows = [];
+        $totalAnnualized = 0.0;
+        $cycleDiv = [
+            'Monthly'       => 12.0,
+            'Quarterly'     => 4.0,
+            'Semi-Annually' => 2.0,
+            'Annually'      => 1.0,
+            'Biennially'    => 0.5,
+            'Triennially'   => 1.0 / 3.0,
+        ];
+        foreach ($forecastServices as $fs) {
+            $cyc = (string) ($fs['billing_cycle'] ?? 'Monthly');
+            $tot = (float) ($fs['cycle_total'] ?? 0);
+            $mult = $cycleDiv[$cyc] ?? 0.0;
+            $ann  = round($tot * $mult, 2);
+            $totalAnnualized += $ann;
+            $forecastRows[] = [
+                'source'     => 'Hosting (' . $cyc . ')',
+                'units'      => (int) ($fs['unit_count'] ?? 0),
+                'cycle_amt'  => $tot,
+                'annual_est' => $ann,
+            ];
+        }
+        $domAnn = round((float) ($forecastDomains['dom_total'] ?? 0), 2);
+        $totalAnnualized += $domAnn;
+        $forecastRows[] = [
+            'source'     => 'Active Domains (Annual)',
+            'units'      => (int) ($forecastDomains['dom_count'] ?? 0),
+            'cycle_amt'  => (float) ($forecastDomains['dom_total'] ?? 0),
+            'annual_est' => $domAnn,
+        ];
 
         $monthlyTx = Database::fetchAll(
             "SELECT DATE_FORMAT(`date`, '%Y-%m') AS ym, gateway, COUNT(*) AS tx_count,
@@ -78,6 +132,12 @@ final class ReportsController
             if ($report === 'monthly_transactions') {
                 fputcsv($out, ['Month', 'Gateway', 'Count', 'Gross In', 'Fees']);
                 foreach ($monthlyTx as $r) fputcsv($out, [$r['ym'], $r['gateway'], $r['tx_count'], $r['total_in'], $r['total_fees']]);
+            } elseif ($report === 'daily_performance') {
+                fputcsv($out, ['Date', 'Transactions', 'Gross In', 'Fees', 'Refunds/Out', 'Net Income']);
+                foreach ($dailyPerformance as $r) fputcsv($out, [$r['ymd'], $r['tx_count'], $r['gross_in'], $r['fees'], $r['amount_out'], $r['net_income']]);
+            } elseif ($report === 'income_forecast') {
+                fputcsv($out, ['Source', 'Active Units', 'Cycle Total', 'Annualized Est']);
+                foreach ($forecastRows as $r) fputcsv($out, [$r['source'], $r['units'], $r['cycle_amt'], $r['annual_est']]);
             } elseif ($report === 'sales_by_product') {
                 fputcsv($out, ['Product', 'Group', 'Total Units', 'Active Units', 'Recurring Value']);
                 foreach ($salesByProduct as $r) fputcsv($out, [$r['name'], $r['group_name'], $r['total_units'], $r['active_units'], $r['mrr_value']]);
@@ -87,6 +147,9 @@ final class ReportsController
             } elseif ($report === 'ticket_resolution') {
                 fputcsv($out, ['Department', 'Status', 'Tickets']);
                 foreach ($ticketStats as $r) fputcsv($out, [$r['dept_name'], $r['status'], $r['cnt']]);
+            } elseif ($report === 'new_clients') {
+                fputcsv($out, ['Month', 'New Clients']);
+                foreach ($newClients as $nc) fputcsv($out, [$nc['ym'], $nc['total']]);
             } else {
                 fputcsv($out, ['Month', 'Gross Income', 'Fees', 'Refunds/Out', 'Net Income']);
                 foreach ($monthlyIncome as $r) fputcsv($out, [$r['ym'], $r['gross_in'], $r['fees'], $r['amount_out'], $r['net_income']]);
@@ -96,18 +159,21 @@ final class ReportsController
         }
 
         view('admin/reports/index', [
-            'pageTitle'      => 'Reports',
-            'admin'          => $admin,
-            'companyName'    => Settings::get('company_name', 'Booston Billing'),
-            'version'        => Settings::get('version', '1.0.0'),
-            'cacheDriver'    => Cache::driver(),
-            'report'         => $report,
-            'monthlyIncome'  => $monthlyIncome,
-            'monthlyTx'      => $monthlyTx,
-            'salesByProduct' => $salesByProduct,
-            'newClients'     => $newClients,
-            'agingInvoices'  => $agingInvoices,
-            'ticketStats'    => $ticketStats,
+            'pageTitle'        => 'Reports',
+            'admin'            => $admin,
+            'companyName'      => Settings::get('company_name', 'Booston Billing'),
+            'version'          => Settings::get('version', '1.0.0'),
+            'cacheDriver'      => Cache::driver(),
+            'report'           => $report,
+            'monthlyIncome'    => $monthlyIncome,
+            'dailyPerformance' => $dailyPerformance,
+            'forecastRows'     => $forecastRows,
+            'totalAnnualized'  => $totalAnnualized,
+            'monthlyTx'        => $monthlyTx,
+            'salesByProduct'   => $salesByProduct,
+            'newClients'       => $newClients,
+            'agingInvoices'    => $agingInvoices,
+            'ticketStats'      => $ticketStats,
         ]);
     }
 }

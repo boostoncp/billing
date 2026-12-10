@@ -267,11 +267,13 @@ final class SupportController
 
     public function kb(): void
     {
-        $admin = Auth::requireAdmin();
+        $admin      = Auth::requireAdmin();
         $categories = Database::fetchAll('SELECT * FROM knowledgebase_categories ORDER BY id ASC');
         $articles   = Database::fetchAll(
             'SELECT ka.*, kc.name AS category_name FROM knowledgebase_articles ka LEFT JOIN knowledgebase_categories kc ON kc.id = ka.category_id ORDER BY ka.id DESC'
         );
+        $editCatId = (int) ($_GET['edit_cat'] ?? 0);
+        $editArtId = (int) ($_GET['edit_art'] ?? 0);
         view('admin/support/kb', [
             'pageTitle'   => 'Knowledgebase',
             'admin'       => $admin,
@@ -280,6 +282,8 @@ final class SupportController
             'cacheDriver' => Cache::driver(),
             'categories'  => $categories,
             'articles'    => $articles,
+            'editCat'     => $editCatId > 0 ? Database::fetchOne('SELECT * FROM knowledgebase_categories WHERE id = :id LIMIT 1', ['id' => $editCatId]) : null,
+            'editArt'     => $editArtId > 0 ? Database::fetchOne('SELECT * FROM knowledgebase_articles WHERE id = :id LIMIT 1', ['id' => $editArtId]) : null,
             'success'     => flash('success'),
         ]);
     }
@@ -287,13 +291,24 @@ final class SupportController
     public function storeKbCategory(): void
     {
         Auth::requireAdmin();
+        $act = (string) ($_POST['act'] ?? 'save');
+        $id  = (int) ($_POST['id'] ?? 0);
+        if ($act === 'delete' && $id > 0) {
+            Database::execute('DELETE FROM knowledgebase_articles WHERE category_id = :id', ['id' => $id]);
+            Database::execute('DELETE FROM knowledgebase_categories WHERE id = :id', ['id' => $id]);
+            flash('success', 'Knowledgebase category and its articles deleted.');
+            redirect(admin_url('support/kb'));
+        }
         $name = trim((string) ($_POST['name'] ?? ''));
+        $desc = trim((string) ($_POST['description'] ?? ''));
         if ($name !== '') {
-            Database::execute(
-                'INSERT INTO knowledgebase_categories (name, description) VALUES (:n, :d)',
-                ['n' => $name, 'd' => trim((string) ($_POST['description'] ?? ''))]
-            );
-            flash('success', 'Knowledgebase category added.');
+            if ($id > 0) {
+                Database::execute('UPDATE knowledgebase_categories SET name = :n, description = :d WHERE id = :id', ['n' => $name, 'd' => $desc, 'id' => $id]);
+                flash('success', 'Knowledgebase category updated.');
+            } else {
+                Database::execute('INSERT INTO knowledgebase_categories (name, description) VALUES (:n, :d)', ['n' => $name, 'd' => $desc]);
+                flash('success', 'Knowledgebase category added.');
+            }
         }
         redirect(admin_url('support/kb'));
     }
@@ -301,23 +316,39 @@ final class SupportController
     public function storeKbArticle(): void
     {
         Auth::requireAdmin();
+        $act = (string) ($_POST['act'] ?? 'save');
+        $id  = (int) ($_POST['id'] ?? 0);
+        if ($act === 'delete' && $id > 0) {
+            Database::execute('DELETE FROM knowledgebase_articles WHERE id = :id', ['id' => $id]);
+            flash('success', 'Knowledgebase article deleted.');
+            redirect(admin_url('support/kb'));
+        }
         $catId   = (int) ($_POST['category_id'] ?? 0);
         $title   = trim((string) ($_POST['title'] ?? ''));
         $article = trim((string) ($_POST['article'] ?? ''));
         if ($catId > 0 && $title !== '' && $article !== '') {
-            Database::execute(
-                'INSERT INTO knowledgebase_articles (category_id, title, article) VALUES (:c, :t, :a)',
-                ['c' => $catId, 't' => $title, 'a' => $article]
-            );
-            flash('success', 'Knowledgebase article published.');
+            if ($id > 0) {
+                Database::execute(
+                    'UPDATE knowledgebase_articles SET category_id = :c, title = :t, article = :a WHERE id = :id',
+                    ['c' => $catId, 't' => $title, 'a' => $article, 'id' => $id]
+                );
+                flash('success', 'Knowledgebase article updated.');
+            } else {
+                Database::execute(
+                    'INSERT INTO knowledgebase_articles (category_id, title, article) VALUES (:c, :t, :a)',
+                    ['c' => $catId, 't' => $title, 'a' => $article]
+                );
+                flash('success', 'Knowledgebase article published.');
+            }
         }
         redirect(admin_url('support/kb'));
     }
 
     public function downloads(): void
     {
-        $admin = Auth::requireAdmin();
-        $items = Database::fetchAll('SELECT * FROM downloads ORDER BY id DESC');
+        $admin  = Auth::requireAdmin();
+        $items  = Database::fetchAll('SELECT * FROM downloads ORDER BY id DESC');
+        $editId = (int) ($_GET['edit'] ?? 0);
         view('admin/support/downloads', [
             'pageTitle'   => 'Downloads',
             'admin'       => $admin,
@@ -325,6 +356,7 @@ final class SupportController
             'version'     => Settings::get('version', '1.0.0'),
             'cacheDriver' => Cache::driver(),
             'items'       => $items,
+            'editItem'    => $editId > 0 ? Database::fetchOne('SELECT * FROM downloads WHERE id = :id LIMIT 1', ['id' => $editId]) : null,
             'success'     => flash('success'),
         ]);
     }
@@ -332,14 +364,31 @@ final class SupportController
     public function storeDownload(): void
     {
         Auth::requireAdmin();
+        $act = (string) ($_POST['act'] ?? 'save');
+        $id  = (int) ($_POST['id'] ?? 0);
+        if ($act === 'delete' && $id > 0) {
+            Database::execute('DELETE FROM downloads WHERE id = :id', ['id' => $id]);
+            flash('success', 'Download item deleted.');
+            redirect(admin_url('support/downloads'));
+        }
         $title = trim((string) ($_POST['title'] ?? ''));
+        $cat   = trim((string) ($_POST['category'] ?? 'General')) ?: 'General';
         $url   = trim((string) ($_POST['file_url'] ?? ''));
+        $desc  = trim((string) ($_POST['description'] ?? ''));
         if ($title !== '' && $url !== '') {
-            Database::execute(
-                'INSERT INTO downloads (title, category, file_url, description) VALUES (:t, :c, :u, :d)',
-                ['t' => $title, 'c' => trim((string) ($_POST['category'] ?? 'General')), 'u' => $url, 'd' => trim((string) ($_POST['description'] ?? ''))]
-            );
-            flash('success', 'Download item added.');
+            if ($id > 0) {
+                Database::execute(
+                    'UPDATE downloads SET title = :t, category = :c, file_url = :u, description = :d WHERE id = :id',
+                    ['t' => $title, 'c' => $cat, 'u' => $url, 'd' => $desc, 'id' => $id]
+                );
+                flash('success', 'Download item updated.');
+            } else {
+                Database::execute(
+                    'INSERT INTO downloads (title, category, file_url, description) VALUES (:t, :c, :u, :d)',
+                    ['t' => $title, 'c' => $cat, 'u' => $url, 'd' => $desc]
+                );
+                flash('success', 'Download item added.');
+            }
         }
         redirect(admin_url('support/downloads'));
     }
@@ -386,8 +435,9 @@ final class SupportController
 
     public function predefinedReplies(): void
     {
-        $admin = Auth::requireAdmin();
-        $items = Database::fetchAll('SELECT * FROM predefined_replies ORDER BY id DESC');
+        $admin  = Auth::requireAdmin();
+        $items  = Database::fetchAll('SELECT * FROM predefined_replies ORDER BY id DESC');
+        $editId = (int) ($_GET['edit'] ?? 0);
         view('admin/support/predefined', [
             'pageTitle'   => 'Predefined Replies',
             'admin'       => $admin,
@@ -395,6 +445,7 @@ final class SupportController
             'version'     => Settings::get('version', '1.0.0'),
             'cacheDriver' => Cache::driver(),
             'items'       => $items,
+            'editItem'    => $editId > 0 ? Database::fetchOne('SELECT * FROM predefined_replies WHERE id = :id LIMIT 1', ['id' => $editId]) : null,
             'success'     => flash('success'),
         ]);
     }
@@ -402,19 +453,32 @@ final class SupportController
     public function storePredefinedReply(): void
     {
         Auth::requireAdmin();
+        $act = (string) ($_POST['act'] ?? 'save');
+        $id  = (int) ($_POST['id'] ?? 0);
+        if ($act === 'delete' && $id > 0) {
+            Database::execute('DELETE FROM predefined_replies WHERE id = :id', ['id' => $id]);
+            flash('success', 'Predefined reply deleted.');
+            redirect(admin_url('support/predefined-replies'));
+        }
         $title = trim((string) ($_POST['title'] ?? ''));
         $reply = trim((string) ($_POST['reply'] ?? ''));
         if ($title !== '' && $reply !== '') {
-            Database::execute('INSERT INTO predefined_replies (title, reply) VALUES (:t, :r)', ['t' => $title, 'r' => $reply]);
-            flash('success', 'Predefined reply saved.');
+            if ($id > 0) {
+                Database::execute('UPDATE predefined_replies SET title = :t, reply = :r WHERE id = :id', ['t' => $title, 'r' => $reply, 'id' => $id]);
+                flash('success', 'Predefined reply updated.');
+            } else {
+                Database::execute('INSERT INTO predefined_replies (title, reply) VALUES (:t, :r)', ['t' => $title, 'r' => $reply]);
+                flash('success', 'Predefined reply saved.');
+            }
         }
         redirect(admin_url('support/predefined-replies'));
     }
 
     public function announcements(): void
     {
-        $admin = Auth::requireAdmin();
-        $items = Database::fetchAll('SELECT * FROM announcements ORDER BY id DESC');
+        $admin  = Auth::requireAdmin();
+        $items  = Database::fetchAll('SELECT * FROM announcements ORDER BY id DESC');
+        $editId = (int) ($_GET['edit'] ?? 0);
         view('admin/support/announcements', [
             'pageTitle'   => 'Announcements',
             'admin'       => $admin,
@@ -422,6 +486,7 @@ final class SupportController
             'version'     => Settings::get('version', '1.0.0'),
             'cacheDriver' => Cache::driver(),
             'items'       => $items,
+            'editItem'    => $editId > 0 ? Database::fetchOne('SELECT * FROM announcements WHERE id = :id LIMIT 1', ['id' => $editId]) : null,
             'success'     => flash('success'),
         ]);
     }
@@ -429,19 +494,37 @@ final class SupportController
     public function storeAnnouncement(): void
     {
         Auth::requireAdmin();
+        $act = (string) ($_POST['act'] ?? 'save');
+        $id  = (int) ($_POST['id'] ?? 0);
+        if ($act === 'delete' && $id > 0) {
+            Database::execute('DELETE FROM announcements WHERE id = :id', ['id' => $id]);
+            flash('success', 'Announcement deleted.');
+            redirect(admin_url('support/announcements'));
+        } elseif ($act === 'toggle' && $id > 0) {
+            Database::execute('UPDATE announcements SET published = IF(published = 1, 0, 1) WHERE id = :id', ['id' => $id]);
+            flash('success', 'Announcement visibility updated.');
+            redirect(admin_url('support/announcements'));
+        }
         $title = trim((string) ($_POST['title'] ?? ''));
         $body  = trim((string) ($_POST['body'] ?? ''));
+        $pub   = isset($_POST['published']) ? ((int) $_POST['published'] ? 1 : 0) : 1;
         if ($title !== '' && $body !== '') {
-            Database::execute('INSERT INTO announcements (title, body, published) VALUES (:t, :b, 1)', ['t' => $title, 'b' => $body]);
-            flash('success', 'Announcement published.');
+            if ($id > 0) {
+                Database::execute('UPDATE announcements SET title = :t, body = :b, published = :p WHERE id = :id', ['t' => $title, 'b' => $body, 'p' => $pub, 'id' => $id]);
+                flash('success', 'Announcement updated.');
+            } else {
+                Database::execute('INSERT INTO announcements (title, body, published) VALUES (:t, :b, :p)', ['t' => $title, 'b' => $body, 'p' => $pub]);
+                flash('success', 'Announcement published.');
+            }
         }
         redirect(admin_url('support/announcements'));
     }
 
     public function networkIssues(): void
     {
-        $admin = Auth::requireAdmin();
-        $items = Database::fetchAll('SELECT * FROM network_issues ORDER BY id DESC');
+        $admin  = Auth::requireAdmin();
+        $items  = Database::fetchAll('SELECT * FROM network_issues ORDER BY id DESC');
+        $editId = (int) ($_GET['edit'] ?? 0);
         view('admin/support/network_issues', [
             'pageTitle'   => 'Network Issues',
             'admin'       => $admin,
@@ -449,6 +532,7 @@ final class SupportController
             'version'     => Settings::get('version', '1.0.0'),
             'cacheDriver' => Cache::driver(),
             'items'       => $items,
+            'editItem'    => $editId > 0 ? Database::fetchOne('SELECT * FROM network_issues WHERE id = :id LIMIT 1', ['id' => $editId]) : null,
             'success'     => flash('success'),
         ]);
     }
@@ -456,17 +540,36 @@ final class SupportController
     public function storeNetworkIssue(): void
     {
         Auth::requireAdmin();
+        $act = (string) ($_POST['act'] ?? 'save');
+        $id  = (int) ($_POST['id'] ?? 0);
+        if ($act === 'delete' && $id > 0) {
+            Database::execute('DELETE FROM network_issues WHERE id = :id', ['id' => $id]);
+            flash('success', 'Network issue deleted.');
+            redirect(admin_url('support/network-issues'));
+        } elseif ($act === 'resolve' && $id > 0) {
+            Database::execute("UPDATE network_issues SET status = 'Resolved' WHERE id = :id", ['id' => $id]);
+            flash('success', 'Network issue marked Resolved.');
+            redirect(admin_url('support/network-issues'));
+        }
         $title    = trim((string) ($_POST['title'] ?? ''));
         $desc     = trim((string) ($_POST['description'] ?? ''));
         $priority = in_array($_POST['priority'] ?? 'Medium', ['Low', 'Medium', 'High', 'Critical'], true) ? (string) $_POST['priority'] : 'Medium';
         $status   = in_array($_POST['status'] ?? 'Investigating', ['Reported', 'Investigating', 'In Progress', 'Outage', 'Scheduled', 'Resolved'], true) ? (string) $_POST['status'] : 'Investigating';
 
         if ($title !== '' && $desc !== '') {
-            Database::execute(
-                'INSERT INTO network_issues (title, description, priority, status) VALUES (:t, :d, :p, :s)',
-                ['t' => $title, 'd' => $desc, 'p' => $priority, 's' => $status]
-            );
-            flash('success', 'Network issue added.');
+            if ($id > 0) {
+                Database::execute(
+                    'UPDATE network_issues SET title = :t, description = :d, priority = :p, status = :s WHERE id = :id',
+                    ['t' => $title, 'd' => $desc, 'p' => $priority, 's' => $status, 'id' => $id]
+                );
+                flash('success', 'Network issue updated.');
+            } else {
+                Database::execute(
+                    'INSERT INTO network_issues (title, description, priority, status) VALUES (:t, :d, :p, :s)',
+                    ['t' => $title, 'd' => $desc, 'p' => $priority, 's' => $status]
+                );
+                flash('success', 'Network issue added.');
+            }
         }
         redirect(admin_url('support/network-issues'));
     }

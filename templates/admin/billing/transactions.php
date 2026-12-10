@@ -1,28 +1,125 @@
 <?php
 ob_start();
+$csvQs = http_build_query(array_filter(['q' => $q ?? '', 'gateway' => $gw ?? '', 'from' => $from ?? '', 'to' => $to ?? '', 'export' => 'csv']));
 ?>
-<div class="d-flex align-items-center justify-content-between mb-3">
-  <h1 class="h5 fw-semibold mb-0">Transactions List</h1>
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <div>
+    <h1 class="h5 fw-semibold mb-0">Transactions List</h1>
+    <div class="small text-secondary">Search payment ledger, record manual entries, or export CSV.</div>
+  </div>
+  <a href="<?= e(admin_url('billing/transactions?' . $csvQs)) ?>" class="btn btn-sm btn-outline-primary">
+    <i class="bi bi-download me-1"></i> Export CSV
+  </a>
+</div>
+
+<?php if (!empty($success)): ?><div class="alert alert-success py-2 small"><?= e($success) ?></div><?php endif; ?>
+<?php if (!empty($error)): ?><div class="alert alert-danger py-2 small"><?= e($error) ?></div><?php endif; ?>
+
+<div class="card mb-3">
+  <div class="card-body py-2">
+    <form method="get" action="<?= e(admin_url('billing/transactions')) ?>" class="row g-2 align-items-end small">
+      <div class="col-md-3">
+        <label class="form-label mb-1">Search</label>
+        <input type="text" name="q" class="form-control form-control-sm" value="<?= e((string) ($q ?? '')) ?>" placeholder="Txn ID, description, client...">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label mb-1">Gateway</label>
+        <select name="gateway" class="form-select form-select-sm">
+          <option value="">All Gateways</option>
+          <?php foreach (($gateways ?? []) as $gOpt): ?>
+            <option value="<?= e($gOpt) ?>" <?= ($gw ?? '') === $gOpt ? 'selected' : '' ?>><?= e(ucfirst($gOpt)) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label mb-1">From Date</label>
+        <input type="date" name="from" class="form-control form-control-sm" value="<?= e((string) ($from ?? '')) ?>">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label mb-1">To Date</label>
+        <input type="date" name="to" class="form-control form-control-sm" value="<?= e((string) ($to ?? '')) ?>">
+      </div>
+      <div class="col-md-3 d-flex gap-1">
+        <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+        <a href="<?= e(admin_url('billing/transactions')) ?>" class="btn btn-outline-secondary btn-sm">Reset</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header py-2"><h3 class="card-title mb-0">Add Manual Transaction</h3></div>
+  <div class="card-body">
+    <form method="post" action="<?= e(admin_url('billing/transactions')) ?>" class="row g-2 align-items-end small">
+      <?= \App\Core\Csrf::field() ?>
+      <input type="hidden" name="act" value="add">
+      <div class="col-md-2">
+        <label class="form-label mb-1">Client *</label>
+        <select name="client_id" class="form-select form-select-sm" required>
+          <option value="">Select client...</option>
+          <?php foreach (($clients ?? []) as $c): ?>
+            <option value="<?= (int) $c['id'] ?>">#<?= (int) $c['id'] ?> — <?= e($c['first_name'] . ' ' . $c['last_name']) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label mb-1">Gateway</label>
+        <input type="text" name="gateway" class="form-control form-control-sm" value="manual">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label mb-1">Txn ID</label>
+        <input type="text" name="trans_id" class="form-control form-control-sm" placeholder="Auto if blank">
+      </div>
+      <div class="col-md-1">
+        <label class="form-label mb-1">Inv #</label>
+        <input type="number" min="0" name="invoice_id" class="form-control form-control-sm" value="0">
+      </div>
+      <div class="col-md-1">
+        <label class="form-label mb-1">In</label>
+        <input type="number" step="0.01" min="0" name="amount_in" class="form-control form-control-sm" value="0.00">
+      </div>
+      <div class="col-md-1">
+        <label class="form-label mb-1">Out</label>
+        <input type="number" step="0.01" min="0" name="amount_out" class="form-control form-control-sm" value="0.00">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label mb-1">Description</label>
+        <input type="text" name="description" class="form-control form-control-sm" placeholder="Manual payment / refund">
+      </div>
+      <div class="col-md-1 d-grid">
+        <button type="submit" class="btn btn-primary btn-sm">Add</button>
+      </div>
+    </form>
+  </div>
 </div>
 
 <div class="card">
   <div class="table-responsive">
-    <table class="table table-hover align-middle mb-0">
-      <thead><tr><th>ID</th><th>Client</th><th>Date</th><th>Gateway</th><th>Transaction ID</th><th>Description</th><th>Amount In</th><th>Amount Out</th></tr></thead>
+    <table class="table table-sm table-hover align-middle mb-0 small">
+      <thead><tr><th>ID</th><th>Client</th><th>Date</th><th>Gateway</th><th>Transaction ID</th><th>Description</th><th>In</th><th>Out</th><th class="text-end">Action</th></tr></thead>
       <tbody>
         <?php foreach (($transactions ?? []) as $tx): ?>
+          <?php $tid = (int) $tx['id']; ?>
           <tr>
-            <td>#<?= (int) $tx['id'] ?></td>
-            <td><a href="<?= e(admin_url('clients/' . $tx['client_id'])) ?>"><?= e($tx['first_name'] . ' ' . $tx['last_name']) ?></a></td>
-            <td class="small text-secondary"><?= e($tx['date']) ?></td>
+            <td>#<?= $tid ?></td>
+            <td><a href="<?= e(admin_url('clients/' . $tx['client_id'])) ?>" class="text-decoration-none"><?= e(trim(($tx['first_name'] ?? '') . ' ' . ($tx['last_name'] ?? ''))) ?></a></td>
+            <td class="text-secondary text-nowrap"><?= e($tx['date']) ?></td>
             <td><?= e($tx['gateway']) ?></td>
-            <td><?= e($tx['trans_id']) ?></td>
+            <td><code><?= e($tx['trans_id']) ?></code></td>
             <td><?= e($tx['description']) ?></td>
             <td class="text-success fw-medium"><?= e(format_currency($tx['amount_in'])) ?></td>
             <td class="text-danger"><?= e(format_currency($tx['amount_out'])) ?></td>
+            <td class="text-end text-nowrap">
+              <form method="post" action="<?= e(admin_url('billing/transactions')) ?>" class="d-inline m-0">
+                <?= \App\Core\Csrf::field() ?>
+                <input type="hidden" name="act" value="delete">
+                <input type="hidden" name="tx_id" value="<?= $tid ?>">
+                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="return confirm('Delete transaction #<?= $tid ?>?')">Delete</button>
+              </form>
+            </td>
           </tr>
         <?php endforeach; ?>
-        <?php if (empty($transactions)): ?><tr><td colspan="8" class="text-center text-secondary py-4">No transactions found.</td></tr><?php endif; ?>
+        <?php if (empty($transactions)): ?><tr><td colspan="9" class="text-center text-secondary py-4">No transactions found.</td></tr><?php endif; ?>
       </tbody>
     </table>
   </div>
