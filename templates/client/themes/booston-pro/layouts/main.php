@@ -85,6 +85,10 @@ try {
       background: linear-gradient(90deg, #1e3a8a 0%, #1858a8 55%, #2563eb 100%);
       border-bottom: 1px solid rgba(255,255,255,0.12);
     }
+    [data-bs-theme="dark"] .bp-navbar {
+      background: #0b2545;
+      border-bottom: 1px solid #1e3a5f;
+    }
     .bp-navbar .nav-link {
       color: rgba(255,255,255,0.92) !important;
       font-weight: 500;
@@ -178,35 +182,46 @@ try {
       position: relative;
       display: inline-flex;
       align-items: center;
+      justify-content: space-between;
       width: 44px;
       height: 22px;
-      padding: 2px;
+      padding: 0 5px;
       border-radius: 999px;
       border: 1px solid var(--bb-border);
-      background: var(--bb-surface-muted);
+      background: #e2e8f0;
       cursor: pointer;
       transition: background-color .2s ease, border-color .2s ease;
     }
+    .bp-switch-sun,
+    .bp-switch-moon {
+      font-size: 10px;
+      line-height: 1;
+      z-index: 1;
+      transition: opacity .2s ease;
+    }
+    .bp-switch-sun { color: #dbeafe; opacity: 0; }
+    .bp-switch-moon { color: #475569; opacity: 1; }
     .bp-theme-switch-knob {
+      position: absolute;
+      top: 2px;
+      left: 2px;
       width: 16px;
       height: 16px;
       border-radius: 50%;
-      background: var(--bb-surface);
-      border: 1px solid var(--bb-border);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 10px;
-      line-height: 1;
+      background: #ffffff;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
+      z-index: 2;
       transition: transform .2s ease;
     }
     [data-bs-theme="dark"] .bp-theme-switch {
-      background: rgba(59, 130, 246, 0.25);
-      border-color: rgba(59, 130, 246, 0.45);
+      background: #2563eb;
+      border-color: #3b82f6;
     }
+    [data-bs-theme="dark"] .bp-switch-sun { opacity: 1; }
+    [data-bs-theme="dark"] .bp-switch-moon { opacity: 0; }
     [data-bs-theme="dark"] .bp-theme-switch-knob {
       transform: translateX(22px);
-      background: #0f172a;
+      background: #ffffff;
     }
     .bp-footer-logo-wrap {
       display: inline-block;
@@ -249,7 +264,10 @@ try {
 
       <div class="d-flex align-items-center justify-content-center gap-2 flex-nowrap">
         <button type="button" id="bb-theme-toggle" class="bp-theme-switch flex-shrink-0" title="Toggle Light / Dark Mode" aria-label="Toggle Light / Dark Mode">
-          <span class="bp-theme-switch-knob"><span id="bb-theme-icon">🌙</span></span>
+          <i class="bi bi-sun-fill bp-switch-sun"></i>
+          <i class="bi bi-moon-fill bp-switch-moon"></i>
+          <span class="bp-theme-switch-knob"></span>
+          <span id="bb-theme-icon" class="d-none">🌙</span>
         </button>
         <?php if (!$clientUser): ?>
           <a href="<?= e(app_url('login')) ?>" class="bp-util-pill d-inline-flex align-items-center gap-1"><i class="bi bi-box-arrow-in-right"></i><span>Login</span></a>
