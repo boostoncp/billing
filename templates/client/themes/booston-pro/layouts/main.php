@@ -102,19 +102,37 @@ try {
       font-weight: 500;
     }
     .bp-pill-btn:hover { background: rgba(255,255,255,0.2); color: #ffffff !important; }
-    .bp-cart-pill {
-      background: rgba(24, 88, 168, 0.1);
+    .bp-cart-pill,
+    .bp-util-pill {
+      background: rgba(24, 88, 168, 0.08);
       color: var(--bb-primary) !important;
-      border: 1px solid rgba(24, 88, 168, 0.25);
+      border: 1px solid rgba(24, 88, 168, 0.22);
       border-radius: 999px;
-      padding: 0.22rem 0.75rem;
+      padding: 0.2rem 0.65rem;
       font-weight: 500;
-      font-size: 12.5px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .bp-util-pill {
+      background: var(--bb-surface);
+      color: var(--bb-text) !important;
+      border-color: var(--bb-border);
+    }
+    .bp-util-pill:hover {
+      border-color: var(--bb-primary);
+      color: var(--bb-primary) !important;
     }
     [data-bs-theme="dark"] .bp-cart-pill {
       background: rgba(59, 130, 246, 0.18);
       color: #93c5fd !important;
       border-color: rgba(59, 130, 246, 0.35);
+    }
+    @media (max-width: 575.98px) {
+      .bp-cart-pill,
+      .bp-util-pill {
+        padding: 0.18rem 0.5rem;
+        font-size: 11.5px;
+      }
     }
     .bp-promo-banner {
       background: #0f172a;
@@ -215,8 +233,8 @@ try {
 
   <!-- Top Utility Bar -->
   <div class="bp-utilbar py-2">
-    <div class="container d-flex flex-wrap justify-content-between align-items-center gap-2">
-      <div class="d-flex flex-wrap align-items-center gap-3">
+    <div class="container d-flex justify-content-center justify-content-md-between align-items-center gap-2">
+      <div class="d-none d-md-flex align-items-center gap-3">
         <?php if ($supportTag !== ''): ?>
           <span><i class="bi bi-headset me-1 text-primary"></i><?= e($supportTag) ?></span>
         <?php endif; ?>
@@ -229,13 +247,13 @@ try {
         <?php endif; ?>
       </div>
 
-      <div class="d-flex align-items-center gap-3">
-        <button type="button" id="bb-theme-toggle" class="bp-theme-switch" title="Toggle Light / Dark Mode" aria-label="Toggle Light / Dark Mode">
+      <div class="d-flex align-items-center justify-content-center gap-2 flex-nowrap">
+        <button type="button" id="bb-theme-toggle" class="bp-theme-switch flex-shrink-0" title="Toggle Light / Dark Mode" aria-label="Toggle Light / Dark Mode">
           <span class="bp-theme-switch-knob"><span id="bb-theme-icon">🌙</span></span>
         </button>
         <?php if (!$clientUser): ?>
-          <a href="<?= e(app_url('login')) ?>" class="d-none d-sm-inline-flex align-items-center gap-1"><i class="bi bi-box-arrow-in-right"></i>Login</a>
-          <a href="<?= e(app_url('register')) ?>" class="d-none d-sm-inline-flex align-items-center gap-1"><i class="bi bi-person-plus"></i>Register</a>
+          <a href="<?= e(app_url('login')) ?>" class="bp-util-pill d-inline-flex align-items-center gap-1"><i class="bi bi-box-arrow-in-right"></i><span>Login</span></a>
+          <a href="<?= e(app_url('register')) ?>" class="bp-util-pill d-inline-flex align-items-center gap-1"><i class="bi bi-person-plus"></i><span>Register</span></a>
         <?php endif; ?>
         <a href="<?= e(app_url('cart/view')) ?>" class="bp-cart-pill d-inline-flex align-items-center gap-1 position-relative">
           <i class="bi bi-bag"></i>
@@ -255,21 +273,39 @@ try {
             <i class="bi bi-list fs-4"></i>
           </button>
         <?php endif; ?>
-        <a class="navbar-brand d-flex align-items-center me-3 text-white fw-semibold" href="<?= e(app_url($clientUser ? 'client' : '')) ?>">
+        <a class="navbar-brand d-flex align-items-center me-2 me-lg-3 text-white fw-semibold" href="<?= e(app_url($clientUser ? 'client' : '')) ?>">
           <?php if ($logoDark !== '' || $logoLight !== ''): ?>
-            <img src="<?= e($logoDark !== '' ? $logoDark : $logoLight) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="34" style="width:auto;display:block;max-height:36px;">
+            <img src="<?= e($logoDark !== '' ? $logoDark : $logoLight) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="32" style="width:auto;display:block;max-height:34px;">
           <?php else: ?>
             <span class="fs-5"><?= e($companyName ?? 'Booston Billing') ?></span>
           <?php endif; ?>
         </a>
       </div>
 
-      <button class="navbar-toggler border-0 text-white" type="button" data-bs-toggle="collapse" data-bs-target="#bpMainNav" aria-label="Toggle Navigation">
-        <i class="bi bi-list fs-4"></i>
-      </button>
+      <div class="d-flex align-items-center gap-2 order-lg-3">
+        <?php if (count($allCur) > 1): ?>
+          <div class="dropdown">
+            <button class="btn btn-sm bp-pill-btn dropdown-toggle px-2 px-sm-3 py-1" type="button" data-bs-toggle="dropdown">
+              <?= e($actCur['code']) ?><?= !empty($actCur['prefix']) ? ' (' . e($actCur['prefix']) . ')' : '' ?>
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end">
+              <?php foreach ($allCur as $curItem): ?>
+                <li>
+                  <a class="dropdown-item <?= (int) $curItem['id'] === (int) $actCur['id'] ? 'active' : '' ?>" href="<?= e(app_url('currency/' . urlencode($curItem['code']))) ?>">
+                    <?= e($curItem['code']) ?> (<?= e(trim($curItem['prefix'] . ' ' . $curItem['suffix'])) ?>)
+                  </a>
+                </li>
+              <?php endforeach; ?>
+            </ul>
+          </div>
+        <?php endif; ?>
+        <button class="navbar-toggler border-0 text-white p-1" type="button" data-bs-toggle="collapse" data-bs-target="#bpMainNav" aria-label="Toggle Navigation">
+          <i class="bi bi-list fs-3"></i>
+        </button>
+      </div>
 
-      <div class="collapse navbar-collapse" id="bpMainNav">
-        <ul class="navbar-nav me-auto gap-1">
+      <div class="collapse navbar-collapse order-lg-2" id="bpMainNav">
+        <ul class="navbar-nav me-auto gap-1 mt-2 mt-lg-0">
           <?php foreach (header_menu_items(true) as $navItem): ?>
             <?php if (!empty($navItem['children'])): ?>
               <li class="nav-item dropdown">
@@ -290,24 +326,7 @@ try {
           <?php endforeach; ?>
         </ul>
 
-        <div class="d-flex flex-wrap align-items-center gap-2 mt-2 mt-lg-0">
-          <?php if (count($allCur) > 1): ?>
-            <div class="dropdown">
-              <button class="btn btn-sm bp-pill-btn dropdown-toggle px-3 py-1" type="button" data-bs-toggle="dropdown">
-                <?= e($actCur['code']) ?><?= !empty($actCur['prefix']) ? ' (' . e($actCur['prefix']) . ')' : '' ?>
-              </button>
-              <ul class="dropdown-menu dropdown-menu-end">
-                <?php foreach ($allCur as $curItem): ?>
-                  <li>
-                    <a class="dropdown-item <?= (int) $curItem['id'] === (int) $actCur['id'] ? 'active' : '' ?>" href="<?= e(app_url('currency/' . urlencode($curItem['code']))) ?>">
-                      <?= e($curItem['code']) ?> (<?= e(trim($curItem['prefix'] . ' ' . $curItem['suffix'])) ?>)
-                    </a>
-                  </li>
-                <?php endforeach; ?>
-              </ul>
-            </div>
-          <?php endif; ?>
-
+        <div class="d-flex flex-wrap align-items-center gap-2 mt-2 mt-lg-0 me-lg-2">
           <?php if ($clientUser): ?>
             <div class="dropdown">
               <button class="btn btn-sm bp-pill-btn dropdown-toggle px-3 py-1" type="button" data-bs-toggle="dropdown">
