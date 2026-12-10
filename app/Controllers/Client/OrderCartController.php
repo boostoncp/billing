@@ -1152,6 +1152,15 @@ final class OrderCartController
                 $domain = strtolower(trim((string) ($_POST['existing_domain'] ?? '')));
             }
             $epp = trim((string) ($_POST['epp_code'] ?? ''));
+            $domain = strtolower(trim($domain));
+            $modCfg = json_decode((string) ($product['module_config'] ?? '{}'), true) ?: [];
+            $isServerProduct = ($product['type'] ?? '') === 'server'
+                || strtolower((string) ($product['server_module'] ?? '')) === 'virtualizor';
+            $requireDomain = isset($modCfg['require_domain']) ? !empty($modCfg['require_domain']) : !$isServerProduct;
+            if ($requireDomain && $domain === '') {
+                flash('error', 'Please enter or select a domain name for this service.');
+                redirect(app_url("cart/configure/{$pid}"));
+            }
             if ($domainMode === 'transfer' && strlen($epp) < 4) {
                 flash('error', 'A valid EPP / Authorization Code is required for domain transfer.');
                 redirect(app_url("cart/configure/{$pid}"));
@@ -1608,12 +1617,16 @@ final class OrderCartController
                     $dueDate = date('Y-m-d', strtotime($it['due_offset']));
                     $assignedSrv = ProvisioningService::pickDefaultServer((string) ($p['server_module'] ?: 'boostoncp'), (int) ($p['server_group_id'] ?? 0));
                     $assignedSrvId = $assignedSrv ? (int) $assignedSrv['id'] : null;
-                    $uname = $r['domain'] !== '' ? substr(preg_replace('/[^a-z0-9]/', '', explode('.', $r['domain'])[0]), 0, 8) . random_int(10, 99) : 'u' . random_int(10000, 99999);
+                    $domClean = preg_replace('/[^a-z0-9]/', '', explode('.', strtolower((string) $r['domain']))[0]);
+                    $uname = ($domClean !== '' && ctype_alpha($domClean[0]))
+                        ? (substr($domClean, 0, 6) . random_int(10, 99))
+                        : ('u' . $clientId . substr(bin2hex(random_bytes(2)), 0, 4));
+                    $svcPassEnc = defined('APP_KEY') && APP_KEY !== '' ? Crypto::encrypt(bin2hex(random_bytes(6)), APP_KEY) : '';
                     $svcAmount = round((float) $it['base'] + (float) ($it['config_total'] ?? 0), 2);
                     Database::execute(
                         'INSERT INTO hosting_services (client_id, order_id, product_id, server_id, domain, username, password_enc, billing_cycle, first_payment_amount, amount, next_due_date, status, notes)
-                         VALUES (:cid, :oid, :pid, :sid, :dom, :un, "", :bc, :fpa, :amt, :ndd, "Pending", :notes)',
-                        ['cid' => $clientId, 'oid' => $orderId, 'pid' => (int) $p['id'], 'sid' => $assignedSrvId, 'dom' => $r['domain'], 'un' => $uname, 'bc' => $it['cycle'], 'fpa' => $it['amount'], 'amt' => $svcAmount, 'ndd' => $dueDate, 'notes' => $r['order_notes'] ?? '']
+                         VALUES (:cid, :oid, :pid, :sid, :dom, :un, :pw, :bc, :fpa, :amt, :ndd, "Pending", :notes)',
+                        ['cid' => $clientId, 'oid' => $orderId, 'pid' => (int) $p['id'], 'sid' => $assignedSrvId, 'dom' => $r['domain'], 'un' => $uname, 'pw' => $svcPassEnc, 'bc' => $it['cycle'], 'fpa' => $it['amount'], 'amt' => $svcAmount, 'ndd' => $dueDate, 'notes' => $r['order_notes'] ?? '']
                     );
                     $svcId = (int) Database::lastInsertId();
                     if (($p['auto_setup'] ?? '') === 'on_order') {

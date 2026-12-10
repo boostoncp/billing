@@ -323,6 +323,22 @@ final class ProvisioningService
                 $servicePass = '';
             }
         }
+        if ($action === 'CreateAccount') {
+            if ($servicePass === '') {
+                $servicePass = bin2hex(random_bytes(6));
+                if (defined('APP_KEY') && APP_KEY !== '') {
+                    Database::execute(
+                        'UPDATE hosting_services SET password_enc = :p WHERE id = :id',
+                        ['p' => Crypto::encrypt($servicePass, APP_KEY), 'id' => $serviceId]
+                    );
+                }
+            }
+            if (trim((string) ($service['username'] ?? '')) === '') {
+                $genUser = 'u' . (int) $service['client_id'] . substr(bin2hex(random_bytes(3)), 0, 5);
+                $service['username'] = $genUser;
+                Database::execute('UPDATE hosting_services SET username = :u WHERE id = :id', ['u' => $genUser, 'id' => $serviceId]);
+            }
+        }
 
         $serverToken = '';
         if (!empty($service['api_token_enc']) && defined('APP_KEY') && APP_KEY !== '') {
