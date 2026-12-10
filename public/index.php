@@ -131,6 +131,7 @@ $router->post('/admin/clients/{id}/action', [ClientsController::class, 'quickAct
 
 $router->get('/admin/services', [ServicesController::class, 'index']);
 $router->get('/admin/services/{id}', [ServicesController::class, 'show']);
+$router->post('/admin/services/{id}/update', [ServicesController::class, 'update']);
 $router->post('/admin/services/{id}/module', [ServicesController::class, 'moduleCommand']);
 
 $router->get('/admin/orders', [OrdersController::class, 'index']);
@@ -239,19 +240,26 @@ $router->post('/admin/my-account', [UtilitiesController::class, 'updateMyAccount
 // Complete Zero-404 WHMCS-Parity Routes (Clients, Billing, Utilities, Setup)
 $router->get('/admin/users', [ExtrasController::class, 'users']);
 $router->get('/admin/addons/services', [ExtrasController::class, 'serviceAddons']);
+$router->post('/admin/addons/services', [ExtrasController::class, 'serviceAddons']);
 $router->get('/admin/domains', [ExtrasController::class, 'domains']);
 $router->get('/admin/cancellations', [ExtrasController::class, 'cancellations']);
 $router->post('/admin/cancellations', [ExtrasController::class, 'cancellations']);
 $router->get('/admin/affiliates', [ExtrasController::class, 'affiliates']);
 $router->post('/admin/affiliates', [ExtrasController::class, 'affiliates']);
 $router->get('/admin/billing/billable-items', [ExtrasController::class, 'billableItems']);
+$router->post('/admin/billing/billable-items', [ExtrasController::class, 'billableItems']);
 $router->get('/admin/billing/quotes', [ExtrasController::class, 'quotes']);
+$router->post('/admin/billing/quotes', [ExtrasController::class, 'quotes']);
 $router->get('/admin/billing/quotes/new', [ExtrasController::class, 'showNewQuote']);
 $router->post('/admin/billing/quotes/new', [ExtrasController::class, 'storeQuote']);
+$router->get('/admin/billing/quotes/{id}', [ExtrasController::class, 'editQuote']);
+$router->post('/admin/billing/quotes/{id}', [ExtrasController::class, 'updateQuote']);
 $router->get('/admin/billing/disputes', [ExtrasController::class, 'disputes']);
+$router->post('/admin/billing/disputes', [ExtrasController::class, 'disputes']);
 $router->get('/admin/billing/gateway-log', [ExtrasController::class, 'gatewayLog']);
 
 $router->get('/admin/utilities/module-queue', [ExtrasController::class, 'moduleQueue']);
+$router->post('/admin/utilities/module-queue', [ExtrasController::class, 'moduleQueue']);
 $router->get('/admin/utilities/tld-sync', [ExtrasController::class, 'tldSync']);
 $router->post('/admin/utilities/tld-sync', [ExtrasController::class, 'tldSync']);
 $router->get('/admin/utilities/email-campaigns', [ExtrasController::class, 'emailCampaigns']);

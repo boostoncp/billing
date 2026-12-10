@@ -50,6 +50,74 @@ $sid = (int) $service['id'];
       </div>
     </div>
   </div>
+  <div class="col-12">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title mb-0">Edit Service Details</h3></div>
+      <div class="card-body">
+        <form method="post" action="<?= e(admin_url("services/{$sid}/update")) ?>">
+          <?= \App\Core\Csrf::field() ?>
+          <div class="row g-3 small">
+            <div class="col-md-4">
+              <label class="form-label">Product</label>
+              <select name="product_id" class="form-select form-select-sm">
+                <?php foreach (($products ?? []) as $p): ?>
+                  <option value="<?= (int) $p['id'] ?>" <?= (int) $service['product_id'] === (int) $p['id'] ? 'selected' : '' ?>><?= e($p['name']) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Server</label>
+              <select name="server_id" class="form-select form-select-sm">
+                <option value="0">Unassigned</option>
+                <?php foreach (($servers ?? []) as $srv): ?>
+                  <option value="<?= (int) $srv['id'] ?>" <?= (int) ($service['server_id'] ?? 0) === (int) $srv['id'] ? 'selected' : '' ?>><?= e($srv['name']) ?> (<?= e($srv['module']) ?>)</option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Status</label>
+              <select name="status" class="form-select form-select-sm">
+                <?php foreach (['Pending', 'Active', 'Suspended', 'Terminated', 'Cancelled', 'Fraud'] as $st): ?>
+                  <option value="<?= e($st) ?>" <?= ($service['status'] ?? '') === $st ? 'selected' : '' ?>><?= e($st) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Domain</label>
+              <input type="text" name="domain" class="form-control form-control-sm" value="<?= e((string) ($service['domain'] ?? '')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Username</label>
+              <input type="text" name="username" class="form-control form-control-sm" value="<?= e((string) ($service['username'] ?? '')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Billing Cycle</label>
+              <select name="billing_cycle" class="form-select form-select-sm">
+                <?php foreach (['Free Account', 'One Time', 'Monthly', 'Quarterly', 'Semi-Annually', 'Annually', 'Biennially', 'Triennially'] as $cyc): ?>
+                  <option value="<?= e($cyc) ?>" <?= ($service['billing_cycle'] ?? 'Monthly') === $cyc ? 'selected' : '' ?>><?= e($cyc) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Recurring Amount</label>
+              <input type="number" step="0.01" min="0" name="amount" class="form-control form-control-sm" value="<?= e((string) ($service['amount'] ?? '0.00')) ?>">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label">Next Due Date</label>
+              <input type="date" name="next_due_date" class="form-control form-control-sm" value="<?= e((string) ($service['next_due_date'] ?? '')) ?>">
+            </div>
+            <div class="col-12">
+              <label class="form-label">Admin Notes</label>
+              <textarea name="notes" rows="2" class="form-control form-control-sm"><?= e((string) ($service['notes'] ?? '')) ?></textarea>
+            </div>
+          </div>
+          <div class="mt-3 d-flex justify-content-end">
+            <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
 </div>
 <?php
 $content = ob_get_clean();

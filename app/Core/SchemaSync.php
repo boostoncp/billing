@@ -10,7 +10,7 @@ final class SchemaSync
 {
     public static function ensure(): void
     {
-        $done = Cache::get('system:schema_sync:v18', false);
+        $done = Cache::get('system:schema_sync:v19', false);
         if ($done === true) {
             return;
         }
@@ -28,6 +28,21 @@ final class SchemaSync
               `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
               PRIMARY KEY (`id`),
               KEY `idx_billable_client` (`client_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS `payment_disputes` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `client_id` INT UNSIGNED NOT NULL DEFAULT 0,
+              `invoice_id` INT UNSIGNED NOT NULL DEFAULT 0,
+              `gateway` VARCHAR(64) NOT NULL DEFAULT '',
+              `transaction_id` VARCHAR(128) NOT NULL DEFAULT '',
+              `amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+              `reason` VARCHAR(255) NOT NULL DEFAULT '',
+              `status` ENUM('Open','Under Review','Won','Lost','Closed') NOT NULL DEFAULT 'Open',
+              `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              `resolved_at` DATETIME NULL,
+              PRIMARY KEY (`id`),
+              KEY `idx_dispute_status` (`status`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
 
             "CREATE TABLE IF NOT EXISTS `quotes` (
@@ -426,7 +441,7 @@ final class SchemaSync
             ]);
         }
 
-        Cache::set('system:schema_sync:v18', true, 86400);
+        Cache::set('system:schema_sync:v19', true, 86400);
     }
 
     private static function addColumnIfMissing(\PDO $pdo, string $table, string $col, string $def): void

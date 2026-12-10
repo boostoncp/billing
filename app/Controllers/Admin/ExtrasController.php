@@ -46,10 +46,57 @@ final class ExtrasController
 
     public function serviceAddons(): void
     {
-        view('admin/extras/list', $this->baseData('Service Addons') + [
-            'headers' => ['ID', 'Name', 'Billing Cycle', 'Status'],
-            'rows'    => [],
-            'empty'   => 'No service addons configured yet.',
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $admin = Auth::requireAdmin();
+            $haId  = (int) ($_POST['ha_id'] ?? 0);
+            $act   = (string) ($_POST['act'] ?? '');
+            $row   = $haId > 0 ? Database::fetchOne(
+                'SELECT ha.*, hs.client_id FROM hosting_addons ha LEFT JOIN hosting_services hs ON hs.id = ha.service_id WHERE ha.id = :id LIMIT 1',
+                ['id' => $haId]
+            ) : null;
+            if (!$row) {
+                flash('error', 'Service addon not found.');
+                redirect(admin_url('addons/services'));
+            }
+            if ($act === 'set_status') {
+                $newStatus = (string) ($_POST['status'] ?? '');
+                if (in_array($newStatus, ['Pending', 'Active', 'Suspended', 'Cancelled', 'Terminated'], true)) {
+                    Database::execute('UPDATE hosting_addons SET status = :st WHERE id = :id', ['st' => $newStatus, 'id' => $haId]);
+                    Database::execute(
+                        'INSERT INTO activity_logs (admin_id, client_id, description, ip_address, created_at) VALUES (:aid, :cid, :d, :ip, NOW())',
+                        ['aid' => (int) $admin['id'], 'cid' => (int) ($row['client_id'] ?? 0), 'd' => "Service addon #{$haId} ({$row['name']}) status updated to {$newStatus}.", 'ip' => client_ip()]
+                    );
+                    flash('success', "Service addon #{$haId} updated to {$newStatus}.");
+                }
+            } elseif ($act === 'delete') {
+                Database::execute('DELETE FROM hosting_addons WHERE id = :id', ['id' => $haId]);
+                Database::execute(
+                    'INSERT INTO activity_logs (admin_id, client_id, description, ip_address, created_at) VALUES (:aid, :cid, :d, :ip, NOW())',
+                    ['aid' => (int) $admin['id'], 'cid' => (int) ($row['client_id'] ?? 0), 'd' => "Service addon #{$haId} ({$row['name']}) deleted by admin.", 'ip' => client_ip()]
+                );
+                flash('success', "Service addon #{$haId} deleted.");
+            }
+            redirect(admin_url('addons/services'));
+        }
+
+        $filter = (string) ($_GET['status'] ?? 'all');
+        if (!in_array($filter, ['all', 'Pending', 'Active', 'Suspended', 'Cancelled', 'Terminated'], true)) {
+            $filter = 'all';
+        }
+        $rows = Database::fetchAll(
+            'SELECT ha.*, hs.domain, hs.client_id, c.first_name, c.last_name, p.name AS product_name
+             FROM hosting_addons ha
+             LEFT JOIN hosting_services hs ON hs.id = ha.service_id
+             LEFT JOIN clients c ON c.id = hs.client_id
+             LEFT JOIN products p ON p.id = hs.product_id
+             ORDER BY ha.id DESC LIMIT 100'
+        );
+        if ($filter !== 'all') {
+            $rows = array_values(array_filter($rows, static fn(array $r): bool => ($r['status'] ?? '') === $filter));
+        }
+        view('admin/extras/service_addons', $this->baseData('Service Addons') + [
+            'addons' => $rows,
+            'filter' => $filter,
         ]);
     }
 
@@ -235,39 +282,136 @@ final class ExtrasController
 
     public function billableItems(): void
     {
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $admin = Auth::requireAdmin();
+            $act   = (string) ($_POST['act'] ?? '');
+            if ($act === 'add') {
+                $cid  = (int) ($_POST['client_id'] ?? 0);
+                $desc = trim((string) ($_POST['description'] ?? ''));
+                $amt  = max(0.0, (float) ($_POST['amount'] ?? 0));
+                $rec  = in_array($_POST['recur'] ?? 'One Time', ['One Time', 'Monthly', 'Quarterly', 'Semi-Annually', 'Annually'], true) ? (string) $_POST['recur'] : 'One Time';
+                $ia   = in_array($_POST['invoice_action'] ?? 'no_invoice', ['no_invoice', 'next_cron'], true) ? (string) $_POST['invoice_action'] : 'no_invoice';
+                if ($cid > 0 && $desc !== '') {
+                    Database::execute(
+                        'INSERT INTO billable_items (client_id, description, amount, recur, invoice_action) VALUES (:cid, :d, :a, :r, :ia)',
+                        ['cid' => $cid, 'd' => $desc, 'a' => $amt, 'r' => $rec, 'ia' => $ia]
+                    );
+                    flash('success', 'Billable item added.');
+                } else {
+                    flash('error', 'Client and description are required.');
+                }
+            } elseif ($act === 'invoice_now') {
+                $bid  = (int) ($_POST['billable_id'] ?? 0);
+                $item = $bid > 0 ? Database::fetchOne('SELECT * FROM billable_items WHERE id = :id LIMIT 1', ['id' => $bid]) : null;
+                if ($item && ($item['invoice_action'] ?? '') !== 'invoiced') {
+                    $cid = (int) $item['client_id'];
+                    $amt = max(0.0, (float) $item['amount']);
+                    $iid = Database::transaction(static function () use ($bid, $cid, $amt, $item, $admin): int {
+                        Database::execute(
+                            'INSERT INTO invoices (client_id, date_created, due_date, subtotal, total, payment_method, status)
+                             VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 7 DAY), :s, :t, "banktransfer", "Unpaid")',
+                            ['cid' => $cid, 's' => $amt, 't' => $amt]
+                        );
+                        $invId = (int) Database::lastInsertId();
+                        $num   = 'INV-' . str_pad((string) $invId, 5, '0', STR_PAD_LEFT);
+                        Database::execute('UPDATE invoices SET invoice_num = :n WHERE id = :id', ['n' => $num, 'id' => $invId]);
+                        Database::execute(
+                            'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount)
+                             VALUES (:iid, :cid, "BillableItem", :bid, :d, :a)',
+                            ['iid' => $invId, 'cid' => $cid, 'bid' => $bid, 'd' => $item['description'], 'a' => $amt]
+                        );
+                        Database::execute("UPDATE billable_items SET invoice_action = 'invoiced' WHERE id = :id", ['id' => $bid]);
+                        Database::execute(
+                            'INSERT INTO activity_logs (admin_id, client_id, description, ip_address, created_at) VALUES (:aid, :cid, :d, :ip, NOW())',
+                            ['aid' => (int) $admin['id'], 'cid' => $cid, 'd' => "Billable item #{$bid} invoiced as Invoice #{$invId}.", 'ip' => client_ip()]
+                        );
+                        return $invId;
+                    });
+                    Cache::forget('admin:dashboard:stats');
+                    flash('success', "Invoice #{$iid} created from billable item #{$bid}.");
+                    redirect(admin_url("billing/invoices/{$iid}"));
+                }
+            } elseif ($act === 'delete') {
+                $bid = (int) ($_POST['billable_id'] ?? 0);
+                if ($bid > 0) {
+                    Database::execute('DELETE FROM billable_items WHERE id = :id', ['id' => $bid]);
+                    flash('success', "Billable item #{$bid} deleted.");
+                }
+            }
+            redirect(admin_url('billing/billable-items'));
+        }
+
         $rows = Database::fetchAll(
             'SELECT bi.*, c.first_name, c.last_name FROM billable_items bi LEFT JOIN clients c ON c.id = bi.client_id ORDER BY bi.id DESC LIMIT 100'
         );
-        view('admin/extras/list', $this->baseData('Billable Items') + [
-            'headers' => ['ID', 'Client', 'Description', 'Amount', 'Status'],
-            'rows'    => array_map(static fn($r) => [
-                '#' . $r['id'],
-                '<a href="' . e(admin_url('clients/' . $r['client_id'] . '?tab=billable')) . '">' . e($r['first_name'] . ' ' . $r['last_name']) . '</a>',
-                e($r['description']),
-                e(format_currency($r['amount'])),
-                '<span class="badge text-bg-light border">' . e($r['invoice_action']) . '</span>',
-            ], $rows),
-            'empty'   => 'No billable items found.',
+        $clients = Database::fetchAll('SELECT id, first_name, last_name FROM clients ORDER BY id DESC LIMIT 200');
+        view('admin/extras/billable_items', $this->baseData('Billable Items') + [
+            'items'   => $rows,
+            'clients' => $clients,
         ]);
+    }
+
+    private function convertQuoteToInvoice(int $qid, int $adminId): ?int
+    {
+        $q = Database::fetchOne('SELECT * FROM quotes WHERE id = :id LIMIT 1', ['id' => $qid]);
+        if (!$q || (int) ($q['client_id'] ?? 0) <= 0) {
+            return null;
+        }
+        $cid = (int) $q['client_id'];
+        $amt = max(0.0, (float) ($q['total'] ?? 0));
+        $sub = (string) ($q['subject'] ?? 'Quote #' . $qid);
+
+        $invId = Database::transaction(static function () use ($qid, $cid, $amt, $sub, $adminId): int {
+            Database::execute(
+                'INSERT INTO invoices (client_id, date_created, due_date, subtotal, total, payment_method, status)
+                 VALUES (:cid, CURDATE(), DATE_ADD(CURDATE(), INTERVAL 7 DAY), :s, :t, "banktransfer", "Unpaid")',
+                ['cid' => $cid, 's' => $amt, 't' => $amt]
+            );
+            $iid = (int) Database::lastInsertId();
+            $num = 'INV-' . str_pad((string) $iid, 5, '0', STR_PAD_LEFT);
+            Database::execute('UPDATE invoices SET invoice_num = :n WHERE id = :id', ['n' => $num, 'id' => $iid]);
+            Database::execute(
+                'INSERT INTO invoice_items (invoice_id, client_id, rel_type, rel_id, description, amount)
+                 VALUES (:iid, :cid, "Quote", :qid, :d, :a)',
+                ['iid' => $iid, 'cid' => $cid, 'qid' => $qid, 'd' => "Quote #{$qid}: {$sub}", 'a' => $amt]
+            );
+            Database::execute("UPDATE quotes SET stage = 'Accepted' WHERE id = :id", ['id' => $qid]);
+            Database::execute(
+                'INSERT INTO activity_logs (admin_id, client_id, description, ip_address, created_at) VALUES (:aid, :cid, :d, :ip, NOW())',
+                ['aid' => $adminId, 'cid' => $cid, 'd' => "Quote #{$qid} converted to Invoice #{$iid}.", 'ip' => client_ip()]
+            );
+            return $iid;
+        });
+
+        Cache::forget('admin:dashboard:stats');
+        return $invId;
     }
 
     public function quotes(): void
     {
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $admin = Auth::requireAdmin();
+            $qid   = (int) ($_POST['quote_id'] ?? 0);
+            $act   = (string) ($_POST['act'] ?? '');
+            if ($qid > 0 && $act === 'convert_invoice') {
+                $invId = $this->convertQuoteToInvoice($qid, (int) $admin['id']);
+                if ($invId !== null) {
+                    flash('success', "Quote #{$qid} converted to Invoice #{$invId}.");
+                    redirect(admin_url("billing/invoices/{$invId}"));
+                }
+                flash('error', 'Assign a client to the quote before converting it to an invoice.');
+            } elseif ($qid > 0 && $act === 'delete') {
+                Database::execute('DELETE FROM quotes WHERE id = :id', ['id' => $qid]);
+                flash('success', "Quote #{$qid} deleted.");
+            }
+            redirect(admin_url('billing/quotes'));
+        }
+
         $rows = Database::fetchAll(
-            'SELECT q.*, c.first_name, c.last_name FROM quotes q LEFT JOIN clients c ON c.id = q.client_id ORDER BY q.id DESC LIMIT 100'
+            'SELECT q.*, c.first_name, c.last_name, c.email AS client_email FROM quotes q LEFT JOIN clients c ON c.id = q.client_id ORDER BY q.id DESC LIMIT 100'
         );
-        view('admin/extras/list', $this->baseData('Quotes') + [
-            'actionBtn' => ['label' => '+ Create New Quote', 'url' => admin_url('billing/quotes/new')],
-            'headers'   => ['ID', 'Subject', 'Client', 'Total', 'Valid Until', 'Stage'],
-            'rows'      => array_map(static fn($r) => [
-                '#' . $r['id'],
-                e($r['subject']),
-                $r['client_id'] ? ('<a href="' . e(admin_url('clients/' . $r['client_id'])) . '">' . e($r['first_name'] . ' ' . $r['last_name']) . '</a>') : '-',
-                e(format_currency($r['total'])),
-                e((string) $r['valid_until']),
-                '<span class="badge text-bg-light border">' . e($r['stage']) . '</span>',
-            ], $rows),
-            'empty'     => 'No quotes found.',
+        view('admin/extras/quotes', $this->baseData('Quotes') + [
+            'quotes' => $rows,
         ]);
     }
 
@@ -312,12 +456,143 @@ final class ExtrasController
         redirect(admin_url('billing/quotes'));
     }
 
+    public function editQuote(array $params): void
+    {
+        $qid   = (int) ($params['id'] ?? 0);
+        $quote = $qid > 0 ? Database::fetchOne('SELECT * FROM quotes WHERE id = :id LIMIT 1', ['id' => $qid]) : null;
+        if (!$quote) {
+            flash('error', 'Quote not found.');
+            redirect(admin_url('billing/quotes'));
+        }
+        $clients = Database::fetchAll('SELECT id, first_name, last_name, email FROM clients ORDER BY id DESC LIMIT 200');
+        view('admin/extras/quote_edit', $this->baseData("Edit Quote #{$qid}") + [
+            'quote'   => $quote,
+            'clients' => $clients,
+        ]);
+    }
+
+    public function updateQuote(array $params): void
+    {
+        $admin = Auth::requireAdmin();
+        $qid   = (int) ($params['id'] ?? 0);
+        $quote = $qid > 0 ? Database::fetchOne('SELECT * FROM quotes WHERE id = :id LIMIT 1', ['id' => $qid]) : null;
+        if (!$quote) {
+            flash('error', 'Quote not found.');
+            redirect(admin_url('billing/quotes'));
+        }
+
+        $act = (string) ($_POST['act'] ?? 'save');
+        if ($act === 'delete') {
+            Database::execute('DELETE FROM quotes WHERE id = :id', ['id' => $qid]);
+            flash('success', "Quote #{$qid} deleted.");
+            redirect(admin_url('billing/quotes'));
+        }
+        if ($act === 'convert_invoice') {
+            $invId = $this->convertQuoteToInvoice($qid, (int) $admin['id']);
+            if ($invId !== null) {
+                flash('success', "Quote #{$qid} converted to Invoice #{$invId}.");
+                redirect(admin_url("billing/invoices/{$invId}"));
+            }
+            flash('error', 'Assign a client to the quote before converting it to an invoice.');
+            redirect(admin_url("billing/quotes/{$qid}"));
+        }
+
+        $clientId = (int) ($_POST['client_id'] ?? 0);
+        $subject  = trim((string) ($_POST['subject'] ?? ''));
+        $total    = max(0.0, (float) ($_POST['total'] ?? 0));
+        $valid    = trim((string) ($_POST['valid_until'] ?? ''));
+        $stage    = in_array($_POST['stage'] ?? 'Draft', ['Draft', 'Delivered', 'On Hold', 'Accepted', 'Lost', 'Dead'], true) ? (string) $_POST['stage'] : 'Draft';
+        $proposal = trim((string) ($_POST['proposal'] ?? ''));
+
+        if ($subject === '') {
+            flash('error', 'Quote subject is required.');
+            redirect(admin_url("billing/quotes/{$qid}"));
+        }
+
+        Database::execute(
+            'UPDATE quotes SET client_id = :cid, subject = :sub, stage = :st, valid_until = :vu, total = :tot, proposal = :prop WHERE id = :id',
+            [
+                'cid'  => $clientId > 0 ? $clientId : null,
+                'sub'  => $subject,
+                'st'   => $stage,
+                'vu'   => $valid !== '' ? $valid : null,
+                'tot'  => $total,
+                'prop' => $proposal,
+                'id'   => $qid,
+            ]
+        );
+        if ($clientId > 0 && $stage === 'Delivered' && !empty($_POST['send_email'])) {
+            \App\Services\MailerService::sendTemplate('Quote Delivery', $clientId, [
+                'quote_id'    => (string) $qid,
+                'subject'     => $subject,
+                'total'       => format_currency($total),
+                'valid_until' => $valid,
+                'quote_url'   => app_url('client/quotes'),
+            ]);
+        }
+        flash('success', "Quote #{$qid} updated.");
+        redirect(admin_url("billing/quotes/{$qid}"));
+    }
+
     public function disputes(): void
     {
-        view('admin/extras/list', $this->baseData('Disputes') + [
-            'headers' => ['ID', 'Gateway', 'Transaction', 'Amount', 'Status'],
-            'rows'    => [],
-            'empty'   => 'No payment disputes recorded.',
+        \App\Core\SchemaSync::ensure();
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $admin = Auth::requireAdmin();
+            $act   = (string) ($_POST['act'] ?? '');
+            if ($act === 'add') {
+                $cid    = max(0, (int) ($_POST['client_id'] ?? 0));
+                $iid    = max(0, (int) ($_POST['invoice_id'] ?? 0));
+                $gw     = trim((string) ($_POST['gateway'] ?? ''));
+                $trx    = trim((string) ($_POST['transaction_id'] ?? ''));
+                $amt    = max(0.0, (float) ($_POST['amount'] ?? 0));
+                $reason = trim((string) ($_POST['reason'] ?? ''));
+                if ($gw !== '' && $trx !== '') {
+                    Database::execute(
+                        'INSERT INTO payment_disputes (client_id, invoice_id, gateway, transaction_id, amount, reason, status)
+                         VALUES (:cid, :iid, :gw, :trx, :amt, :rsn, "Open")',
+                        ['cid' => $cid, 'iid' => $iid, 'gw' => $gw, 'trx' => $trx, 'amt' => $amt, 'rsn' => $reason]
+                    );
+                    Database::execute(
+                        'INSERT INTO activity_logs (admin_id, client_id, description, ip_address, created_at) VALUES (:aid, :cid, :d, :ip, NOW())',
+                        ['aid' => (int) $admin['id'], 'cid' => $cid, 'd' => "Payment dispute recorded ({$gw} / {$trx}).", 'ip' => client_ip()]
+                    );
+                    flash('success', 'Payment dispute recorded.');
+                } else {
+                    flash('error', 'Gateway and Transaction ID are required.');
+                }
+            } elseif ($act === 'update_status') {
+                $did    = (int) ($_POST['dispute_id'] ?? 0);
+                $status = (string) ($_POST['status'] ?? '');
+                if ($did > 0 && in_array($status, ['Open', 'Under Review', 'Won', 'Lost', 'Closed'], true)) {
+                    $resolved = in_array($status, ['Won', 'Lost', 'Closed'], true) ? date('Y-m-d H:i:s') : null;
+                    Database::execute(
+                        'UPDATE payment_disputes SET status = :st, resolved_at = :ra WHERE id = :id',
+                        ['st' => $status, 'ra' => $resolved, 'id' => $did]
+                    );
+                    flash('success', "Dispute #{$did} updated to {$status}.");
+                }
+            } elseif ($act === 'delete') {
+                $did = (int) ($_POST['dispute_id'] ?? 0);
+                if ($did > 0) {
+                    Database::execute('DELETE FROM payment_disputes WHERE id = :id', ['id' => $did]);
+                    flash('success', "Dispute #{$did} deleted.");
+                }
+            }
+            redirect(admin_url('billing/disputes'));
+        }
+
+        $rows = Database::fetchAll(
+            'SELECT pd.*, c.first_name, c.last_name
+             FROM payment_disputes pd
+             LEFT JOIN clients c ON c.id = pd.client_id
+             ORDER BY FIELD(pd.status, "Open", "Under Review", "Won", "Lost", "Closed"), pd.id DESC LIMIT 100'
+        );
+        $clients = Database::fetchAll('SELECT id, first_name, last_name FROM clients ORDER BY id DESC LIMIT 200');
+        view('admin/extras/disputes', $this->baseData('Disputes') + [
+            'disputes' => $rows,
+            'clients'  => $clients,
+            'gateways' => ModuleLoader::listGatewayModules(),
         ]);
     }
 
@@ -339,23 +614,39 @@ final class ExtrasController
 
     public function moduleQueue(): void
     {
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $admin = Auth::requireAdmin();
+            $svcId = (int) ($_POST['service_id'] ?? 0);
+            $act   = (string) ($_POST['act'] ?? '');
+            if ($svcId > 0 && $act === 'retry_create') {
+                $res = \App\Services\ProvisioningService::runAction($svcId, 'CreateAccount', (int) $admin['id']);
+                Cache::forget('admin:dashboard:stats');
+                flash(!empty($res['ok']) ? 'success' : 'error', (string) ($res['message'] ?? 'Provisioning completed.'));
+            } elseif ($svcId > 0 && $act === 'mark_cancelled') {
+                $svc = Database::fetchOne('SELECT client_id FROM hosting_services WHERE id = :id LIMIT 1', ['id' => $svcId]);
+                Database::execute("UPDATE hosting_services SET status = 'Cancelled' WHERE id = :id AND status = 'Pending'", ['id' => $svcId]);
+                if ($svc) {
+                    Database::execute(
+                        'INSERT INTO activity_logs (admin_id, client_id, description, ip_address, created_at) VALUES (:aid, :cid, :d, :ip, NOW())',
+                        ['aid' => (int) $admin['id'], 'cid' => (int) $svc['client_id'], 'd' => "Pending module queue service #{$svcId} cancelled by admin.", 'ip' => client_ip()]
+                    );
+                }
+                Cache::forget('admin:dashboard:stats');
+                flash('success', "Service #{$svcId} removed from queue and marked Cancelled.");
+            }
+            redirect(admin_url('utilities/module-queue'));
+        }
+
         $rows = Database::fetchAll(
-            "SELECT hs.id, hs.domain, hs.status, p.name AS product_name, c.first_name, c.last_name
+            "SELECT hs.id, hs.client_id, hs.domain, hs.status, hs.created_at, p.name AS product_name, p.server_module, s.name AS server_name, c.first_name, c.last_name
              FROM hosting_services hs
              LEFT JOIN products p ON p.id = hs.product_id
+             LEFT JOIN servers s ON s.id = hs.server_id
              LEFT JOIN clients c ON c.id = hs.client_id
              WHERE hs.status = 'Pending' ORDER BY hs.id DESC LIMIT 50"
         );
-        view('admin/extras/list', $this->baseData('Module Queue') + [
-            'headers' => ['Service ID', 'Client', 'Product', 'Domain', 'Status'],
-            'rows'    => array_map(static fn($r) => [
-                '<a href="' . e(admin_url('services/' . $r['id'])) . '">#' . $r['id'] . '</a>',
-                e($r['first_name'] . ' ' . $r['last_name']),
-                e($r['product_name'] ?? ''),
-                e($r['domain']),
-                '<span class="badge text-bg-light border">' . e($r['status']) . '</span>',
-            ], $rows),
-            'empty'   => 'No pending module actions.',
+        view('admin/extras/module_queue', $this->baseData('Module Queue') + [
+            'items' => $rows,
         ]);
     }
 

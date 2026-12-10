@@ -60,10 +60,74 @@ final class ServicesController
             'version'     => Settings::get('version', '1.0.0'),
             'cacheDriver' => Cache::driver(),
             'service'     => $service,
+            'products'    => Database::fetchAll('SELECT id, name FROM products ORDER BY name ASC'),
+            'servers'     => Database::fetchAll('SELECT id, name, module FROM servers ORDER BY name ASC'),
             'configRows'  => \App\Services\ConfigOptionsService::getServiceConfigDetails($id)['rows'],
             'success'     => flash('success'),
             'error'       => flash('error'),
         ]);
+    }
+
+    public function update(array $params): void
+    {
+        $admin = Auth::requireAdmin();
+        $id    = (int) ($params['id'] ?? 0);
+        $svc   = $id > 0 ? Database::fetchOne('SELECT id, client_id, server_id FROM hosting_services WHERE id = :id LIMIT 1', ['id' => $id]) : null;
+        if (!$svc) {
+            flash('error', 'Service not found.');
+            redirect(admin_url('services'));
+        }
+
+        $allowedStatus = ['Pending', 'Active', 'Suspended', 'Terminated', 'Cancelled', 'Fraud'];
+        $allowedCycles = ['Free Account', 'One Time', 'Monthly', 'Quarterly', 'Semi-Annually', 'Annually', 'Biennially', 'Triennially'];
+        $productId     = max(1, (int) ($_POST['product_id'] ?? 1));
+        $serverId      = (int) ($_POST['server_id'] ?? 0);
+        $domain        = trim((string) ($_POST['domain'] ?? ''));
+        $username      = trim((string) ($_POST['username'] ?? ''));
+        $cycle         = in_array($_POST['billing_cycle'] ?? 'Monthly', $allowedCycles, true) ? (string) $_POST['billing_cycle'] : 'Monthly';
+        $amount        = max(0.0, (float) ($_POST['amount'] ?? 0));
+        $nextDue       = trim((string) ($_POST['next_due_date'] ?? ''));
+        $status        = in_array($_POST['status'] ?? 'Pending', $allowedStatus, true) ? (string) $_POST['status'] : 'Pending';
+        $notes         = trim((string) ($_POST['notes'] ?? ''));
+
+        Database::execute(
+            'UPDATE hosting_services
+             SET product_id = :pid, server_id = :sid, domain = :dom, username = :usr,
+                 billing_cycle = :cyc, amount = :amt, next_due_date = :due, status = :st, notes = :nt
+             WHERE id = :id',
+            [
+                'pid' => $productId,
+                'sid' => $serverId > 0 ? $serverId : null,
+                'dom' => $domain,
+                'usr' => $username,
+                'cyc' => $cycle,
+                'amt' => $amount,
+                'due' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $nextDue) ? $nextDue : null,
+                'st'  => $status,
+                'nt'  => $notes,
+                'id'  => $id,
+            ]
+        );
+
+        if (!empty($svc['server_id'])) {
+            ProvisioningService::syncServerAccountCount((int) $svc['server_id']);
+        }
+        if ($serverId > 0 && $serverId !== (int) ($svc['server_id'] ?? 0)) {
+            ProvisioningService::syncServerAccountCount($serverId);
+        }
+        if (in_array($status, ['Terminated', 'Cancelled'], true)) {
+            Database::execute(
+                "UPDATE cancellation_requests SET status = 'Completed' WHERE service_id = :sid AND status = 'Pending'",
+                ['sid' => $id]
+            );
+        }
+        Database::execute(
+            'INSERT INTO activity_logs (admin_id, client_id, description, ip_address, created_at) VALUES (:aid, :cid, :d, :ip, NOW())',
+            ['aid' => (int) $admin['id'], 'cid' => (int) $svc['client_id'], 'd' => "Service #{$id} details updated manually (Status: {$status}).", 'ip' => client_ip()]
+        );
+        Cache::forget('admin:dashboard:stats');
+        flash('success', "Service #{$id} updated.");
+        redirect(admin_url("services/{$id}"));
     }
 
     public function moduleCommand(array $params): void
