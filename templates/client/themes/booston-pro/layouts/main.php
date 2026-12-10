@@ -423,6 +423,7 @@ try {
           <a href="<?= e(app_url('client/tickets')) ?>" class="bb-sidebar-link <?= str_contains($currentPath, '/client/tickets') ? 'active' : '' ?>"><i class="bi bi-chat-left-text"></i> Support Tickets</a>
           <a href="<?= e(app_url('client/tickets/open')) ?>" class="bb-sidebar-link"><i class="bi bi-plus-circle"></i> Open Ticket</a>
           <a href="<?= e(app_url('kb')) ?>" class="bb-sidebar-link"><i class="bi bi-book"></i> Knowledgebase</a>
+          <a href="<?= e(app_url('downloads')) ?>" class="bb-sidebar-link <?= str_contains($currentPath, '/downloads') ? 'active' : '' ?>"><i class="bi bi-download"></i> Downloads</a>
         </div>
 
         <div class="bb-sidebar-section">

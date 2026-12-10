@@ -155,8 +155,10 @@ final class ClientPortalController
         $customButtons = $service['status'] === 'Active' ? ModuleLoader::getServerClientButtons($id) : [];
         $vpsStats = ModuleLoader::getServerResourceSummary($id);
 
-        // Module-driven Panel SSO / Login Link
-        $sso = ModuleLoader::runServerClientAction($id, 'ClientAreaLogin');
+        // Module-driven Panel SSO / Login Link (only for Active services)
+        $sso = ($service['status'] ?? '') === 'Active'
+            ? ModuleLoader::runServerClientAction($id, 'ClientAreaLogin')
+            : ['ok' => false, 'error' => 'Service is not active.'];
 
         Theme::client('service_view', [
             'pageTitle'            => $service['product_name'] ?? 'Service Details',
@@ -356,13 +358,23 @@ final class ClientPortalController
         }
         $action = (string) ($_POST['module_action'] ?? '');
         if ($action === 'ChangePassword') {
+            if (($service['status'] ?? '') !== 'Active') {
+                flash('error', 'Service must be Active before changing panel password.');
+                redirect(app_url("client/services/{$id}"));
+            }
             $newPw = (string) ($_POST['new_password'] ?? '');
             if (strlen($newPw) < 8) {
                 flash('error', 'New hosting password must be at least 8 characters.');
                 redirect(app_url("client/services/{$id}"));
             }
             $res = ModuleLoader::runServerClientAction($id, 'ChangePassword', ['new_password' => $newPw]);
-            flash($res['ok'] ? 'success' : 'error', $res['ok'] ? 'Hosting panel password updated.' : ($res['error'] ?: 'Password change failed.'));
+            if (!empty($res['ok']) && defined('APP_KEY') && APP_KEY !== '') {
+                Database::execute(
+                    'UPDATE hosting_services SET password_enc = :p WHERE id = :id AND client_id = :cid',
+                    ['p' => Crypto::encrypt($newPw, APP_KEY), 'id' => $id, 'cid' => (int) $c['id']]
+                );
+            }
+            flash(!empty($res['ok']) ? 'success' : 'error', !empty($res['ok']) ? 'Hosting panel password updated.' : ($res['error'] ?: 'Password change failed.'));
         } elseif ($service['status'] === 'Active') {
             $allowedBtns = array_values(ModuleLoader::getServerClientButtons($id));
             if ($action !== '' && in_array($action, $allowedBtns, true)) {
@@ -1327,5 +1339,33 @@ final class ClientPortalController
     {
         $items = Database::fetchAll('SELECT * FROM network_issues ORDER BY id DESC LIMIT 20');
         Theme::frontend('public_info', ['pageTitle' => 'Network Status', 'companyName' => Settings::get('company_name', 'Booston Billing'), 'mode' => 'network', 'items' => $items]);
+    }
+
+    public function downloads(): void
+    {
+        $items = Database::fetchAll('SELECT * FROM downloads ORDER BY category ASC, id DESC LIMIT 100');
+        Theme::frontend('downloads', [
+            'pageTitle'   => 'Downloads',
+            'companyName' => Settings::get('company_name', 'Booston Billing'),
+            'items'       => $items,
+        ]);
+    }
+
+    public function downloadFile(array $params): void
+    {
+        $id  = (int) ($params['id'] ?? 0);
+        $row = $id > 0 ? Database::fetchOne('SELECT * FROM downloads WHERE id = :id LIMIT 1', ['id' => $id]) : null;
+        if (!$row || empty($row['file_url'])) {
+            flash('error', 'Download file not found.');
+            redirect(app_url('downloads'));
+        }
+        $url = trim((string) $row['file_url']);
+        if (!preg_match('#^(https?://|/)#i', $url)) {
+            flash('error', 'Invalid download URL.');
+            redirect(app_url('downloads'));
+        }
+        Database::execute('UPDATE downloads SET downloads_count = downloads_count + 1 WHERE id = :id', ['id' => $id]);
+        $target = preg_match('#^https?://#i', $url) ? $url : app_url(ltrim($url, '/'));
+        redirect($target, 302);
     }
 }

@@ -102,21 +102,78 @@ final class ExtrasController
 
     public function domains(): void
     {
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $admin = Auth::requireAdmin();
+            $domId = (int) ($_POST['domain_id'] ?? 0);
+            $act   = (string) ($_POST['act'] ?? '');
+            $dom   = $domId > 0 ? Database::fetchOne('SELECT * FROM domains WHERE id = :id LIMIT 1', ['id' => $domId]) : null;
+            if (!$dom) {
+                flash('error', 'Domain record not found.');
+                redirect(admin_url('domains'));
+            }
+
+            if ($act === 'sync') {
+                $slug = preg_replace('/[^a-z0-9_]/i', '', (string) ($dom['registrar'] ?? ''));
+                if ($slug === '' || $slug === 'manual') {
+                    flash('error', 'Manual domains cannot be synced via a registrar API.');
+                } else {
+                    $res = ModuleLoader::runRegistrarAction($dom, 'Sync');
+                    if (!empty($res['ok']) && is_array($res['data'] ?? null)) {
+                        $d   = $res['data'];
+                        $exp = trim((string) ($d['expirydate'] ?? ''));
+                        $st  = !empty($d['expired']) ? 'Expired' : (!empty($d['active']) ? 'Active' : (string) $dom['status']);
+                        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $exp)) {
+                            Database::execute('UPDATE domains SET expiry_date = :e, status = :s WHERE id = :id', ['e' => $exp, 's' => $st, 'id' => $domId]);
+                        } else {
+                            Database::execute('UPDATE domains SET status = :s WHERE id = :id', ['s' => $st, 'id' => $domId]);
+                        }
+                        flash('success', "Domain {$dom['domain']} synced with {$slug} (Status: {$st}).");
+                    } else {
+                        flash('error', 'Registrar sync failed: ' . (string) ($res['error'] ?? 'Unknown error'));
+                    }
+                }
+            } elseif ($act === 'renew') {
+                $yrs = max(1, (int) ($dom['registration_period'] ?? 1));
+                $res = ModuleLoader::runRegistrarAction(array_merge($dom, ['registration_period' => $yrs]), 'RenewDomain');
+                if (!empty($res['ok'])) {
+                    $baseExp = (!empty($dom['expiry_date']) && $dom['expiry_date'] > date('Y-m-d')) ? (string) $dom['expiry_date'] : date('Y-m-d');
+                    $newExp  = date('Y-m-d', strtotime($baseExp . " +{$yrs} year"));
+                    Database::execute("UPDATE domains SET expiry_date = :e, next_due_date = :d, status = 'Active' WHERE id = :id", ['e' => $newExp, 'd' => $newExp, 'id' => $domId]);
+                    Database::execute(
+                        'INSERT INTO activity_logs (admin_id, client_id, description, ip_address, created_at) VALUES (:aid, :cid, :d, :ip, NOW())',
+                        ['aid' => (int) $admin['id'], 'cid' => (int) $dom['client_id'], 'd' => "Domain {$dom['domain']} renewed for {$yrs} yr(s).", 'ip' => client_ip()]
+                    );
+                    flash('success', "Domain {$dom['domain']} renewed until {$newExp}.");
+                } else {
+                    flash('error', 'Registrar renew failed: ' . (string) ($res['error'] ?? 'Unknown error'));
+                }
+            } elseif ($act === 'set_status') {
+                $st = (string) ($_POST['status'] ?? '');
+                if (in_array($st, ['Pending', 'Active', 'Expired', 'Cancelled', 'Transferred Away', 'Fraud'], true)) {
+                    Database::execute('UPDATE domains SET status = :s WHERE id = :id', ['s' => $st, 'id' => $domId]);
+                    Database::execute(
+                        'INSERT INTO activity_logs (admin_id, client_id, description, ip_address, created_at) VALUES (:aid, :cid, :d, :ip, NOW())',
+                        ['aid' => (int) $admin['id'], 'cid' => (int) $dom['client_id'], 'd' => "Domain {$dom['domain']} status updated to {$st}.", 'ip' => client_ip()]
+                    );
+                    flash('success', "Domain {$dom['domain']} status updated to {$st}.");
+                }
+            }
+            redirect(admin_url('domains'));
+        }
+
+        $filter = (string) ($_GET['status'] ?? 'all');
+        if (!in_array($filter, ['all', 'Pending', 'Active', 'Expired', 'Cancelled'], true)) {
+            $filter = 'all';
+        }
         $rows = Database::fetchAll(
             'SELECT d.*, c.first_name, c.last_name FROM domains d LEFT JOIN clients c ON c.id = d.client_id ORDER BY d.id DESC LIMIT 100'
         );
-        view('admin/extras/list', $this->baseData('Domain Registrations') + [
-            'headers' => ['ID', 'Domain', 'Client', 'Registrar', 'Recurring', 'Expiry', 'Status'],
-            'rows'    => array_map(static fn($r) => [
-                '#' . $r['id'],
-                e($r['domain']),
-                '<a href="' . e(admin_url('clients/' . $r['client_id'] . '?tab=domains')) . '">' . e($r['first_name'] . ' ' . $r['last_name']) . '</a>',
-                e($r['registrar']),
-                e(format_currency($r['recurring_amount'])),
-                e((string) $r['expiry_date']),
-                '<span class="badge text-bg-light border">' . e($r['status']) . '</span>',
-            ], $rows),
-            'empty'   => 'No domains registered yet.',
+        if ($filter !== 'all') {
+            $rows = array_values(array_filter($rows, static fn(array $r): bool => ($r['status'] ?? '') === $filter));
+        }
+        view('admin/extras/domains', $this->baseData('Domain Registrations') + [
+            'domains' => $rows,
+            'filter'  => $filter,
         ]);
     }
 
