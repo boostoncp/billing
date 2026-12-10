@@ -30,7 +30,7 @@ $tabs = [
   <?php endforeach; ?>
 </ul>
 
-<?php elseif ($rep === 'daily_performance'): ?>
+<?php if ($rep === 'daily_performance'): ?>
   <div class="card">
     <div class="card-header"><h3 class="card-title">Daily Performance (Last 30 Days)</h3></div>
     <div class="table-responsive">

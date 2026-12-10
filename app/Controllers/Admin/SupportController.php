@@ -100,12 +100,6 @@ final class SupportController
         flash('success', 'Applied bulk action to ' . count($ids) . ' ticket(s).');
         redirect(admin_url('support/tickets'));
     }
-            'tickets'     => $tickets,
-            'status'      => $status,
-            'success'     => flash('success'),
-            'error'       => flash('error'),
-        ]);
-    }
 
     public function showOpen(): void
     {
