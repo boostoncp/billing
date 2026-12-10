@@ -20,6 +20,7 @@ final class SupportController
             'answered'       => (int) Database::fetchColumn("SELECT COUNT(*) FROM tickets WHERE status = 'Answered'"),
             'closed'         => (int) Database::fetchColumn("SELECT COUNT(*) FROM tickets WHERE status = 'Closed'"),
         ];
+        $totalCount = (int) Database::fetchColumn('SELECT COUNT(*) FROM tickets');
         $recentTickets = Database::fetchAll(
             'SELECT t.*, td.name AS dept_name FROM tickets t LEFT JOIN ticket_departments td ON td.id = t.department_id ORDER BY t.last_reply_at DESC LIMIT 10'
         );
@@ -31,20 +32,64 @@ final class SupportController
             'version'       => Settings::get('version', '1.0.0'),
             'cacheDriver'   => Cache::driver(),
             'counts'        => $counts,
+            'totalCount'    => $totalCount,
             'recentTickets' => $recentTickets,
+            'success'       => flash('success'),
+            'error'         => flash('error'),
         ]);
     }
 
     public function tickets(): void
     {
-        $admin = Auth::requireAdmin();
-        $status = trim((string) ($_GET['status'] ?? ''));
+        $admin    = Auth::requireAdmin();
+        $status   = trim((string) ($_GET['status'] ?? ''));
+        $deptId   = max(0, (int) ($_GET['dept'] ?? 0));
+        $priority = trim((string) ($_GET['priority'] ?? ''));
+        $q        = trim((string) ($_GET['q'] ?? ''));
+        $page     = max(1, (int) ($_GET['page'] ?? 1));
+        $defaultPerPage = max(10, min(200, (int) Settings::get('records_per_page', '25')));
+        $perPage  = max(10, min(200, (int) ($_GET['per_page'] ?? $defaultPerPage)));
+        $offset   = ($page - 1) * $perPage;
 
-        $whereSql = '';
+        $where = [];
         $params = [];
         if ($status !== '' && in_array($status, ['Open', 'Answered', 'Customer-Reply', 'On Hold', 'In Progress', 'Closed'], true)) {
-            $whereSql = 'WHERE t.status = :st';
+            $where[] = 't.status = :st';
             $params['st'] = $status;
+        } else {
+            $status = '';
+        }
+        if ($deptId > 0) {
+            $where[] = 't.department_id = :dept';
+            $params['dept'] = $deptId;
+        }
+        if ($priority !== '' && in_array($priority, ['Low', 'Medium', 'High'], true)) {
+            $where[] = 't.priority = :pri';
+            $params['pri'] = $priority;
+        } else {
+            $priority = '';
+        }
+        if ($q !== '') {
+            $where[] = '(t.tid LIKE :q1 OR t.subject LIKE :q2 OR t.name LIKE :q3 OR t.email LIKE :q4 OR c.first_name LIKE :q5 OR c.last_name LIKE :q6 OR c.email LIKE :q7)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+            $params['q4'] = $like;
+            $params['q5'] = $like;
+            $params['q6'] = $like;
+            $params['q7'] = $like;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+        $total = (int) Database::fetchColumn(
+            "SELECT COUNT(*) FROM tickets t LEFT JOIN clients c ON c.id = t.client_id {$whereSql}",
+            $params
+        );
+        $totalPages = max(1, (int) ceil($total / $perPage));
+        if ($page > $totalPages) {
+            $page = $totalPages;
+            $offset = ($page - 1) * $perPage;
         }
 
         $tickets = Database::fetchAll(
@@ -53,9 +98,10 @@ final class SupportController
              LEFT JOIN ticket_departments td ON td.id = t.department_id
              LEFT JOIN clients c ON c.id = t.client_id
              {$whereSql}
-             ORDER BY t.last_reply_at DESC LIMIT 100",
+             ORDER BY t.last_reply_at DESC, t.id DESC LIMIT {$perPage} OFFSET {$offset}",
             $params
         );
+        $depts = Database::fetchAll('SELECT id, name FROM ticket_departments ORDER BY sort_order ASC, id ASC');
 
         view('admin/support/tickets', [
             'pageTitle'   => 'Support Tickets',
@@ -64,7 +110,15 @@ final class SupportController
             'version'     => Settings::get('version', '1.0.0'),
             'cacheDriver' => Cache::driver(),
             'tickets'     => $tickets,
+            'depts'       => $depts,
+            'total'       => $total,
+            'page'        => $page,
+            'perPage'     => $perPage,
+            'totalPages'  => $totalPages,
             'status'      => $status,
+            'deptId'      => $deptId,
+            'priority'    => $priority,
+            'q'           => $q,
             'success'     => flash('success'),
             'error'       => flash('error'),
         ]);
@@ -73,11 +127,24 @@ final class SupportController
     public function bulkTickets(): void
     {
         Auth::requireAdmin();
+        $returnTo = (string) ($_POST['return_to'] ?? 'tickets');
+        $qs = http_build_query(array_filter([
+            'status'   => trim((string) ($_POST['status'] ?? '')),
+            'dept'     => (int) ($_POST['dept'] ?? 0) > 0 ? (int) $_POST['dept'] : null,
+            'priority' => trim((string) ($_POST['priority'] ?? '')),
+            'q'        => trim((string) ($_POST['q'] ?? '')),
+            'page'     => (int) ($_POST['page'] ?? 1) > 1 ? (int) $_POST['page'] : null,
+            'per_page' => (int) ($_POST['per_page'] ?? 0) > 0 ? (int) $_POST['per_page'] : null,
+        ], static fn($v): bool => $v !== null && $v !== ''));
+        $backUrl = $returnTo === 'overview'
+            ? admin_url('support')
+            : admin_url('support/tickets' . ($qs !== '' ? '?' . $qs : ''));
+
         $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['ticket_ids'] ?? [])))));
         $act = (string) ($_POST['bulk_action'] ?? '');
         if (empty($ids)) {
             flash('error', 'Select at least one ticket.');
-            redirect(admin_url('support/tickets'));
+            redirect($backUrl);
         }
         $inSql = implode(',', $ids);
         if ($act === 'close') {
@@ -91,14 +158,15 @@ final class SupportController
         } elseif ($act === 'delete') {
             if (($_POST['_danger_verified'] ?? '') !== '1') {
                 flash('error', 'Security verification required before deleting tickets.');
-                redirect(admin_url('support/tickets'));
+                redirect($backUrl);
             }
+            Database::execute("DELETE FROM ticket_notes WHERE ticket_id IN ({$inSql})");
             Database::execute("DELETE FROM ticket_replies WHERE ticket_id IN ({$inSql})");
             Database::execute("DELETE FROM tickets WHERE id IN ({$inSql})");
         }
         Cache::forget('admin:dashboard:stats');
         flash('success', 'Applied bulk action to ' . count($ids) . ' ticket(s).');
-        redirect(admin_url('support/tickets'));
+        redirect($backUrl);
     }
 
     public function showOpen(): void
