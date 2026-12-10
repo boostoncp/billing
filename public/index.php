@@ -241,6 +241,7 @@ $router->get('/admin/users', [ExtrasController::class, 'users']);
 $router->get('/admin/addons/services', [ExtrasController::class, 'serviceAddons']);
 $router->get('/admin/domains', [ExtrasController::class, 'domains']);
 $router->get('/admin/cancellations', [ExtrasController::class, 'cancellations']);
+$router->post('/admin/cancellations', [ExtrasController::class, 'cancellations']);
 $router->get('/admin/affiliates', [ExtrasController::class, 'affiliates']);
 $router->post('/admin/affiliates', [ExtrasController::class, 'affiliates']);
 $router->get('/admin/billing/billable-items', [ExtrasController::class, 'billableItems']);

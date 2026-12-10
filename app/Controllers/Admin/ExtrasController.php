@@ -75,24 +75,103 @@ final class ExtrasController
 
     public function cancellations(): void
     {
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $admin = Auth::requireAdmin();
+            $reqId = (int) ($_POST['request_id'] ?? 0);
+            $act   = (string) ($_POST['act'] ?? '');
+            $req   = $reqId > 0 ? Database::fetchOne(
+                'SELECT cr.*, hs.status AS service_status, hs.client_id AS svc_client_id
+                 FROM cancellation_requests cr
+                 LEFT JOIN hosting_services hs ON hs.id = cr.service_id
+                 WHERE cr.id = :id LIMIT 1',
+                ['id' => $reqId]
+            ) : null;
+
+            if (!$req) {
+                flash('error', 'Cancellation request not found.');
+                redirect(admin_url('cancellations'));
+            }
+
+            $svcId     = (int) ($req['service_id'] ?? 0);
+            $svcStatus = (string) ($req['service_status'] ?? '');
+            $clientId  = (int) ($req['client_id'] ?? ($req['svc_client_id'] ?? 0));
+
+            if ($act === 'terminate_complete') {
+                if ($svcId <= 0 || $svcStatus === '' || in_array($svcStatus, ['Terminated', 'Cancelled'], true)) {
+                    Database::execute("UPDATE cancellation_requests SET status = 'Completed' WHERE id = :id", ['id' => $reqId]);
+                    flash('success', "Cancellation request #{$reqId} marked Completed (service was already terminated or removed).");
+                } else {
+                    $res = \App\Services\ProvisioningService::runAction($svcId, 'TerminateAccount', (int) $admin['id']);
+                    if (!empty($res['ok'])) {
+                        Database::execute("UPDATE cancellation_requests SET status = 'Completed' WHERE id = :id", ['id' => $reqId]);
+                        flash('success', "Service #{$svcId} terminated and cancellation request #{$reqId} completed.");
+                    } else {
+                        flash('error', 'Server terminate failed: ' . (string) ($res['message'] ?? 'Unknown error') . " — Use 'Mark Completed' to resolve manually if the server account no longer exists.");
+                    }
+                }
+            } elseif ($act === 'mark_completed') {
+                Database::transaction(static function () use ($reqId, $svcId, $svcStatus, $clientId, $admin): void {
+                    Database::execute("UPDATE cancellation_requests SET status = 'Completed' WHERE id = :id", ['id' => $reqId]);
+                    if ($svcId > 0 && $svcStatus !== '' && !in_array($svcStatus, ['Terminated', 'Cancelled'], true)) {
+                        Database::execute("UPDATE hosting_services SET status = 'Cancelled' WHERE id = :sid", ['sid' => $svcId]);
+                    }
+                    Database::execute(
+                        'INSERT INTO activity_logs (admin_id, client_id, description, ip_address, created_at) VALUES (:aid, :cid, :d, :ip, NOW())',
+                        [
+                            'aid' => (int) $admin['id'],
+                            'cid' => $clientId,
+                            'd'   => "Cancellation request #{$reqId} (Service #{$svcId}) manually resolved as Completed.",
+                            'ip'  => client_ip(),
+                        ]
+                    );
+                });
+                flash('success', "Cancellation request #{$reqId} resolved and marked Completed.");
+            } elseif ($act === 'dismiss') {
+                Database::execute('DELETE FROM cancellation_requests WHERE id = :id', ['id' => $reqId]);
+                Database::execute(
+                    'INSERT INTO activity_logs (admin_id, client_id, description, ip_address, created_at) VALUES (:aid, :cid, :d, :ip, NOW())',
+                    [
+                        'aid' => (int) $admin['id'],
+                        'cid' => $clientId,
+                        'd'   => "Cancellation request #{$reqId} (Service #{$svcId}) dismissed by admin.",
+                        'ip'  => client_ip(),
+                    ]
+                );
+                flash('success', "Cancellation request #{$reqId} dismissed.");
+            }
+
+            Cache::forget('admin:dashboard:stats');
+            redirect(admin_url('cancellations'));
+        }
+
+        $filter = (string) ($_GET['status'] ?? 'all');
+        if (!in_array($filter, ['all', 'Pending', 'Completed'], true)) {
+            $filter = 'all';
+        }
         $rows = Database::fetchAll(
-            'SELECT cr.*, c.first_name, c.last_name, hs.domain
+            'SELECT cr.*, c.first_name, c.last_name, c.email AS client_email,
+                    hs.domain, hs.status AS service_status, hs.next_due_date, hs.billing_cycle,
+                    p.name AS product_name
              FROM cancellation_requests cr
              LEFT JOIN clients c ON c.id = cr.client_id
              LEFT JOIN hosting_services hs ON hs.id = cr.service_id
-             ORDER BY cr.id DESC LIMIT 100'
+             LEFT JOIN products p ON p.id = hs.product_id
+             ORDER BY FIELD(cr.status, "Pending", "Completed"), cr.id DESC LIMIT 100'
         );
-        view('admin/extras/list', $this->baseData('Cancellation Requests') + [
-            'headers' => ['ID', 'Client', 'Service', 'Type', 'Reason', 'Status'],
-            'rows'    => array_map(static fn($r) => [
-                '#' . $r['id'],
-                '<a href="' . e(admin_url('clients/' . $r['client_id'])) . '">' . e($r['first_name'] . ' ' . $r['last_name']) . '</a>',
-                '#' . $r['service_id'] . ' ' . e($r['domain'] ?? ''),
-                e($r['type']),
-                e((string) $r['reason']),
-                '<span class="badge text-bg-light border">' . e($r['status']) . '</span>',
-            ], $rows),
-            'empty'   => 'No cancellation requests.',
+        $pendingCount = 0;
+        foreach ($rows as $r) {
+            if (($r['status'] ?? '') === 'Pending') {
+                $pendingCount++;
+            }
+        }
+        if ($filter !== 'all') {
+            $rows = array_values(array_filter($rows, static fn(array $r): bool => ($r['status'] ?? '') === $filter));
+        }
+
+        view('admin/extras/cancellations', $this->baseData('Cancellation Requests') + [
+            'requests'     => $rows,
+            'filter'       => $filter,
+            'pendingCount' => $pendingCount,
         ]);
     }
 

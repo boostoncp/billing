@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Core\Cache;
 use App\Core\Crypto;
 use App\Core\Database;
 use App\Core\HookEngine;
@@ -412,6 +413,13 @@ final class ProvisioningService
             }
             if (!empty($service['server_id'])) {
                 self::syncServerAccountCount((int) $service['server_id']);
+            }
+            if ($action === 'TerminateAccount') {
+                Database::execute(
+                    "UPDATE cancellation_requests SET status = 'Completed' WHERE service_id = :sid AND status = 'Pending'",
+                    ['sid' => $serviceId]
+                );
+                Cache::forget('admin:dashboard:stats');
             }
             HookEngine::run('AfterModule' . $action, ['service_id' => $serviceId]);
             if ($action === 'CreateAccount') {
