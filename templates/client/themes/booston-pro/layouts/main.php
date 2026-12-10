@@ -467,10 +467,9 @@ try {
             <?php if ($logoLight !== '' && $logoDark !== '' && $logoLight !== $logoDark): ?>
               <img src="<?= e($logoLight) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="30" class="bb-logo-light" style="width:auto;max-height:34px;">
               <img src="<?= e($logoDark) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="30" class="bb-logo-dark" style="width:auto;max-height:34px;">
-            <?php elseif ($logoLight !== ''): ?>
-              <img src="<?= e($logoLight) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="30" style="width:auto;max-height:34px;">
-            <?php elseif ($logoDark !== ''): ?>
-              <span class="bp-footer-logo-wrap"><img src="<?= e($logoDark) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="28" style="width:auto;max-height:30px;display:block;"></span>
+            <?php elseif ($logoLight !== '' || $logoDark !== ''): ?>
+              <?php $singleLogo = $logoDark !== '' ? $logoDark : $logoLight; ?>
+              <span class="bp-footer-logo-wrap"><img src="<?= e($singleLogo) ?>" alt="<?= e($companyName ?? 'Portal') ?>" height="28" style="width:auto;max-height:30px;display:block;"></span>
             <?php else: ?>
               <span class="h6 fw-semibold mb-0"><?= e($companyName ?? 'Booston Billing') ?></span>
             <?php endif; ?>
@@ -513,7 +512,7 @@ try {
           <?php endif; ?>
           <?php if ($partnerBadge !== ''): ?>
             <div class="mt-2">
-              <span class="badge bg-success-subtle text-success border border-success-subtle fw-medium px-2 py-1">
+              <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle fw-medium px-2 py-1">
                 <i class="bi bi-check-circle-fill me-1"></i><?= e($partnerBadge) ?>
               </span>
             </div>
