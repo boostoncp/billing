@@ -1,16 +1,21 @@
 <?php
 ob_start();
-$curFilter = (string) ($filter ?? 'all');
+$curFilter  = (string) ($filter ?? 'all');
+$curPage    = (int) ($pg['page'] ?? 1);
+$totalPages = (int) ($pg['totalPages'] ?? 1);
+$perPageVal = (int) ($pg['perPage'] ?? 25);
+$totalCount = (int) ($pg['total'] ?? count($addons ?? []));
+$filterQuery = ['status' => $curFilter !== 'all' ? $curFilter : '', 'q' => $q ?? ''];
 ?>
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <div>
-    <h1 class="h5 fw-semibold mb-0">Service Addons</h1>
-    <div class="small text-secondary">Manage client-ordered service addons across all hosting services.</div>
+    <h1 class="h5 fw-semibold mb-0">Service Addons <?= $curFilter !== 'all' ? '(' . e($curFilter) . ')' : '' ?></h1>
+    <div class="small text-secondary"><?= $totalCount ?> Record(s) Found, Page <?= $curPage ?> of <?= $totalPages ?></div>
   </div>
   <div class="d-flex flex-wrap align-items-center gap-2">
     <div class="btn-group btn-group-sm" role="group" aria-label="Filter service addons">
       <?php foreach (['all' => 'All', 'Pending' => 'Pending', 'Active' => 'Active', 'Suspended' => 'Suspended', 'Cancelled' => 'Cancelled'] as $k => $lbl): ?>
-        <a href="<?= e(admin_url($k === 'all' ? 'addons/services' : 'addons/services?status=' . $k)) ?>" class="btn <?= $curFilter === $k ? 'btn-primary' : 'btn-outline-secondary' ?>"><?= e($lbl) ?></a>
+        <a href="<?= e(admin_pagination_url('addons/services', 1, ['status' => $k === 'all' ? '' : $k, 'q' => $q ?? ''], $perPageVal)) ?>" class="btn <?= $curFilter === $k ? 'btn-primary' : 'btn-outline-secondary' ?>"><?= e($lbl) ?></a>
       <?php endforeach; ?>
     </div>
     <a href="<?= e(admin_url('setup/product-addons')) ?>" class="btn btn-sm btn-outline-secondary">Addon Catalog</a>
@@ -20,11 +25,30 @@ $curFilter = (string) ($filter ?? 'all');
 <?php if (!empty($success)): ?><div class="alert alert-success py-2 small"><?= e($success) ?></div><?php endif; ?>
 <?php if (!empty($error)): ?><div class="alert alert-danger py-2 small"><?= e($error) ?></div><?php endif; ?>
 
+<div class="card mb-3">
+  <div class="card-body py-2">
+    <form method="get" action="<?= e(admin_url('addons/services')) ?>" class="row g-2 align-items-center">
+      <?php if ($curFilter !== 'all'): ?><input type="hidden" name="status" value="<?= e($curFilter) ?>"><?php endif; ?>
+      <div class="col-md-5"><input type="text" name="q" class="form-control form-control-sm" value="<?= e($q ?? '') ?>" placeholder="Addon name, domain, product or client..."></div>
+      <div class="col-md-7 d-flex flex-wrap gap-2 align-items-center">
+        <select name="per_page" class="form-select form-select-sm" style="width:auto;">
+          <?php foreach ([25, 50, 100, 200] as $pp): ?>
+            <option value="<?= $pp ?>" <?= $perPageVal === $pp ? 'selected' : '' ?>><?= $pp ?> / page</option>
+          <?php endforeach; ?>
+        </select>
+        <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+        <a href="<?= e(admin_url('addons/services')) ?>" class="btn btn-outline-secondary btn-sm">Reset</a>
+      </div>
+    </form>
+  </div>
+</div>
+
 <div class="card">
   <div class="table-responsive">
     <table class="table table-sm table-hover align-middle mb-0 small">
       <thead>
         <tr>
+          <th style="width:36px;"><input type="checkbox" id="bb-ha-all" class="form-check-input"></th>
           <th>ID</th>
           <th>Addon</th>
           <th>Client / Service</th>
@@ -47,6 +71,7 @@ $curFilter = (string) ($filter ?? 'all');
             };
           ?>
           <tr>
+            <td><input type="checkbox" form="bb-ha-bulk-form" name="ha_ids[]" value="<?= $haId ?>" class="form-check-input bb-ha-chk"></td>
             <td>#<?= $haId ?></td>
             <td class="fw-medium"><?= e((string) ($a['name'] ?: 'Addon #' . $a['addon_id'])) ?></td>
             <td>
@@ -71,6 +96,10 @@ $curFilter = (string) ($filter ?? 'all');
                     <input type="hidden" name="ha_id" value="<?= $haId ?>">
                     <input type="hidden" name="act" value="set_status">
                     <input type="hidden" name="status" value="Active">
+                    <input type="hidden" name="filter_status" value="<?= e($curFilter) ?>">
+                    <input type="hidden" name="q" value="<?= e($q ?? '') ?>">
+                    <input type="hidden" name="page" value="<?= $curPage ?>">
+                    <input type="hidden" name="per_page" value="<?= $perPageVal ?>">
                     <button type="submit" class="btn btn-sm btn-success py-0 px-2">Activate</button>
                   </form>
                 <?php endif; ?>
@@ -80,6 +109,10 @@ $curFilter = (string) ($filter ?? 'all');
                     <input type="hidden" name="ha_id" value="<?= $haId ?>">
                     <input type="hidden" name="act" value="set_status">
                     <input type="hidden" name="status" value="Suspended">
+                    <input type="hidden" name="filter_status" value="<?= e($curFilter) ?>">
+                    <input type="hidden" name="q" value="<?= e($q ?? '') ?>">
+                    <input type="hidden" name="page" value="<?= $curPage ?>">
+                    <input type="hidden" name="per_page" value="<?= $perPageVal ?>">
                     <button type="submit" class="btn btn-sm btn-outline-warning py-0 px-2">Suspend</button>
                   </form>
                 <?php endif; ?>
@@ -89,6 +122,10 @@ $curFilter = (string) ($filter ?? 'all');
                     <input type="hidden" name="ha_id" value="<?= $haId ?>">
                     <input type="hidden" name="act" value="set_status">
                     <input type="hidden" name="status" value="Cancelled">
+                    <input type="hidden" name="filter_status" value="<?= e($curFilter) ?>">
+                    <input type="hidden" name="q" value="<?= e($q ?? '') ?>">
+                    <input type="hidden" name="page" value="<?= $curPage ?>">
+                    <input type="hidden" name="per_page" value="<?= $perPageVal ?>">
                     <button type="submit" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="return confirm('Cancel this service addon?')">Cancel</button>
                   </form>
                 <?php endif; ?>
@@ -96,6 +133,10 @@ $curFilter = (string) ($filter ?? 'all');
                   <?= \App\Core\Csrf::field() ?>
                   <input type="hidden" name="ha_id" value="<?= $haId ?>">
                   <input type="hidden" name="act" value="delete">
+                  <input type="hidden" name="filter_status" value="<?= e($curFilter) ?>">
+                  <input type="hidden" name="q" value="<?= e($q ?? '') ?>">
+                  <input type="hidden" name="page" value="<?= $curPage ?>">
+                  <input type="hidden" name="per_page" value="<?= $perPageVal ?>">
                   <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="return confirm('Delete this service addon permanently?')">Delete</button>
                 </form>
               </div>
@@ -103,12 +144,40 @@ $curFilter = (string) ($filter ?? 'all');
           </tr>
         <?php endforeach; ?>
         <?php if (empty($addons)): ?>
-          <tr><td colspan="7" class="text-center text-secondary py-4">No service addons found.</td></tr>
+          <tr><td colspan="8" class="text-center text-secondary py-4">No service addons found.</td></tr>
         <?php endif; ?>
       </tbody>
     </table>
   </div>
+  <form id="bb-ha-bulk-form" method="post" action="<?= e(admin_url('addons/services')) ?>">
+    <?= \App\Core\Csrf::field() ?>
+    <input type="hidden" name="act" value="bulk">
+    <input type="hidden" name="filter_status" value="<?= e($curFilter) ?>">
+    <input type="hidden" name="q" value="<?= e($q ?? '') ?>">
+    <input type="hidden" name="page" value="<?= $curPage ?>">
+    <input type="hidden" name="per_page" value="<?= $perPageVal ?>">
+    <div class="card-footer d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 small">
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <?php if (!empty($addons)): ?>
+          <span class="text-secondary">With Selected:</span>
+          <button type="submit" name="bulk_action" value="Active" class="btn btn-outline-success btn-sm">Activate</button>
+          <button type="submit" name="bulk_action" value="Suspended" class="btn btn-outline-warning btn-sm">Suspend</button>
+          <button type="submit" name="bulk_action" value="Cancelled" class="btn btn-outline-secondary btn-sm">Cancel</button>
+          <button type="submit" name="bulk_action" value="delete" class="btn btn-danger btn-sm"
+            data-danger-confirm="Bulk Delete Service Addons"
+            data-danger-impact="All selected service addon records will be permanently deleted."
+            data-danger-count-selector=".bb-ha-chk:checked">Delete</button>
+        <?php endif; ?>
+      </div>
+      <?= admin_pagination_html('addons/services', $curPage, $totalPages, $perPageVal, $filterQuery) ?>
+    </div>
+  </form>
 </div>
+<script>
+document.getElementById('bb-ha-all')?.addEventListener('change', function () {
+  document.querySelectorAll('.bb-ha-chk').forEach(c => c.checked = this.checked);
+});
+</script>
 <?php
 $content = ob_get_clean();
 require base_path('templates/admin/layouts/main.php');

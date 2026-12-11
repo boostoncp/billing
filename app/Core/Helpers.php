@@ -644,3 +644,83 @@ if (!function_exists('billing_countries')) {
         ];
     }
 }
+
+if (!function_exists('paginate_params')) {
+    /**
+     * Compute clamped SQL pagination bounds from Settings / query params.
+     */
+    function paginate_params(int $total, ?int $reqPage = null, ?int $reqPerPage = null): array
+    {
+        $defaultPerPage = max(10, min(200, (int) \App\Core\Settings::get('records_per_page', '25')));
+        $perPage = max(10, min(200, (int) ($reqPerPage ?? ($_GET['per_page'] ?? $defaultPerPage))));
+        $page    = max(1, (int) ($reqPage ?? ($_GET['page'] ?? 1)));
+        $totalPages = max(1, (int) ceil(max(0, $total) / $perPage));
+        if ($page > $totalPages) {
+            $page = $totalPages;
+        }
+        return [
+            'total'      => max(0, $total),
+            'page'       => $page,
+            'perPage'    => $perPage,
+            'totalPages' => $totalPages,
+            'offset'     => ($page - 1) * $perPage,
+        ];
+    }
+}
+
+if (!function_exists('admin_pagination_url')) {
+    function admin_pagination_url(string $adminRoute, int $page, array $query = [], ?int $perPage = null): string
+    {
+        $clean = [];
+        foreach ($query as $k => $v) {
+            if ($v !== null && $v !== '' && $v !== 0 && $v !== '0') {
+                $clean[$k] = $v;
+            }
+        }
+        if ($perPage !== null && $perPage > 0) {
+            $clean['per_page'] = $perPage;
+        }
+        $clean['page'] = max(1, $page);
+        $qs = http_build_query($clean);
+        return admin_url($adminRoute . ($qs !== '' ? '?' . $qs : ''));
+    }
+}
+
+if (!function_exists('admin_pagination_html')) {
+    /**
+     * Render compact numbered Bootstrap pager matching Booston admin theme.
+     */
+    function admin_pagination_html(string $adminRoute, int $curPage, int $totalPages, int $perPage, array $query = []): string
+    {
+        if ($totalPages <= 1) {
+            return '';
+        }
+        $curPage = max(1, min($totalPages, $curPage));
+        $startPage = max(1, $curPage - 2);
+        $endPage   = min($totalPages, $curPage + 2);
+
+        $html = '<div class="btn-group btn-group-sm" role="navigation" aria-label="Pagination">';
+        $prevDis = $curPage <= 1 ? ' disabled' : '';
+        $html .= '<a href="' . e(admin_pagination_url($adminRoute, max(1, $curPage - 1), $query, $perPage)) . '" class="btn btn-outline-secondary' . $prevDis . '">&laquo; Prev</a>';
+        if ($startPage > 1) {
+            $html .= '<a href="' . e(admin_pagination_url($adminRoute, 1, $query, $perPage)) . '" class="btn btn-outline-secondary">1</a>';
+            if ($startPage > 2) {
+                $html .= '<span class="btn btn-outline-secondary disabled">&hellip;</span>';
+            }
+        }
+        for ($i = $startPage; $i <= $endPage; $i++) {
+            $cls = $i === $curPage ? 'btn-primary' : 'btn-outline-secondary';
+            $html .= '<a href="' . e(admin_pagination_url($adminRoute, $i, $query, $perPage)) . '" class="btn ' . $cls . '">' . $i . '</a>';
+        }
+        if ($endPage < $totalPages) {
+            if ($endPage < $totalPages - 1) {
+                $html .= '<span class="btn btn-outline-secondary disabled">&hellip;</span>';
+            }
+            $html .= '<a href="' . e(admin_pagination_url($adminRoute, $totalPages, $query, $perPage)) . '" class="btn btn-outline-secondary">' . $totalPages . '</a>';
+        }
+        $nextDis = $curPage >= $totalPages ? ' disabled' : '';
+        $html .= '<a href="' . e(admin_pagination_url($adminRoute, min($totalPages, $curPage + 1), $query, $perPage)) . '" class="btn btn-outline-secondary' . $nextDis . '">Next &raquo;</a>';
+        $html .= '</div>';
+        return $html;
+    }
+}

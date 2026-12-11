@@ -454,6 +454,13 @@ final class BillingController
         $admin = Auth::requireAdmin();
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $act = (string) ($_POST['act'] ?? '');
+            $backUrl = admin_pagination_url('billing/transactions', max(1, (int) ($_POST['page'] ?? 1)), [
+                'q'       => trim((string) ($_POST['q'] ?? '')),
+                'gateway' => trim((string) ($_POST['gateway'] ?? '')),
+                'from'    => trim((string) ($_POST['from'] ?? '')),
+                'to'      => trim((string) ($_POST['to'] ?? '')),
+            ], max(10, min(200, (int) ($_POST['per_page'] ?? 25))));
+
             if ($act === 'add') {
                 $cid    = max(0, (int) ($_POST['client_id'] ?? 0));
                 $iid    = max(0, (int) ($_POST['invoice_id'] ?? 0));
@@ -490,8 +497,22 @@ final class BillingController
                     Cache::forget('admin:dashboard:stats');
                     flash('success', "Transaction #{$tid} deleted.");
                 }
+            } elseif ($act === 'bulk_delete') {
+                $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['tx_ids'] ?? [])))));
+                if (empty($ids)) {
+                    flash('error', 'Select at least one transaction.');
+                    redirect($backUrl);
+                }
+                if (($_POST['_danger_verified'] ?? '') !== '1') {
+                    flash('error', 'Security verification required before deleting transactions.');
+                    redirect($backUrl);
+                }
+                $inSql = implode(',', $ids);
+                Database::execute("DELETE FROM transactions WHERE id IN ({$inSql})");
+                Cache::forget('admin:dashboard:stats');
+                flash('success', 'Deleted ' . count($ids) . ' transaction(s).');
             }
-            redirect(admin_url('billing/transactions'));
+            redirect($backUrl);
         }
 
         $q       = trim((string) ($_GET['q'] ?? ''));
@@ -522,21 +543,20 @@ final class BillingController
         }
         $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
 
-        $transactions = Database::fetchAll(
-            "SELECT t.*, c.first_name, c.last_name
-             FROM transactions t
-             LEFT JOIN clients c ON c.id = t.client_id
-             {$whereSql}
-             ORDER BY t.id DESC LIMIT 200",
-            $params
-        );
-
         if (isset($_GET['export']) && $_GET['export'] === 'csv') {
+            $csvRows = Database::fetchAll(
+                "SELECT t.*, c.first_name, c.last_name
+                 FROM transactions t
+                 LEFT JOIN clients c ON c.id = t.client_id
+                 {$whereSql}
+                 ORDER BY t.id DESC LIMIT 5000",
+                $params
+            );
             header('Content-Type: text/csv; charset=utf-8');
             header('Content-Disposition: attachment; filename="booston-transactions-' . date('Y-m-d') . '.csv"');
             $out = fopen('php://output', 'w');
             fputcsv($out, ['ID', 'Client', 'Invoice ID', 'Date', 'Gateway', 'Transaction ID', 'Description', 'Amount In', 'Fees', 'Amount Out']);
-            foreach ($transactions as $tx) {
+            foreach ($csvRows as $tx) {
                 fputcsv($out, [
                     $tx['id'],
                     trim(($tx['first_name'] ?? '') . ' ' . ($tx['last_name'] ?? '')),
@@ -554,6 +574,21 @@ final class BillingController
             exit;
         }
 
+        $total = (int) Database::fetchColumn(
+            "SELECT COUNT(*) FROM transactions t LEFT JOIN clients c ON c.id = t.client_id {$whereSql}",
+            $params
+        );
+        $pg = paginate_params($total);
+
+        $transactions = Database::fetchAll(
+            "SELECT t.*, c.first_name, c.last_name
+             FROM transactions t
+             LEFT JOIN clients c ON c.id = t.client_id
+             {$whereSql}
+             ORDER BY t.id DESC LIMIT {$pg['perPage']} OFFSET {$pg['offset']}",
+            $params
+        );
+
         $clients = Database::fetchAll('SELECT id, first_name, last_name FROM clients ORDER BY id DESC LIMIT 200');
         view('admin/billing/transactions', [
             'pageTitle'    => 'Transactions List',
@@ -568,6 +603,7 @@ final class BillingController
             'gw'           => $gw,
             'from'         => $from,
             'to'           => $to,
+            'pg'           => $pg,
             'success'      => flash('success'),
             'error'        => flash('error'),
         ]);

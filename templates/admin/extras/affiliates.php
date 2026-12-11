@@ -1,12 +1,29 @@
 <?php
 ob_start();
+$curPage    = (int) ($pg['page'] ?? 1);
+$totalPages = (int) ($pg['totalPages'] ?? 1);
+$perPageVal = (int) ($pg['perPage'] ?? 25);
+$totalCount = (int) ($pg['total'] ?? count($referrals ?? []));
+$filterQuery = ['q' => $q ?? ''];
 ?>
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <div>
     <h1 class="h5 fw-semibold mb-0">Manage Affiliates &amp; Payouts</h1>
     <div class="small text-secondary">Track referral clicks, signups, delayed commissions, and process withdrawal requests.</div>
   </div>
-  <a href="<?= e(admin_url('setup/general?tab=affiliates')) ?>" class="btn btn-sm btn-outline-secondary">Affiliate Settings</a>
+  <div class="d-flex flex-wrap gap-2 align-items-center">
+    <form method="get" action="<?= e(admin_url('affiliates')) ?>" class="d-flex flex-wrap gap-2 align-items-center">
+      <input type="text" name="q" class="form-control form-control-sm" style="width:200px;" value="<?= e($q ?? '') ?>" placeholder="Affiliate / client name or email...">
+      <select name="per_page" class="form-select form-select-sm" style="width:auto;">
+        <?php foreach ([25, 50, 100, 200] as $pp): ?>
+          <option value="<?= $pp ?>" <?= $perPageVal === $pp ? 'selected' : '' ?>><?= $pp ?> / p</option>
+        <?php endforeach; ?>
+      </select>
+      <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+      <a href="<?= e(admin_url('affiliates')) ?>" class="btn btn-outline-secondary btn-sm">Reset</a>
+    </form>
+    <a href="<?= e(admin_url('setup/general?tab=affiliates')) ?>" class="btn btn-sm btn-outline-secondary">Affiliate Settings</a>
+  </div>
 </div>
 
 <?php if (!empty($success)): ?><div class="alert alert-success py-2 small"><?= e($success) ?></div><?php endif; ?>
@@ -71,7 +88,10 @@ ob_start();
 </div>
 
 <div class="card">
-  <div class="card-header py-2"><h3 class="card-title mb-0">Referral Commissions Log</h3></div>
+  <div class="card-header py-2 d-flex justify-content-between align-items-center">
+    <h3 class="card-title mb-0">Referral Commissions Log</h3>
+    <span class="small text-secondary"><?= $totalCount ?> Record(s), Page <?= $curPage ?> of <?= $totalPages ?></span>
+  </div>
   <div class="table-responsive">
     <table class="table table-sm table-hover align-middle mb-0 small">
       <thead><tr><th>ID</th><th>Affiliate</th><th>Referred Client</th><th>Invoice</th><th>Order Amt</th><th>Commission</th><th>Clear Date</th><th>Status</th><th class="text-end">Action</th></tr></thead>
@@ -110,6 +130,11 @@ ob_start();
       </tbody>
     </table>
   </div>
+  <?php if ($totalPages > 1): ?>
+    <div class="card-footer d-flex justify-content-end py-2">
+      <?= admin_pagination_html('affiliates', $curPage, $totalPages, $perPageVal, $filterQuery) ?>
+    </div>
+  <?php endif; ?>
 </div>
 <?php
 $content = ob_get_clean();

@@ -1,11 +1,16 @@
 <?php
 ob_start();
-$csvQs = http_build_query(array_filter(['q' => $q ?? '', 'gateway' => $gw ?? '', 'from' => $from ?? '', 'to' => $to ?? '', 'export' => 'csv']));
+$curPage    = (int) ($pg['page'] ?? 1);
+$totalPages = (int) ($pg['totalPages'] ?? 1);
+$perPageVal = (int) ($pg['perPage'] ?? 25);
+$totalCount = (int) ($pg['total'] ?? count($transactions ?? []));
+$filterQuery = ['q' => $q ?? '', 'gateway' => $gw ?? '', 'from' => $from ?? '', 'to' => $to ?? ''];
+$csvQs = http_build_query(array_filter(array_merge($filterQuery, ['export' => 'csv'])));
 ?>
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
   <div>
     <h1 class="h5 fw-semibold mb-0">Transactions List</h1>
-    <div class="small text-secondary">Search payment ledger, record manual entries, or export CSV.</div>
+    <div class="small text-secondary"><?= $totalCount ?> Record(s) Found, Page <?= $curPage ?> of <?= $totalPages ?></div>
   </div>
   <a href="<?= e(admin_url('billing/transactions?' . $csvQs)) ?>" class="btn btn-sm btn-outline-primary">
     <i class="bi bi-download me-1"></i> Export CSV
@@ -39,7 +44,12 @@ $csvQs = http_build_query(array_filter(['q' => $q ?? '', 'gateway' => $gw ?? '',
         <label class="form-label mb-1">To Date</label>
         <input type="date" name="to" class="form-control form-control-sm" value="<?= e((string) ($to ?? '')) ?>">
       </div>
-      <div class="col-md-3 d-flex gap-1">
+      <div class="col-md-3 d-flex flex-wrap gap-1 align-items-center">
+        <select name="per_page" class="form-select form-select-sm" style="width:auto;">
+          <?php foreach ([25, 50, 100, 200] as $pp): ?>
+            <option value="<?= $pp ?>" <?= $perPageVal === $pp ? 'selected' : '' ?>><?= $pp ?> / p</option>
+          <?php endforeach; ?>
+        </select>
         <button type="submit" class="btn btn-primary btn-sm">Filter</button>
         <a href="<?= e(admin_url('billing/transactions')) ?>" class="btn btn-outline-secondary btn-sm">Reset</a>
       </div>
@@ -96,11 +106,25 @@ $csvQs = http_build_query(array_filter(['q' => $q ?? '', 'gateway' => $gw ?? '',
 <div class="card">
   <div class="table-responsive">
     <table class="table table-sm table-hover align-middle mb-0 small">
-      <thead><tr><th>ID</th><th>Client</th><th>Date</th><th>Gateway</th><th>Transaction ID</th><th>Description</th><th>In</th><th>Out</th><th class="text-end">Action</th></tr></thead>
+      <thead>
+        <tr>
+          <th style="width:36px;"><input type="checkbox" id="bb-tx-all" class="form-check-input"></th>
+          <th>ID</th>
+          <th>Client</th>
+          <th>Date</th>
+          <th>Gateway</th>
+          <th>Transaction ID</th>
+          <th>Description</th>
+          <th>In</th>
+          <th>Out</th>
+          <th class="text-end">Action</th>
+        </tr>
+      </thead>
       <tbody>
         <?php foreach (($transactions ?? []) as $tx): ?>
           <?php $tid = (int) $tx['id']; ?>
           <tr>
+            <td><input type="checkbox" form="bb-tx-bulk-form" name="tx_ids[]" value="<?= $tid ?>" class="form-check-input bb-tx-chk"></td>
             <td>#<?= $tid ?></td>
             <td><a href="<?= e(admin_url('clients/' . $tx['client_id'])) ?>" class="text-decoration-none"><?= e(trim(($tx['first_name'] ?? '') . ' ' . ($tx['last_name'] ?? ''))) ?></a></td>
             <td class="text-secondary text-nowrap"><?= e($tx['date']) ?></td>
@@ -114,16 +138,48 @@ $csvQs = http_build_query(array_filter(['q' => $q ?? '', 'gateway' => $gw ?? '',
                 <?= \App\Core\Csrf::field() ?>
                 <input type="hidden" name="act" value="delete">
                 <input type="hidden" name="tx_id" value="<?= $tid ?>">
+                <input type="hidden" name="q" value="<?= e((string) ($q ?? '')) ?>">
+                <input type="hidden" name="gateway" value="<?= e((string) ($gw ?? '')) ?>">
+                <input type="hidden" name="from" value="<?= e((string) ($from ?? '')) ?>">
+                <input type="hidden" name="to" value="<?= e((string) ($to ?? '')) ?>">
+                <input type="hidden" name="page" value="<?= $curPage ?>">
+                <input type="hidden" name="per_page" value="<?= $perPageVal ?>">
                 <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="return confirm('Delete transaction #<?= $tid ?>?')">Delete</button>
               </form>
             </td>
           </tr>
         <?php endforeach; ?>
-        <?php if (empty($transactions)): ?><tr><td colspan="9" class="text-center text-secondary py-4">No transactions found.</td></tr><?php endif; ?>
+        <?php if (empty($transactions)): ?><tr><td colspan="10" class="text-center text-secondary py-4">No transactions found.</td></tr><?php endif; ?>
       </tbody>
     </table>
   </div>
+  <form id="bb-tx-bulk-form" method="post" action="<?= e(admin_url('billing/transactions')) ?>">
+    <?= \App\Core\Csrf::field() ?>
+    <input type="hidden" name="act" value="bulk_delete">
+    <input type="hidden" name="q" value="<?= e((string) ($q ?? '')) ?>">
+    <input type="hidden" name="gateway" value="<?= e((string) ($gw ?? '')) ?>">
+    <input type="hidden" name="from" value="<?= e((string) ($from ?? '')) ?>">
+    <input type="hidden" name="to" value="<?= e((string) ($to ?? '')) ?>">
+    <input type="hidden" name="page" value="<?= $curPage ?>">
+    <input type="hidden" name="per_page" value="<?= $perPageVal ?>">
+    <div class="card-footer d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 small">
+      <div>
+        <?php if (!empty($transactions)): ?>
+          <button type="submit" class="btn btn-danger btn-sm"
+            data-danger-confirm="Bulk Delete Transactions"
+            data-danger-impact="All selected transaction records will be permanently removed from the ledger."
+            data-danger-count-selector=".bb-tx-chk:checked">Delete Selected</button>
+        <?php endif; ?>
+      </div>
+      <?= admin_pagination_html('billing/transactions', $curPage, $totalPages, $perPageVal, $filterQuery) ?>
+    </div>
+  </form>
 </div>
+<script>
+document.getElementById('bb-tx-all')?.addEventListener('change', function () {
+  document.querySelectorAll('.bb-tx-chk').forEach(c => c.checked = this.checked);
+});
+</script>
 <?php
 $content = ob_get_clean();
 require base_path('templates/admin/layouts/main.php');

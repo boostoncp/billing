@@ -1,11 +1,33 @@
 <?php
 ob_start();
+$curStatus  = (string) ($status ?? '');
+$curPage    = (int) ($pg['page'] ?? 1);
+$totalPages = (int) ($pg['totalPages'] ?? 1);
+$perPageVal = (int) ($pg['perPage'] ?? 25);
+$totalCount = (int) ($pg['total'] ?? count($items ?? []));
+$filterQuery = ['status' => $curStatus, 'q' => $q ?? ''];
 ?>
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <div>
     <h1 class="h5 fw-semibold mb-0">Billable Items</h1>
-    <div class="small text-secondary">Add one-time or recurring billable charges, invoice immediately, or remove items.</div>
+    <div class="small text-secondary"><?= $totalCount ?> Record(s) Found, Page <?= $curPage ?> of <?= $totalPages ?></div>
   </div>
+  <form method="get" action="<?= e(admin_url('billing/billable-items')) ?>" class="d-flex flex-wrap gap-2 align-items-center">
+    <input type="text" name="q" class="form-control form-control-sm" style="width:200px;" value="<?= e($q ?? '') ?>" placeholder="Description or client...">
+    <select name="status" class="form-select form-select-sm" style="width:auto;">
+      <option value="">All Actions</option>
+      <option value="no_invoice" <?= $curStatus === 'no_invoice' ? 'selected' : '' ?>>Don't Invoice</option>
+      <option value="next_cron" <?= $curStatus === 'next_cron' ? 'selected' : '' ?>>Next Cron</option>
+      <option value="invoiced" <?= $curStatus === 'invoiced' ? 'selected' : '' ?>>Invoiced</option>
+    </select>
+    <select name="per_page" class="form-select form-select-sm" style="width:auto;">
+      <?php foreach ([25, 50, 100, 200] as $pp): ?>
+        <option value="<?= $pp ?>" <?= $perPageVal === $pp ? 'selected' : '' ?>><?= $pp ?> / p</option>
+      <?php endforeach; ?>
+    </select>
+    <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+    <a href="<?= e(admin_url('billing/billable-items')) ?>" class="btn btn-outline-secondary btn-sm">Reset</a>
+  </form>
 </div>
 
 <?php if (!empty($success)): ?><div class="alert alert-success py-2 small"><?= e($success) ?></div><?php endif; ?>
@@ -53,6 +75,7 @@ ob_start();
     <table class="table table-sm table-hover align-middle mb-0 small">
       <thead>
         <tr>
+          <th style="width:36px;"><input type="checkbox" id="bb-bi-all" class="form-check-input"></th>
           <th>ID</th>
           <th>Client</th>
           <th>Description</th>
@@ -73,6 +96,7 @@ ob_start();
             };
           ?>
           <tr>
+            <td><input type="checkbox" form="bb-bi-bulk-form" name="billable_ids[]" value="<?= $bid ?>" class="form-check-input bb-bi-chk"></td>
             <td>#<?= $bid ?></td>
             <td><a href="<?= e(admin_url('clients/' . (int) $r['client_id'] . '?tab=billable')) ?>" class="text-decoration-none fw-medium"><?= e(trim(($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? ''))) ?></a></td>
             <td><?= e((string) $r['description']) ?></td>
@@ -92,6 +116,10 @@ ob_start();
                   <?= \App\Core\Csrf::field() ?>
                   <input type="hidden" name="billable_id" value="<?= $bid ?>">
                   <input type="hidden" name="act" value="delete">
+                  <input type="hidden" name="filter_status" value="<?= e($curStatus) ?>">
+                  <input type="hidden" name="q" value="<?= e($q ?? '') ?>">
+                  <input type="hidden" name="page" value="<?= $curPage ?>">
+                  <input type="hidden" name="per_page" value="<?= $perPageVal ?>">
                   <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="return confirm('Delete billable item #<?= $bid ?>?')">Delete</button>
                 </form>
               </div>
@@ -99,12 +127,36 @@ ob_start();
           </tr>
         <?php endforeach; ?>
         <?php if (empty($items)): ?>
-          <tr><td colspan="6" class="text-center text-secondary py-4">No billable items found.</td></tr>
+          <tr><td colspan="7" class="text-center text-secondary py-4">No billable items found.</td></tr>
         <?php endif; ?>
       </tbody>
     </table>
   </div>
+  <form id="bb-bi-bulk-form" method="post" action="<?= e(admin_url('billing/billable-items')) ?>">
+    <?= \App\Core\Csrf::field() ?>
+    <input type="hidden" name="act" value="bulk_delete">
+    <input type="hidden" name="filter_status" value="<?= e($curStatus) ?>">
+    <input type="hidden" name="q" value="<?= e($q ?? '') ?>">
+    <input type="hidden" name="page" value="<?= $curPage ?>">
+    <input type="hidden" name="per_page" value="<?= $perPageVal ?>">
+    <div class="card-footer d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 small">
+      <div>
+        <?php if (!empty($items)): ?>
+          <button type="submit" class="btn btn-danger btn-sm"
+            data-danger-confirm="Bulk Delete Billable Items"
+            data-danger-impact="All selected billable items will be permanently removed."
+            data-danger-count-selector=".bb-bi-chk:checked">Delete Selected</button>
+        <?php endif; ?>
+      </div>
+      <?= admin_pagination_html('billing/billable-items', $curPage, $totalPages, $perPageVal, $filterQuery) ?>
+    </div>
+  </form>
 </div>
+<script>
+document.getElementById('bb-bi-all')?.addEventListener('change', function () {
+  document.querySelectorAll('.bb-bi-chk').forEach(c => c.checked = this.checked);
+});
+</script>
 <?php
 $content = ob_get_clean();
 require base_path('templates/admin/layouts/main.php');

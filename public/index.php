@@ -132,11 +132,13 @@ $router->post('/admin/clients/{id}/contacts', [ClientsController::class, 'addCon
 $router->post('/admin/clients/{id}/action', [ClientsController::class, 'quickAction']);
 
 $router->get('/admin/services', [ServicesController::class, 'index']);
+$router->post('/admin/services/bulk', [ServicesController::class, 'bulkAction']);
 $router->get('/admin/services/{id}', [ServicesController::class, 'show']);
 $router->post('/admin/services/{id}/update', [ServicesController::class, 'update']);
 $router->post('/admin/services/{id}/module', [ServicesController::class, 'moduleCommand']);
 
 $router->get('/admin/orders', [OrdersController::class, 'index']);
+$router->post('/admin/orders/bulk', [OrdersController::class, 'bulkAction']);
 $router->get('/admin/orders/add', [OrdersController::class, 'showAdd']);
 $router->post('/admin/orders/add', [OrdersController::class, 'store']);
 $router->get('/admin/orders/{id}', [OrdersController::class, 'show']);
@@ -221,7 +223,9 @@ $router->post('/admin/utilities/automation/run', [UtilitiesController::class, 'r
 $router->post('/admin/utilities/automation/settings', [UtilitiesController::class, 'saveAutomationSettings']);
 $router->get('/cron', [UtilitiesController::class, 'webCron']);
 $router->get('/admin/utilities/activity-log', [UtilitiesController::class, 'activityLog']);
+$router->post('/admin/utilities/activity-log', [UtilitiesController::class, 'activityLog']);
 $router->get('/admin/utilities/email-log', [UtilitiesController::class, 'emailLog']);
+$router->post('/admin/utilities/email-log', [UtilitiesController::class, 'emailLog']);
 $router->get('/admin/utilities/todolist', [UtilitiesController::class, 'todolist']);
 $router->post('/admin/utilities/todolist', [UtilitiesController::class, 'storeTodo']);
 $router->post('/admin/utilities/todolist/{id}/complete', [UtilitiesController::class, 'completeTodo']);

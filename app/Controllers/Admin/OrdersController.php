@@ -15,15 +15,35 @@ final class OrdersController
 {
     public function index(): void
     {
-        $admin = Auth::requireAdmin();
+        $admin  = Auth::requireAdmin();
         $status = trim((string) ($_GET['status'] ?? ''));
+        $q      = trim((string) ($_GET['q'] ?? ''));
 
-        $whereSql = '';
+        $where  = [];
         $params = [];
         if ($status !== '' && in_array($status, ['Pending', 'Active', 'Fraud', 'Cancelled'], true)) {
-            $whereSql = 'WHERE o.status = :status';
+            $where[] = 'o.status = :status';
             $params['status'] = $status;
+        } else {
+            $status = '';
         }
+        if ($q !== '') {
+            $where[] = '(o.order_num LIKE :q1 OR o.payment_method LIKE :q2 OR c.first_name LIKE :q3 OR c.last_name LIKE :q4 OR c.email LIKE :q5 OR i.invoice_num LIKE :q6)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+            $params['q4'] = $like;
+            $params['q5'] = $like;
+            $params['q6'] = $like;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+        $total = (int) Database::fetchColumn(
+            "SELECT COUNT(*) FROM orders o LEFT JOIN clients c ON c.id = o.client_id LEFT JOIN invoices i ON i.id = o.invoice_id {$whereSql}",
+            $params
+        );
+        $pg = paginate_params($total);
 
         $orders = Database::fetchAll(
             "SELECT o.*, c.first_name, c.last_name, i.status AS invoice_status
@@ -31,7 +51,7 @@ final class OrdersController
              LEFT JOIN clients c ON c.id = o.client_id
              LEFT JOIN invoices i ON i.id = o.invoice_id
              {$whereSql}
-             ORDER BY o.id DESC LIMIT 100",
+             ORDER BY o.id DESC LIMIT {$pg['perPage']} OFFSET {$pg['offset']}",
             $params
         );
 
@@ -43,9 +63,52 @@ final class OrdersController
             'cacheDriver' => Cache::driver(),
             'orders'      => $orders,
             'status'      => $status,
+            'q'           => $q,
+            'pg'          => $pg,
             'success'     => flash('success'),
             'error'       => flash('error'),
         ]);
+    }
+
+    public function bulkAction(): void
+    {
+        Auth::requireAdmin();
+        $backUrl = admin_pagination_url('orders', max(1, (int) ($_POST['page'] ?? 1)), [
+            'status' => trim((string) ($_POST['status'] ?? '')),
+            'q'      => trim((string) ($_POST['q'] ?? '')),
+        ], max(10, min(200, (int) ($_POST['per_page'] ?? 25))));
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['order_ids'] ?? [])))));
+        $act = (string) ($_POST['bulk_action'] ?? '');
+        if (empty($ids)) {
+            flash('error', 'Select at least one order.');
+            redirect($backUrl);
+        }
+        $inSql = implode(',', $ids);
+        if ($act === 'accept') {
+            Database::execute("UPDATE orders SET status = 'Active' WHERE id IN ({$inSql})");
+            Database::execute("UPDATE hosting_services SET status = 'Active' WHERE order_id IN ({$inSql}) AND status = 'Pending'");
+        } elseif ($act === 'pending') {
+            Database::execute("UPDATE orders SET status = 'Pending' WHERE id IN ({$inSql})");
+        } elseif ($act === 'fraud') {
+            Database::execute("UPDATE orders SET status = 'Fraud' WHERE id IN ({$inSql})");
+        } elseif ($act === 'cancel') {
+            Database::execute("UPDATE orders SET status = 'Cancelled' WHERE id IN ({$inSql})");
+        } elseif ($act === 'delete') {
+            if (($_POST['_danger_verified'] ?? '') !== '1') {
+                flash('error', 'Security verification required before deleting orders.');
+                redirect($backUrl);
+            }
+            Database::execute("UPDATE hosting_services SET order_id = NULL WHERE order_id IN ({$inSql})");
+            Database::execute("DELETE FROM orders WHERE id IN ({$inSql})");
+        } else {
+            flash('error', 'Invalid bulk action.');
+            redirect($backUrl);
+        }
+
+        Cache::forget('admin:dashboard:stats');
+        flash('success', 'Applied bulk action to ' . count($ids) . ' order(s).');
+        redirect($backUrl);
     }
 
     public function showAdd(): void

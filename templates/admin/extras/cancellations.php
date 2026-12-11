@@ -1,17 +1,22 @@
 <?php
 ob_start();
-$curFilter = (string) ($filter ?? 'all');
+$curFilter  = (string) ($filter ?? 'all');
+$curPage    = (int) ($pg['page'] ?? 1);
+$totalPages = (int) ($pg['totalPages'] ?? 1);
+$perPageVal = (int) ($pg['perPage'] ?? 25);
+$totalCount = (int) ($pg['total'] ?? count($requests ?? []));
+$filterQuery = ['status' => $curFilter !== 'all' ? $curFilter : '', 'q' => $q ?? ''];
 ?>
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <div>
-    <h1 class="h5 fw-semibold mb-0">Cancellation Requests</h1>
-    <div class="small text-secondary">Review client service cancellation requests and terminate or resolve pending items.</div>
+    <h1 class="h5 fw-semibold mb-0">Cancellation Requests <?= $curFilter !== 'all' ? '(' . e($curFilter) . ')' : '' ?></h1>
+    <div class="small text-secondary"><?= $totalCount ?> Record(s) Found, Page <?= $curPage ?> of <?= $totalPages ?></div>
   </div>
   <div class="d-flex flex-wrap align-items-center gap-2">
     <div class="btn-group btn-group-sm" role="group" aria-label="Filter cancellations">
-      <a href="<?= e(admin_url('cancellations')) ?>" class="btn <?= $curFilter === 'all' ? 'btn-primary' : 'btn-outline-secondary' ?>">All</a>
-      <a href="<?= e(admin_url('cancellations?status=Pending')) ?>" class="btn <?= $curFilter === 'Pending' ? 'btn-primary' : 'btn-outline-secondary' ?>">Pending (<?= (int) ($pendingCount ?? 0) ?>)</a>
-      <a href="<?= e(admin_url('cancellations?status=Completed')) ?>" class="btn <?= $curFilter === 'Completed' ? 'btn-primary' : 'btn-outline-secondary' ?>">Completed</a>
+      <a href="<?= e(admin_pagination_url('cancellations', 1, ['q' => $q ?? ''], $perPageVal)) ?>" class="btn <?= $curFilter === 'all' ? 'btn-primary' : 'btn-outline-secondary' ?>">All</a>
+      <a href="<?= e(admin_pagination_url('cancellations', 1, ['status' => 'Pending', 'q' => $q ?? ''], $perPageVal)) ?>" class="btn <?= $curFilter === 'Pending' ? 'btn-primary' : 'btn-outline-secondary' ?>">Pending (<?= (int) ($pendingCount ?? 0) ?>)</a>
+      <a href="<?= e(admin_pagination_url('cancellations', 1, ['status' => 'Completed', 'q' => $q ?? ''], $perPageVal)) ?>" class="btn <?= $curFilter === 'Completed' ? 'btn-primary' : 'btn-outline-secondary' ?>">Completed</a>
     </div>
     <a href="<?= e(admin_url('utilities/automation')) ?>" class="btn btn-sm btn-outline-secondary">Automation Settings</a>
   </div>
@@ -20,11 +25,30 @@ $curFilter = (string) ($filter ?? 'all');
 <?php if (!empty($success)): ?><div class="alert alert-success py-2 small"><?= e($success) ?></div><?php endif; ?>
 <?php if (!empty($error)): ?><div class="alert alert-danger py-2 small"><?= e($error) ?></div><?php endif; ?>
 
+<div class="card mb-3">
+  <div class="card-body py-2">
+    <form method="get" action="<?= e(admin_url('cancellations')) ?>" class="row g-2 align-items-center">
+      <?php if ($curFilter !== 'all'): ?><input type="hidden" name="status" value="<?= e($curFilter) ?>"><?php endif; ?>
+      <div class="col-md-5"><input type="text" name="q" class="form-control form-control-sm" value="<?= e($q ?? '') ?>" placeholder="Client, email, domain, product or reason..."></div>
+      <div class="col-md-7 d-flex flex-wrap gap-2 align-items-center">
+        <select name="per_page" class="form-select form-select-sm" style="width:auto;">
+          <?php foreach ([25, 50, 100, 200] as $pp): ?>
+            <option value="<?= $pp ?>" <?= $perPageVal === $pp ? 'selected' : '' ?>><?= $pp ?> / page</option>
+          <?php endforeach; ?>
+        </select>
+        <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+        <a href="<?= e(admin_url('cancellations')) ?>" class="btn btn-outline-secondary btn-sm">Reset</a>
+      </div>
+    </form>
+  </div>
+</div>
+
 <div class="card">
   <div class="table-responsive">
     <table class="table table-sm table-hover align-middle mb-0 small">
       <thead>
         <tr>
+          <th style="width:36px;"><input type="checkbox" id="bb-cr-all" class="form-check-input"></th>
           <th>ID</th>
           <th>Client</th>
           <th>Service</th>
@@ -51,6 +75,7 @@ $curFilter = (string) ($filter ?? 'all');
             };
           ?>
           <tr>
+            <td><input type="checkbox" form="bb-cr-bulk-form" name="request_ids[]" value="<?= $rid ?>" class="form-check-input bb-cr-chk"></td>
             <td class="text-nowrap">
               <div class="fw-medium">#<?= $rid ?></div>
               <?php if (!empty($r['created_at'])): ?>
@@ -123,12 +148,38 @@ $curFilter = (string) ($filter ?? 'all');
           </tr>
         <?php endforeach; ?>
         <?php if (empty($requests)): ?>
-          <tr><td colspan="7" class="text-center text-secondary py-4">No cancellation requests found.</td></tr>
+          <tr><td colspan="8" class="text-center text-secondary py-4">No cancellation requests found.</td></tr>
         <?php endif; ?>
       </tbody>
     </table>
   </div>
+  <form id="bb-cr-bulk-form" method="post" action="<?= e(admin_url('cancellations')) ?>">
+    <?= \App\Core\Csrf::field() ?>
+    <input type="hidden" name="act" value="bulk">
+    <input type="hidden" name="filter_status" value="<?= e($curFilter) ?>">
+    <input type="hidden" name="q" value="<?= e($q ?? '') ?>">
+    <input type="hidden" name="page" value="<?= $curPage ?>">
+    <input type="hidden" name="per_page" value="<?= $perPageVal ?>">
+    <div class="card-footer d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 small">
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <?php if (!empty($requests)): ?>
+          <span class="text-secondary">With Selected:</span>
+          <button type="submit" name="bulk_action" value="mark_completed" class="btn btn-outline-success btn-sm">Mark Completed</button>
+          <button type="submit" name="bulk_action" value="delete" class="btn btn-danger btn-sm"
+            data-danger-confirm="Bulk Delete Cancellation Requests"
+            data-danger-impact="All selected cancellation requests will be permanently deleted."
+            data-danger-count-selector=".bb-cr-chk:checked">Delete</button>
+        <?php endif; ?>
+      </div>
+      <?= admin_pagination_html('cancellations', $curPage, $totalPages, $perPageVal, $filterQuery) ?>
+    </div>
+  </form>
 </div>
+<script>
+document.getElementById('bb-cr-all')?.addEventListener('change', function () {
+  document.querySelectorAll('.bb-cr-chk').forEach(c => c.checked = this.checked);
+});
+</script>
 <?php
 $content = ob_get_clean();
 require base_path('templates/admin/layouts/main.php');

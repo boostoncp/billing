@@ -80,15 +80,42 @@ final class ExtrasController
     {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $admin = Auth::requireAdmin();
-            $haId  = (int) ($_POST['ha_id'] ?? 0);
             $act   = (string) ($_POST['act'] ?? '');
-            $row   = $haId > 0 ? Database::fetchOne(
+            $backUrl = admin_pagination_url('addons/services', max(1, (int) ($_POST['page'] ?? 1)), [
+                'status' => trim((string) ($_POST['filter_status'] ?? 'all')) !== 'all' ? trim((string) $_POST['filter_status']) : '',
+                'q'      => trim((string) ($_POST['q'] ?? '')),
+            ], max(10, min(200, (int) ($_POST['per_page'] ?? 25))));
+
+            if ($act === 'bulk') {
+                $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['ha_ids'] ?? [])))));
+                $bulkAct = (string) ($_POST['bulk_action'] ?? '');
+                if (empty($ids)) {
+                    flash('error', 'Select at least one service addon.');
+                    redirect($backUrl);
+                }
+                $inSql = implode(',', $ids);
+                if (in_array($bulkAct, ['Pending', 'Active', 'Suspended', 'Cancelled', 'Terminated'], true)) {
+                    Database::execute("UPDATE hosting_addons SET status = :st WHERE id IN ({$inSql})", ['st' => $bulkAct]);
+                    flash('success', 'Updated ' . count($ids) . " service addon(s) to {$bulkAct}.");
+                } elseif ($bulkAct === 'delete') {
+                    if (($_POST['_danger_verified'] ?? '') !== '1') {
+                        flash('error', 'Security verification required before deleting service addons.');
+                        redirect($backUrl);
+                    }
+                    Database::execute("DELETE FROM hosting_addons WHERE id IN ({$inSql})");
+                    flash('success', 'Deleted ' . count($ids) . ' service addon(s).');
+                }
+                redirect($backUrl);
+            }
+
+            $haId = (int) ($_POST['ha_id'] ?? 0);
+            $row  = $haId > 0 ? Database::fetchOne(
                 'SELECT ha.*, hs.client_id FROM hosting_addons ha LEFT JOIN hosting_services hs ON hs.id = ha.service_id WHERE ha.id = :id LIMIT 1',
                 ['id' => $haId]
             ) : null;
             if (!$row) {
                 flash('error', 'Service addon not found.');
-                redirect(admin_url('addons/services'));
+                redirect($backUrl);
             }
             if ($act === 'set_status') {
                 $newStatus = (string) ($_POST['status'] ?? '');
@@ -108,27 +135,56 @@ final class ExtrasController
                 );
                 flash('success', "Service addon #{$haId} deleted.");
             }
-            redirect(admin_url('addons/services'));
+            redirect($backUrl);
         }
 
-        $filter = (string) ($_GET['status'] ?? 'all');
+        $filter = trim((string) ($_GET['status'] ?? 'all'));
         if (!in_array($filter, ['all', 'Pending', 'Active', 'Suspended', 'Cancelled', 'Terminated'], true)) {
             $filter = 'all';
         }
+        $q      = trim((string) ($_GET['q'] ?? ''));
+        $where  = [];
+        $params = [];
+        if ($filter !== 'all') {
+            $where[] = 'ha.status = :st';
+            $params['st'] = $filter;
+        }
+        if ($q !== '') {
+            $where[] = '(ha.name LIKE :q1 OR hs.domain LIKE :q2 OR c.first_name LIKE :q3 OR c.last_name LIKE :q4 OR p.name LIKE :q5)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+            $params['q4'] = $like;
+            $params['q5'] = $like;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+        $total = (int) Database::fetchColumn(
+            "SELECT COUNT(*) FROM hosting_addons ha
+             LEFT JOIN hosting_services hs ON hs.id = ha.service_id
+             LEFT JOIN clients c ON c.id = hs.client_id
+             LEFT JOIN products p ON p.id = hs.product_id
+             {$whereSql}",
+            $params
+        );
+        $pg = paginate_params($total);
+
         $rows = Database::fetchAll(
-            'SELECT ha.*, hs.domain, hs.client_id, c.first_name, c.last_name, p.name AS product_name
+            "SELECT ha.*, hs.domain, hs.client_id, c.first_name, c.last_name, p.name AS product_name
              FROM hosting_addons ha
              LEFT JOIN hosting_services hs ON hs.id = ha.service_id
              LEFT JOIN clients c ON c.id = hs.client_id
              LEFT JOIN products p ON p.id = hs.product_id
-             ORDER BY ha.id DESC LIMIT 100'
+             {$whereSql}
+             ORDER BY ha.id DESC LIMIT {$pg['perPage']} OFFSET {$pg['offset']}",
+            $params
         );
-        if ($filter !== 'all') {
-            $rows = array_values(array_filter($rows, static fn(array $r): bool => ($r['status'] ?? '') === $filter));
-        }
         view('admin/extras/service_addons', $this->baseData('Service Addons') + [
             'addons' => $rows,
             'filter' => $filter,
+            'q'      => $q,
+            'pg'     => $pg,
         ]);
     }
 
@@ -136,12 +192,64 @@ final class ExtrasController
     {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $admin = Auth::requireAdmin();
-            $domId = (int) ($_POST['domain_id'] ?? 0);
             $act   = (string) ($_POST['act'] ?? '');
+            $backUrl = admin_pagination_url('domains', max(1, (int) ($_POST['page'] ?? 1)), [
+                'status' => trim((string) ($_POST['filter_status'] ?? 'all')) !== 'all' ? trim((string) $_POST['filter_status']) : '',
+                'q'      => trim((string) ($_POST['q'] ?? '')),
+            ], max(10, min(200, (int) ($_POST['per_page'] ?? 25))));
+
+            if ($act === 'bulk') {
+                $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['domain_ids'] ?? [])))));
+                $bulkAct = (string) ($_POST['bulk_action'] ?? '');
+                if (empty($ids)) {
+                    flash('error', 'Select at least one domain.');
+                    redirect($backUrl);
+                }
+                $inSql = implode(',', $ids);
+                if (in_array($bulkAct, ['Active', 'Pending', 'Expired', 'Cancelled'], true)) {
+                    Database::execute("UPDATE domains SET status = :s WHERE id IN ({$inSql})", ['s' => $bulkAct]);
+                    flash('success', 'Updated status to ' . $bulkAct . ' for ' . count($ids) . ' domain(s).');
+                } elseif ($bulkAct === 'sync') {
+                    $synced = 0;
+                    $rows = Database::fetchAll("SELECT * FROM domains WHERE id IN ({$inSql})");
+                    foreach ($rows as $row) {
+                        $slug = preg_replace('/[^a-z0-9_]/i', '', (string) ($row['registrar'] ?? ''));
+                        if ($slug === '' || $slug === 'manual') {
+                            continue;
+                        }
+                        $res = ModuleLoader::runRegistrarAction($row, 'Sync');
+                        if (!empty($res['ok']) && is_array($res['data'] ?? null)) {
+                            $d   = $res['data'];
+                            $exp = trim((string) ($d['expirydate'] ?? ''));
+                            $st  = !empty($d['expired']) ? 'Expired' : (!empty($d['active']) ? 'Active' : (string) $row['status']);
+                            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $exp)) {
+                                Database::execute('UPDATE domains SET expiry_date = :e, status = :s WHERE id = :id', ['e' => $exp, 's' => $st, 'id' => (int) $row['id']]);
+                            } else {
+                                Database::execute('UPDATE domains SET status = :s WHERE id = :id', ['s' => $st, 'id' => (int) $row['id']]);
+                            }
+                            $synced++;
+                        }
+                    }
+                    flash('success', "Synced {$synced} domain(s) with registrar.");
+                } elseif ($bulkAct === 'delete') {
+                    if (($_POST['_danger_verified'] ?? '') !== '1') {
+                        flash('error', 'Security verification required before deleting domains.');
+                        redirect($backUrl);
+                    }
+                    Database::execute("DELETE FROM domains WHERE id IN ({$inSql})");
+                    flash('success', 'Deleted ' . count($ids) . ' domain(s).');
+                } else {
+                    flash('error', 'Invalid bulk action.');
+                }
+                Cache::forget('admin:dashboard:stats');
+                redirect($backUrl);
+            }
+
+            $domId = (int) ($_POST['domain_id'] ?? 0);
             $dom   = $domId > 0 ? Database::fetchOne('SELECT * FROM domains WHERE id = :id LIMIT 1', ['id' => $domId]) : null;
             if (!$dom) {
                 flash('error', 'Domain record not found.');
-                redirect(admin_url('domains'));
+                redirect($backUrl);
             }
 
             if ($act === 'sync') {
@@ -190,22 +298,51 @@ final class ExtrasController
                     flash('success', "Domain {$dom['domain']} status updated to {$st}.");
                 }
             }
-            redirect(admin_url('domains'));
+            redirect($backUrl);
         }
 
-        $filter = (string) ($_GET['status'] ?? 'all');
-        if (!in_array($filter, ['all', 'Pending', 'Active', 'Expired', 'Cancelled'], true)) {
+        $filter = trim((string) ($_GET['status'] ?? 'all'));
+        if (!in_array($filter, ['all', 'Pending', 'Active', 'Expired', 'Cancelled', 'Transferred Away', 'Fraud'], true)) {
             $filter = 'all';
         }
-        $rows = Database::fetchAll(
-            'SELECT d.*, c.first_name, c.last_name FROM domains d LEFT JOIN clients c ON c.id = d.client_id ORDER BY d.id DESC LIMIT 100'
-        );
+        $q = trim((string) ($_GET['q'] ?? ''));
+
+        $where  = [];
+        $params = [];
         if ($filter !== 'all') {
-            $rows = array_values(array_filter($rows, static fn(array $r): bool => ($r['status'] ?? '') === $filter));
+            $where[] = 'd.status = :st';
+            $params['st'] = $filter;
         }
+        if ($q !== '') {
+            $where[] = '(d.domain LIKE :q1 OR d.registrar LIKE :q2 OR c.first_name LIKE :q3 OR c.last_name LIKE :q4 OR c.email LIKE :q5)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+            $params['q4'] = $like;
+            $params['q5'] = $like;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+        $total = (int) Database::fetchColumn(
+            "SELECT COUNT(*) FROM domains d LEFT JOIN clients c ON c.id = d.client_id {$whereSql}",
+            $params
+        );
+        $pg = paginate_params($total);
+
+        $rows = Database::fetchAll(
+            "SELECT d.*, c.first_name, c.last_name
+             FROM domains d
+             LEFT JOIN clients c ON c.id = d.client_id
+             {$whereSql}
+             ORDER BY d.id DESC LIMIT {$pg['perPage']} OFFSET {$pg['offset']}",
+            $params
+        );
         view('admin/extras/domains', $this->baseData('Domain Registrations') + [
             'domains' => $rows,
             'filter'  => $filter,
+            'q'       => $q,
+            'pg'      => $pg,
         ]);
     }
 
@@ -213,8 +350,36 @@ final class ExtrasController
     {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $admin = Auth::requireAdmin();
-            $reqId = (int) ($_POST['request_id'] ?? 0);
             $act   = (string) ($_POST['act'] ?? '');
+            $backUrl = admin_pagination_url('cancellations', max(1, (int) ($_POST['page'] ?? 1)), [
+                'status' => trim((string) ($_POST['filter_status'] ?? 'all')) !== 'all' ? trim((string) $_POST['filter_status']) : '',
+                'q'      => trim((string) ($_POST['q'] ?? '')),
+            ], max(10, min(200, (int) ($_POST['per_page'] ?? 25))));
+
+            if ($act === 'bulk') {
+                $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['request_ids'] ?? [])))));
+                $bulkAct = (string) ($_POST['bulk_action'] ?? '');
+                if (empty($ids)) {
+                    flash('error', 'Select at least one cancellation request.');
+                    redirect($backUrl);
+                }
+                $inSql = implode(',', $ids);
+                if ($bulkAct === 'mark_completed') {
+                    Database::execute("UPDATE cancellation_requests SET status = 'Completed' WHERE id IN ({$inSql})");
+                    flash('success', 'Marked ' . count($ids) . ' cancellation request(s) Completed.');
+                } elseif ($bulkAct === 'delete') {
+                    if (($_POST['_danger_verified'] ?? '') !== '1') {
+                        flash('error', 'Security verification required.');
+                        redirect($backUrl);
+                    }
+                    Database::execute("DELETE FROM cancellation_requests WHERE id IN ({$inSql})");
+                    flash('success', 'Removed ' . count($ids) . ' cancellation request(s).');
+                }
+                Cache::forget('admin:dashboard:stats');
+                redirect($backUrl);
+            }
+
+            $reqId = (int) ($_POST['request_id'] ?? 0);
             $req   = $reqId > 0 ? Database::fetchOne(
                 'SELECT cr.*, hs.status AS service_status, hs.client_id AS svc_client_id
                  FROM cancellation_requests cr
@@ -225,7 +390,7 @@ final class ExtrasController
 
             if (!$req) {
                 flash('error', 'Cancellation request not found.');
-                redirect(admin_url('cancellations'));
+                redirect($backUrl);
             }
 
             $svcId     = (int) ($req['service_id'] ?? 0);
@@ -280,33 +445,58 @@ final class ExtrasController
             redirect(admin_url('cancellations'));
         }
 
-        $filter = (string) ($_GET['status'] ?? 'all');
+        $filter = trim((string) ($_GET['status'] ?? 'all'));
         if (!in_array($filter, ['all', 'Pending', 'Completed'], true)) {
             $filter = 'all';
         }
+        $q      = trim((string) ($_GET['q'] ?? ''));
+        $where  = [];
+        $params = [];
+        if ($filter !== 'all') {
+            $where[] = 'cr.status = :st';
+            $params['st'] = $filter;
+        }
+        if ($q !== '') {
+            $where[] = '(cr.reason LIKE :q1 OR hs.domain LIKE :q2 OR c.first_name LIKE :q3 OR c.last_name LIKE :q4 OR c.email LIKE :q5 OR p.name LIKE :q6)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+            $params['q4'] = $like;
+            $params['q5'] = $like;
+            $params['q6'] = $like;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+        $pendingCount = (int) Database::fetchColumn("SELECT COUNT(*) FROM cancellation_requests WHERE status = 'Pending'");
+        $total = (int) Database::fetchColumn(
+            "SELECT COUNT(*) FROM cancellation_requests cr
+             LEFT JOIN clients c ON c.id = cr.client_id
+             LEFT JOIN hosting_services hs ON hs.id = cr.service_id
+             LEFT JOIN products p ON p.id = hs.product_id
+             {$whereSql}",
+            $params
+        );
+        $pg = paginate_params($total);
+
         $rows = Database::fetchAll(
-            'SELECT cr.*, c.first_name, c.last_name, c.email AS client_email,
+            "SELECT cr.*, c.first_name, c.last_name, c.email AS client_email,
                     hs.domain, hs.status AS service_status, hs.next_due_date, hs.billing_cycle,
                     p.name AS product_name
              FROM cancellation_requests cr
              LEFT JOIN clients c ON c.id = cr.client_id
              LEFT JOIN hosting_services hs ON hs.id = cr.service_id
              LEFT JOIN products p ON p.id = hs.product_id
-             ORDER BY FIELD(cr.status, "Pending", "Completed"), cr.id DESC LIMIT 100'
+             {$whereSql}
+             ORDER BY FIELD(cr.status, 'Pending', 'Completed'), cr.id DESC LIMIT {$pg['perPage']} OFFSET {$pg['offset']}",
+            $params
         );
-        $pendingCount = 0;
-        foreach ($rows as $r) {
-            if (($r['status'] ?? '') === 'Pending') {
-                $pendingCount++;
-            }
-        }
-        if ($filter !== 'all') {
-            $rows = array_values(array_filter($rows, static fn(array $r): bool => ($r['status'] ?? '') === $filter));
-        }
 
         view('admin/extras/cancellations', $this->baseData('Cancellation Requests') + [
             'requests'     => $rows,
             'filter'       => $filter,
+            'q'            => $q,
+            'pg'           => $pg,
             'pendingCount' => $pendingCount,
         ]);
     }
@@ -348,24 +538,63 @@ final class ExtrasController
             redirect(admin_url('affiliates'));
         }
 
+        $q = trim((string) ($_GET['q'] ?? ''));
+        $affWhere = '';
+        $wdWhere  = '';
+        $rfWhere  = '';
+        $affParams = [];
+        $wdParams  = [];
+        $rfParams  = [];
+        if ($q !== '') {
+            $like = '%' . $q . '%';
+            $affWhere  = 'WHERE (c.first_name LIKE :q1 OR c.last_name LIKE :q2 OR c.email LIKE :q3)';
+            $affParams = ['q1' => $like, 'q2' => $like, 'q3' => $like];
+            $wdWhere   = 'WHERE (c.first_name LIKE :q1 OR c.last_name LIKE :q2 OR c.email LIKE :q3 OR aw.payment_details LIKE :q4)';
+            $wdParams  = ['q1' => $like, 'q2' => $like, 'q3' => $like, 'q4' => $like];
+            $rfWhere   = 'WHERE (pc.first_name LIKE :q1 OR pc.last_name LIKE :q2 OR rc.first_name LIKE :q3 OR rc.last_name LIKE :q4 OR ar.status LIKE :q5)';
+            $rfParams  = ['q1' => $like, 'q2' => $like, 'q3' => $like, 'q4' => $like, 'q5' => $like];
+        }
+
+        $affTotal = (int) Database::fetchColumn(
+            "SELECT COUNT(*) FROM affiliates a LEFT JOIN clients c ON c.id = a.client_id {$affWhere}",
+            $affParams
+        );
         $affiliates = Database::fetchAll(
-            'SELECT a.*, c.first_name, c.last_name, c.email FROM affiliates a LEFT JOIN clients c ON c.id = a.client_id ORDER BY a.id DESC LIMIT 100'
+            "SELECT a.*, c.first_name, c.last_name, c.email FROM affiliates a LEFT JOIN clients c ON c.id = a.client_id {$affWhere} ORDER BY a.id DESC LIMIT 200",
+            $affParams
         );
         $withdrawals = Database::fetchAll(
-            'SELECT aw.*, c.first_name, c.last_name, c.email FROM affiliate_withdrawals aw LEFT JOIN clients c ON c.id = aw.client_id ORDER BY FIELD(aw.status,"Pending","Paid","Rejected"), aw.id DESC LIMIT 100'
+            "SELECT aw.*, c.first_name, c.last_name, c.email FROM affiliate_withdrawals aw LEFT JOIN clients c ON c.id = aw.client_id {$wdWhere} ORDER BY FIELD(aw.status,'Pending','Paid','Rejected'), aw.id DESC LIMIT 100",
+            $wdParams
         );
+
+        $rfTotal = (int) Database::fetchColumn(
+            "SELECT COUNT(*) FROM affiliate_referrals ar
+             LEFT JOIN affiliates ac ON ac.id = ar.affiliate_id
+             LEFT JOIN clients pc ON pc.id = ac.client_id
+             LEFT JOIN clients rc ON rc.id = ar.client_id
+             {$rfWhere}",
+            $rfParams
+        );
+        $pg = paginate_params($rfTotal);
+
         $referrals = Database::fetchAll(
-            'SELECT ar.*, rc.first_name AS ref_first, rc.last_name AS ref_last, ac.client_id AS aff_client_id, pc.first_name AS aff_first, pc.last_name AS aff_last
+            "SELECT ar.*, rc.first_name AS ref_first, rc.last_name AS ref_last, ac.client_id AS aff_client_id, pc.first_name AS aff_first, pc.last_name AS aff_last
              FROM affiliate_referrals ar
              LEFT JOIN affiliates ac ON ac.id = ar.affiliate_id
              LEFT JOIN clients pc ON pc.id = ac.client_id
              LEFT JOIN clients rc ON rc.id = ar.client_id
-             ORDER BY ar.id DESC LIMIT 100'
+             {$rfWhere}
+             ORDER BY ar.id DESC LIMIT {$pg['perPage']} OFFSET {$pg['offset']}",
+            $rfParams
         );
         view('admin/extras/affiliates', $this->baseData('Manage Affiliates & Payouts') + [
             'affiliates'  => $affiliates,
+            'affTotal'    => $affTotal,
             'withdrawals' => $withdrawals,
             'referrals'   => $referrals,
+            'q'           => $q,
+            'pg'          => $pg,
         ]);
     }
 
@@ -426,17 +655,61 @@ final class ExtrasController
                     Database::execute('DELETE FROM billable_items WHERE id = :id', ['id' => $bid]);
                     flash('success', "Billable item #{$bid} deleted.");
                 }
+            } elseif ($act === 'bulk_delete') {
+                $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['billable_ids'] ?? [])))));
+                if (empty($ids)) {
+                    flash('error', 'Select at least one billable item.');
+                } elseif (($_POST['_danger_verified'] ?? '') !== '1') {
+                    flash('error', 'Security verification required.');
+                } else {
+                    $inSql = implode(',', $ids);
+                    Database::execute("DELETE FROM billable_items WHERE id IN ({$inSql})");
+                    flash('success', 'Deleted ' . count($ids) . ' billable item(s).');
+                }
             }
-            redirect(admin_url('billing/billable-items'));
+            redirect(admin_pagination_url('billing/billable-items', max(1, (int) ($_POST['page'] ?? 1)), [
+                'status' => trim((string) ($_POST['filter_status'] ?? '')),
+                'q'      => trim((string) ($_POST['q'] ?? '')),
+            ], max(10, min(200, (int) ($_POST['per_page'] ?? 25)))));
         }
 
+        $status = trim((string) ($_GET['status'] ?? ''));
+        if (!in_array($status, ['no_invoice', 'next_cron', 'invoiced'], true)) {
+            $status = '';
+        }
+        $q      = trim((string) ($_GET['q'] ?? ''));
+        $where  = [];
+        $params = [];
+        if ($status !== '') {
+            $where[] = 'bi.invoice_action = :ia';
+            $params['ia'] = $status;
+        }
+        if ($q !== '') {
+            $where[] = '(bi.description LIKE :q1 OR c.first_name LIKE :q2 OR c.last_name LIKE :q3)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+        $total = (int) Database::fetchColumn(
+            "SELECT COUNT(*) FROM billable_items bi LEFT JOIN clients c ON c.id = bi.client_id {$whereSql}",
+            $params
+        );
+        $pg = paginate_params($total);
+
         $rows = Database::fetchAll(
-            'SELECT bi.*, c.first_name, c.last_name FROM billable_items bi LEFT JOIN clients c ON c.id = bi.client_id ORDER BY bi.id DESC LIMIT 100'
+            "SELECT bi.*, c.first_name, c.last_name FROM billable_items bi LEFT JOIN clients c ON c.id = bi.client_id {$whereSql} ORDER BY bi.id DESC LIMIT {$pg['perPage']} OFFSET {$pg['offset']}",
+            $params
         );
         $clients = Database::fetchAll('SELECT id, first_name, last_name FROM clients ORDER BY id DESC LIMIT 200');
         view('admin/extras/billable_items', $this->baseData('Billable Items') + [
             'items'   => $rows,
             'clients' => $clients,
+            'status'  => $status,
+            'q'       => $q,
+            'pg'      => $pg,
         ]);
     }
 
@@ -492,15 +765,60 @@ final class ExtrasController
             } elseif ($qid > 0 && $act === 'delete') {
                 Database::execute('DELETE FROM quotes WHERE id = :id', ['id' => $qid]);
                 flash('success', "Quote #{$qid} deleted.");
+            } elseif ($act === 'bulk_delete') {
+                $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['quote_ids'] ?? [])))));
+                if (empty($ids)) {
+                    flash('error', 'Select at least one quote.');
+                } elseif (($_POST['_danger_verified'] ?? '') !== '1') {
+                    flash('error', 'Security verification required.');
+                } else {
+                    $inSql = implode(',', $ids);
+                    Database::execute("DELETE FROM quotes WHERE id IN ({$inSql})");
+                    flash('success', 'Deleted ' . count($ids) . ' quote(s).');
+                }
             }
-            redirect(admin_url('billing/quotes'));
+            redirect(admin_pagination_url('billing/quotes', max(1, (int) ($_POST['page'] ?? 1)), [
+                'stage' => trim((string) ($_POST['filter_stage'] ?? '')),
+                'q'     => trim((string) ($_POST['q'] ?? '')),
+            ], max(10, min(200, (int) ($_POST['per_page'] ?? 25)))));
         }
 
+        $stage = trim((string) ($_GET['stage'] ?? ''));
+        if (!in_array($stage, ['Draft', 'Delivered', 'On Hold', 'Accepted', 'Lost', 'Dead'], true)) {
+            $stage = '';
+        }
+        $q      = trim((string) ($_GET['q'] ?? ''));
+        $where  = [];
+        $params = [];
+        if ($stage !== '') {
+            $where[] = 'q.stage = :st';
+            $params['st'] = $stage;
+        }
+        if ($q !== '') {
+            $where[] = '(q.subject LIKE :q1 OR c.first_name LIKE :q2 OR c.last_name LIKE :q3 OR c.email LIKE :q4)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+            $params['q4'] = $like;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+        $total = (int) Database::fetchColumn(
+            "SELECT COUNT(*) FROM quotes q LEFT JOIN clients c ON c.id = q.client_id {$whereSql}",
+            $params
+        );
+        $pg = paginate_params($total);
+
         $rows = Database::fetchAll(
-            'SELECT q.*, c.first_name, c.last_name, c.email AS client_email FROM quotes q LEFT JOIN clients c ON c.id = q.client_id ORDER BY q.id DESC LIMIT 100'
+            "SELECT q.*, c.first_name, c.last_name, c.email AS client_email FROM quotes q LEFT JOIN clients c ON c.id = q.client_id {$whereSql} ORDER BY q.id DESC LIMIT {$pg['perPage']} OFFSET {$pg['offset']}",
+            $params
         );
         view('admin/extras/quotes', $this->baseData('Quotes') + [
             'quotes' => $rows,
+            'stage'  => $stage,
+            'q'      => $q,
+            'pg'     => $pg,
         ]);
     }
 
@@ -667,21 +985,68 @@ final class ExtrasController
                     Database::execute('DELETE FROM payment_disputes WHERE id = :id', ['id' => $did]);
                     flash('success', "Dispute #{$did} deleted.");
                 }
+            } elseif ($act === 'bulk_delete') {
+                $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['dispute_ids'] ?? [])))));
+                if (empty($ids)) {
+                    flash('error', 'Select at least one dispute.');
+                } elseif (($_POST['_danger_verified'] ?? '') !== '1') {
+                    flash('error', 'Security verification required.');
+                } else {
+                    $inSql = implode(',', $ids);
+                    Database::execute("DELETE FROM payment_disputes WHERE id IN ({$inSql})");
+                    flash('success', 'Deleted ' . count($ids) . ' dispute(s).');
+                }
             }
-            redirect(admin_url('billing/disputes'));
+            redirect(admin_pagination_url('billing/disputes', max(1, (int) ($_POST['page'] ?? 1)), [
+                'status' => trim((string) ($_POST['filter_status'] ?? '')),
+                'q'      => trim((string) ($_POST['q'] ?? '')),
+            ], max(10, min(200, (int) ($_POST['per_page'] ?? 25)))));
         }
 
+        $status = trim((string) ($_GET['status'] ?? ''));
+        if (!in_array($status, ['Open', 'Under Review', 'Won', 'Lost', 'Closed'], true)) {
+            $status = '';
+        }
+        $q      = trim((string) ($_GET['q'] ?? ''));
+        $where  = [];
+        $params = [];
+        if ($status !== '') {
+            $where[] = 'pd.status = :st';
+            $params['st'] = $status;
+        }
+        if ($q !== '') {
+            $where[] = '(pd.gateway LIKE :q1 OR pd.transaction_id LIKE :q2 OR pd.reason LIKE :q3 OR c.first_name LIKE :q4 OR c.last_name LIKE :q5)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+            $params['q4'] = $like;
+            $params['q5'] = $like;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+        $total = (int) Database::fetchColumn(
+            "SELECT COUNT(*) FROM payment_disputes pd LEFT JOIN clients c ON c.id = pd.client_id {$whereSql}",
+            $params
+        );
+        $pg = paginate_params($total);
+
         $rows = Database::fetchAll(
-            'SELECT pd.*, c.first_name, c.last_name
+            "SELECT pd.*, c.first_name, c.last_name
              FROM payment_disputes pd
              LEFT JOIN clients c ON c.id = pd.client_id
-             ORDER BY FIELD(pd.status, "Open", "Under Review", "Won", "Lost", "Closed"), pd.id DESC LIMIT 100'
+             {$whereSql}
+             ORDER BY FIELD(pd.status, 'Open', 'Under Review', 'Won', 'Lost', 'Closed'), pd.id DESC LIMIT {$pg['perPage']} OFFSET {$pg['offset']}",
+            $params
         );
         $clients = Database::fetchAll('SELECT id, first_name, last_name FROM clients ORDER BY id DESC LIMIT 200');
         view('admin/extras/disputes', $this->baseData('Disputes') + [
             'disputes' => $rows,
             'clients'  => $clients,
             'gateways' => ModuleLoader::listGatewayModules(),
+            'status'   => $status,
+            'q'        => $q,
+            'pg'       => $pg,
         ]);
     }
 
@@ -690,18 +1055,36 @@ final class ExtrasController
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             Auth::requireAdmin();
             $act = (string) ($_POST['act'] ?? '');
+            $backUrl = admin_pagination_url('billing/gateway-log', max(1, (int) ($_POST['page'] ?? 1)), [
+                'gateway' => trim((string) ($_POST['gateway'] ?? '')),
+                'result'  => trim((string) ($_POST['result'] ?? '')),
+                'q'       => trim((string) ($_POST['q'] ?? '')),
+            ], max(10, min(200, (int) ($_POST['per_page'] ?? 25))));
+
             if ($act === 'clear_all') {
                 Database::execute('DELETE FROM gateway_logs');
                 flash('success', 'All gateway callback logs cleared.');
             } elseif ($act === 'prune_old') {
                 Database::execute('DELETE FROM gateway_logs WHERE created_at < DATE_SUB(NOW(), INTERVAL 30 DAY)');
                 flash('success', 'Gateway logs older than 30 days pruned.');
+            } elseif ($act === 'bulk_delete') {
+                $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['glog_ids'] ?? [])))));
+                if (empty($ids)) {
+                    flash('error', 'Select at least one log entry.');
+                } elseif (($_POST['_danger_verified'] ?? '') !== '1') {
+                    flash('error', 'Security verification required.');
+                } else {
+                    $inSql = implode(',', $ids);
+                    Database::execute("DELETE FROM gateway_logs WHERE id IN ({$inSql})");
+                    flash('success', 'Deleted ' . count($ids) . ' gateway log(s).');
+                }
             }
-            redirect(admin_url('billing/gateway-log'));
+            redirect($backUrl);
         }
 
         $gw     = trim((string) ($_GET['gateway'] ?? ''));
         $res    = trim((string) ($_GET['result'] ?? ''));
+        $q      = trim((string) ($_GET['q'] ?? ''));
         $where  = [];
         $params = [];
         if ($gw !== '') {
@@ -709,15 +1092,31 @@ final class ExtrasController
             $params['gw'] = $gw;
         }
         if ($res !== '') {
-            $where[] = 'result = :r';
-            $params['r'] = $res;
+            $where[] = 'result LIKE :r';
+            $params['r'] = '%' . $res . '%';
+        }
+        if ($q !== '') {
+            $where[] = '(data LIKE :q1 OR gateway LIKE :q2 OR result LIKE :q3)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
         }
         $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
-        $rows = Database::fetchAll("SELECT * FROM gateway_logs {$whereSql} ORDER BY id DESC LIMIT 100", $params);
+
+        $total = (int) Database::fetchColumn("SELECT COUNT(*) FROM gateway_logs {$whereSql}", $params);
+        $pg = paginate_params($total);
+
+        $rows = Database::fetchAll(
+            "SELECT * FROM gateway_logs {$whereSql} ORDER BY id DESC LIMIT {$pg['perPage']} OFFSET {$pg['offset']}",
+            $params
+        );
         view('admin/extras/gateway_log', $this->baseData('Gateway Log') + [
             'logs'     => $rows,
             'gw'       => $gw,
             'res'      => $res,
+            'q'        => $q,
+            'pg'       => $pg,
             'gateways' => ModuleLoader::listGatewayModules(),
         ]);
     }

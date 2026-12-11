@@ -13,14 +13,58 @@ final class ServicesController
 {
     public function index(): void
     {
-        $admin = Auth::requireAdmin();
+        $admin     = Auth::requireAdmin();
+        $status    = trim((string) ($_GET['status'] ?? ''));
+        $productId = max(0, (int) ($_GET['product_id'] ?? 0));
+        $serverId  = max(0, (int) ($_GET['server_id'] ?? 0));
+        $q         = trim((string) ($_GET['q'] ?? ''));
+
+        $where  = [];
+        $params = [];
+        if ($status !== '' && in_array($status, ['Pending', 'Active', 'Suspended', 'Terminated', 'Cancelled', 'Fraud'], true)) {
+            $where[] = 'hs.status = :st';
+            $params['st'] = $status;
+        } else {
+            $status = '';
+        }
+        if ($productId > 0) {
+            $where[] = 'hs.product_id = :pid';
+            $params['pid'] = $productId;
+        }
+        if ($serverId > 0) {
+            $where[] = 'hs.server_id = :sid';
+            $params['sid'] = $serverId;
+        }
+        if ($q !== '') {
+            $where[] = '(hs.domain LIKE :q1 OR hs.username LIKE :q2 OR p.name LIKE :q3 OR c.first_name LIKE :q4 OR c.last_name LIKE :q5 OR c.email LIKE :q6)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+            $params['q3'] = $like;
+            $params['q4'] = $like;
+            $params['q5'] = $like;
+            $params['q6'] = $like;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+        $total = (int) Database::fetchColumn(
+            "SELECT COUNT(*) FROM hosting_services hs
+             LEFT JOIN clients c ON c.id = hs.client_id
+             LEFT JOIN products p ON p.id = hs.product_id
+             {$whereSql}",
+            $params
+        );
+        $pg = paginate_params($total);
+
         $services = Database::fetchAll(
-            'SELECT hs.*, c.first_name, c.last_name, p.name AS product_name, s.name AS server_name
+            "SELECT hs.*, c.first_name, c.last_name, p.name AS product_name, s.name AS server_name
              FROM hosting_services hs
              LEFT JOIN clients c ON c.id = hs.client_id
              LEFT JOIN products p ON p.id = hs.product_id
              LEFT JOIN servers s ON s.id = hs.server_id
-             ORDER BY hs.id DESC LIMIT 100'
+             {$whereSql}
+             ORDER BY hs.id DESC LIMIT {$pg['perPage']} OFFSET {$pg['offset']}",
+            $params
         );
 
         view('admin/services/index', [
@@ -30,9 +74,83 @@ final class ServicesController
             'version'     => Settings::get('version', '1.0.0'),
             'cacheDriver' => Cache::driver(),
             'services'    => $services,
+            'products'    => Database::fetchAll('SELECT id, name FROM products ORDER BY name ASC'),
+            'servers'     => Database::fetchAll('SELECT id, name FROM servers ORDER BY name ASC'),
+            'status'      => $status,
+            'productId'   => $productId,
+            'serverId'    => $serverId,
+            'q'           => $q,
+            'pg'          => $pg,
             'success'     => flash('success'),
             'error'       => flash('error'),
         ]);
+    }
+
+    public function bulkAction(): void
+    {
+        $admin = Auth::requireAdmin();
+        $backUrl = admin_pagination_url('services', max(1, (int) ($_POST['page'] ?? 1)), [
+            'status'     => trim((string) ($_POST['status'] ?? '')),
+            'product_id' => max(0, (int) ($_POST['product_id'] ?? 0)),
+            'server_id'  => max(0, (int) ($_POST['server_id'] ?? 0)),
+            'q'          => trim((string) ($_POST['q'] ?? '')),
+        ], max(10, min(200, (int) ($_POST['per_page'] ?? 25))));
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['service_ids'] ?? [])))));
+        $act = (string) ($_POST['bulk_action'] ?? '');
+        if (empty($ids)) {
+            flash('error', 'Select at least one service.');
+            redirect($backUrl);
+        }
+        $inSql = implode(',', $ids);
+
+        if ($act === 'activate') {
+            Database::execute("UPDATE hosting_services SET status = 'Active' WHERE id IN ({$inSql})");
+            flash('success', 'Marked ' . count($ids) . ' service(s) Active.');
+        } elseif ($act === 'cancel') {
+            Database::execute("UPDATE hosting_services SET status = 'Cancelled' WHERE id IN ({$inSql})");
+            flash('success', 'Marked ' . count($ids) . ' service(s) Cancelled.');
+        } elseif (in_array($act, ['suspend', 'unsuspend', 'terminate'], true)) {
+            $cmdMap = [
+                'suspend'   => 'SuspendAccount',
+                'unsuspend' => 'UnsuspendAccount',
+                'terminate' => 'TerminateAccount',
+            ];
+            $okCnt = 0;
+            $errMsgs = [];
+            foreach ($ids as $sid) {
+                $res = ProvisioningService::runAction($sid, $cmdMap[$act], (int) $admin['id']);
+                if (!empty($res['ok'])) {
+                    $okCnt++;
+                } else {
+                    $errMsgs[] = "#{$sid}: " . ($res['message'] ?? 'Failed');
+                }
+            }
+            if ($okCnt > 0) {
+                flash('success', "{$cmdMap[$act]} succeeded on {$okCnt} service(s).");
+            }
+            if (!empty($errMsgs)) {
+                flash('error', implode(' | ', array_slice($errMsgs, 0, 4)));
+            }
+        } elseif ($act === 'delete') {
+            if (($_POST['_danger_verified'] ?? '') !== '1') {
+                flash('error', 'Security verification required before deleting services.');
+                redirect($backUrl);
+            }
+            $sids = Database::fetchAll("SELECT DISTINCT server_id FROM hosting_services WHERE id IN ({$inSql}) AND server_id IS NOT NULL");
+            Database::execute("DELETE FROM hosting_addons WHERE service_id IN ({$inSql})");
+            Database::execute("DELETE FROM cancellation_requests WHERE service_id IN ({$inSql})");
+            Database::execute("DELETE FROM hosting_services WHERE id IN ({$inSql})");
+            foreach ($sids as $sr) {
+                ProvisioningService::syncServerAccountCount((int) $sr['server_id']);
+            }
+            flash('success', 'Deleted ' . count($ids) . ' service(s).');
+        } else {
+            flash('error', 'Invalid bulk action.');
+        }
+
+        Cache::forget('admin:dashboard:stats');
+        redirect($backUrl);
     }
 
     public function show(array $params): void

@@ -1,11 +1,33 @@
 <?php
 ob_start();
+$curStatus  = (string) ($status ?? '');
+$curPage    = (int) ($pg['page'] ?? 1);
+$totalPages = (int) ($pg['totalPages'] ?? 1);
+$perPageVal = (int) ($pg['perPage'] ?? 25);
+$totalCount = (int) ($pg['total'] ?? count($disputes ?? []));
+$filterQuery = ['status' => $curStatus, 'q' => $q ?? ''];
 ?>
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <div>
-    <h1 class="h5 fw-semibold mb-0">Payment Disputes</h1>
-    <div class="small text-secondary">Track gateway chargebacks/disputes and update resolution status.</div>
+    <h1 class="h5 fw-semibold mb-0">Payment Disputes <?= $curStatus !== '' ? '(' . e($curStatus) . ')' : '' ?></h1>
+    <div class="small text-secondary"><?= $totalCount ?> Record(s) Found, Page <?= $curPage ?> of <?= $totalPages ?></div>
   </div>
+  <form method="get" action="<?= e(admin_url('billing/disputes')) ?>" class="d-flex flex-wrap gap-2 align-items-center">
+    <input type="text" name="q" class="form-control form-control-sm" style="width:200px;" value="<?= e($q ?? '') ?>" placeholder="Txn ID, gateway, reason or client...">
+    <select name="status" class="form-select form-select-sm" style="width:auto;">
+      <option value="">All Status</option>
+      <?php foreach (['Open', 'Under Review', 'Won', 'Lost', 'Closed'] as $opt): ?>
+        <option value="<?= e($opt) ?>" <?= $curStatus === $opt ? 'selected' : '' ?>><?= e($opt) ?></option>
+      <?php endforeach; ?>
+    </select>
+    <select name="per_page" class="form-select form-select-sm" style="width:auto;">
+      <?php foreach ([25, 50, 100, 200] as $pp): ?>
+        <option value="<?= $pp ?>" <?= $perPageVal === $pp ? 'selected' : '' ?>><?= $pp ?> / p</option>
+      <?php endforeach; ?>
+    </select>
+    <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+    <a href="<?= e(admin_url('billing/disputes')) ?>" class="btn btn-outline-secondary btn-sm">Reset</a>
+  </form>
 </div>
 
 <?php if (!empty($success)): ?><div class="alert alert-success py-2 small"><?= e($success) ?></div><?php endif; ?>
@@ -63,6 +85,7 @@ ob_start();
     <table class="table table-sm table-hover align-middle mb-0 small">
       <thead>
         <tr>
+          <th style="width:36px;"><input type="checkbox" id="bb-dp-all" class="form-check-input"></th>
           <th>ID</th>
           <th>Client / Invoice</th>
           <th>Gateway</th>
@@ -86,6 +109,7 @@ ob_start();
             };
           ?>
           <tr>
+            <td><input type="checkbox" form="bb-dp-bulk-form" name="dispute_ids[]" value="<?= $did ?>" class="form-check-input bb-dp-chk"></td>
             <td>#<?= $did ?></td>
             <td>
               <?php if (!empty($d['client_id'])): ?>
@@ -108,6 +132,10 @@ ob_start();
                   <?= \App\Core\Csrf::field() ?>
                   <input type="hidden" name="dispute_id" value="<?= $did ?>">
                   <input type="hidden" name="act" value="update_status">
+                  <input type="hidden" name="filter_status" value="<?= e($curStatus) ?>">
+                  <input type="hidden" name="q" value="<?= e($q ?? '') ?>">
+                  <input type="hidden" name="page" value="<?= $curPage ?>">
+                  <input type="hidden" name="per_page" value="<?= $perPageVal ?>">
                   <select name="status" class="form-select form-select-sm py-0" style="width:auto;">
                     <?php foreach (['Open', 'Under Review', 'Won', 'Lost', 'Closed'] as $opt): ?>
                       <option value="<?= e($opt) ?>" <?= $st === $opt ? 'selected' : '' ?>><?= e($opt) ?></option>
@@ -119,6 +147,10 @@ ob_start();
                   <?= \App\Core\Csrf::field() ?>
                   <input type="hidden" name="dispute_id" value="<?= $did ?>">
                   <input type="hidden" name="act" value="delete">
+                  <input type="hidden" name="filter_status" value="<?= e($curStatus) ?>">
+                  <input type="hidden" name="q" value="<?= e($q ?? '') ?>">
+                  <input type="hidden" name="page" value="<?= $curPage ?>">
+                  <input type="hidden" name="per_page" value="<?= $perPageVal ?>">
                   <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="return confirm('Delete Dispute #<?= $did ?>?')">Delete</button>
                 </form>
               </div>
@@ -126,12 +158,36 @@ ob_start();
           </tr>
         <?php endforeach; ?>
         <?php if (empty($disputes)): ?>
-          <tr><td colspan="8" class="text-center text-secondary py-4">No payment disputes recorded.</td></tr>
+          <tr><td colspan="9" class="text-center text-secondary py-4">No payment disputes recorded.</td></tr>
         <?php endif; ?>
       </tbody>
     </table>
   </div>
+  <form id="bb-dp-bulk-form" method="post" action="<?= e(admin_url('billing/disputes')) ?>">
+    <?= \App\Core\Csrf::field() ?>
+    <input type="hidden" name="act" value="bulk_delete">
+    <input type="hidden" name="filter_status" value="<?= e($curStatus) ?>">
+    <input type="hidden" name="q" value="<?= e($q ?? '') ?>">
+    <input type="hidden" name="page" value="<?= $curPage ?>">
+    <input type="hidden" name="per_page" value="<?= $perPageVal ?>">
+    <div class="card-footer d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 small">
+      <div>
+        <?php if (!empty($disputes)): ?>
+          <button type="submit" class="btn btn-danger btn-sm"
+            data-danger-confirm="Bulk Delete Disputes"
+            data-danger-impact="All selected dispute records will be permanently removed."
+            data-danger-count-selector=".bb-dp-chk:checked">Delete Selected</button>
+        <?php endif; ?>
+      </div>
+      <?= admin_pagination_html('billing/disputes', $curPage, $totalPages, $perPageVal, $filterQuery) ?>
+    </div>
+  </form>
 </div>
+<script>
+document.getElementById('bb-dp-all')?.addEventListener('change', function () {
+  document.querySelectorAll('.bb-dp-chk').forEach(c => c.checked = this.checked);
+});
+</script>
 <?php
 $content = ob_get_clean();
 require base_path('templates/admin/layouts/main.php');

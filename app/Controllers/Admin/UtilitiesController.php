@@ -128,16 +128,50 @@ final class UtilitiesController
     public function activityLog(): void
     {
         $admin = Auth::requireAdmin();
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $act = (string) ($_POST['act'] ?? '');
+            $backUrl = admin_pagination_url('utilities/activity-log', max(1, (int) ($_POST['page'] ?? 1)), [
+                'q' => trim((string) ($_POST['q'] ?? '')),
+            ], max(10, min(200, (int) ($_POST['per_page'] ?? 25))));
+
+            if ($act === 'bulk_delete') {
+                $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['log_ids'] ?? [])))));
+                if (empty($ids)) {
+                    flash('error', 'Select at least one activity log entry.');
+                    redirect($backUrl);
+                }
+                if (($_POST['_danger_verified'] ?? '') !== '1') {
+                    flash('error', 'Security verification required before deleting logs.');
+                    redirect($backUrl);
+                }
+                $inSql = implode(',', $ids);
+                Database::execute("DELETE FROM activity_logs WHERE id IN ({$inSql})");
+                flash('success', 'Deleted ' . count($ids) . ' activity log entry(ies).');
+            }
+            redirect($backUrl);
+        }
+
         $q = trim((string) ($_GET['q'] ?? ''));
-        $whereSql = $q !== '' ? 'WHERE description LIKE :q' : '';
-        $params = $q !== '' ? ['q' => '%' . $q . '%'] : [];
+        $whereSql = '';
+        $params = [];
+        if ($q !== '') {
+            $whereSql = 'WHERE (al.description LIKE :q1 OR al.ip_address LIKE :q2 OR a.username LIKE :q3)';
+            $like = '%' . $q . '%';
+            $params = ['q1' => $like, 'q2' => $like, 'q3' => $like];
+        }
+
+        $total = (int) Database::fetchColumn(
+            "SELECT COUNT(*) FROM activity_logs al LEFT JOIN admins a ON a.id = al.admin_id {$whereSql}",
+            $params
+        );
+        $pg = paginate_params($total);
 
         $logs = Database::fetchAll(
             "SELECT al.*, a.username AS admin_user
              FROM activity_logs al
              LEFT JOIN admins a ON a.id = al.admin_id
              {$whereSql}
-             ORDER BY al.id DESC LIMIT 100",
+             ORDER BY al.id DESC LIMIT {$pg['perPage']} OFFSET {$pg['offset']}",
             $params
         );
 
@@ -149,13 +183,64 @@ final class UtilitiesController
             'cacheDriver' => Cache::driver(),
             'logs'        => $logs,
             'q'           => $q,
+            'pg'          => $pg,
+            'success'     => flash('success'),
+            'error'       => flash('error'),
         ]);
     }
 
     public function emailLog(): void
     {
         $admin = Auth::requireAdmin();
-        $logs = Database::fetchAll('SELECT * FROM email_logs ORDER BY id DESC LIMIT 100');
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $act = (string) ($_POST['act'] ?? '');
+            $backUrl = admin_pagination_url('utilities/email-log', max(1, (int) ($_POST['page'] ?? 1)), [
+                'q'      => trim((string) ($_POST['q'] ?? '')),
+                'status' => trim((string) ($_POST['status'] ?? '')),
+            ], max(10, min(200, (int) ($_POST['per_page'] ?? 25))));
+
+            if ($act === 'bulk_delete') {
+                $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['email_ids'] ?? [])))));
+                if (empty($ids)) {
+                    flash('error', 'Select at least one email log entry.');
+                    redirect($backUrl);
+                }
+                if (($_POST['_danger_verified'] ?? '') !== '1') {
+                    flash('error', 'Security verification required before deleting email logs.');
+                    redirect($backUrl);
+                }
+                $inSql = implode(',', $ids);
+                Database::execute("DELETE FROM email_logs WHERE id IN ({$inSql})");
+                flash('success', 'Deleted ' . count($ids) . ' email log entry(ies).');
+            }
+            redirect($backUrl);
+        }
+
+        $q      = trim((string) ($_GET['q'] ?? ''));
+        $status = trim((string) ($_GET['status'] ?? ''));
+        $where  = [];
+        $params = [];
+        if ($status !== '' && in_array($status, ['sent', 'failed'], true)) {
+            $where[] = 'status = :st';
+            $params['st'] = $status;
+        } else {
+            $status = '';
+        }
+        if ($q !== '') {
+            $where[] = '(to_email LIKE :q1 OR subject LIKE :q2)';
+            $like = '%' . $q . '%';
+            $params['q1'] = $like;
+            $params['q2'] = $like;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+        $total = (int) Database::fetchColumn("SELECT COUNT(*) FROM email_logs {$whereSql}", $params);
+        $pg = paginate_params($total);
+
+        $logs = Database::fetchAll(
+            "SELECT * FROM email_logs {$whereSql} ORDER BY id DESC LIMIT {$pg['perPage']} OFFSET {$pg['offset']}",
+            $params
+        );
 
         view('admin/utilities/email_log', [
             'pageTitle'   => 'Email Message Log',
@@ -164,6 +249,11 @@ final class UtilitiesController
             'version'     => Settings::get('version', '1.0.0'),
             'cacheDriver' => Cache::driver(),
             'logs'        => $logs,
+            'q'           => $q,
+            'status'      => $status,
+            'pg'          => $pg,
+            'success'     => flash('success'),
+            'error'       => flash('error'),
         ]);
     }
 
